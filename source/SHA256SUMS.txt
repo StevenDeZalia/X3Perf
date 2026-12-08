@@ -1,0 +1,11 @@
+# X3Perf 1.0 - SHA-256 of the files in C:\X3Logs\X3Perf\1.0 (generated 2026-12-08)
+# Includes the logs of the frozen test runs, so results can be traced to their exact files.
+# Check with: ..\verify.bat 1.0
+a639b5fb5a86453d0432e7aed6bfb5a07f3121c3cb94b2c13a701709814fccd1  build.bat
+24a9865c57928c6e1c416bd738a9ffdf7bdbb44f920f74d5340c3288a324453e  README.md
+756ec4a01acda5ddc2793e3bf762482f8ef0be5e686af0416148d8749621f234  X3Perf.cpp
+70c0cda4c04818ad4d7e9180c8c7823ab056e2f1f921a78e5985ed1354a37b77  X3Perf.dll
+368bc44dbc2b2b6ac2ea6278bfceaf8c314f332571414163ce7791b653650165  X3Perf.ini
+53f9b3429b80e338636435566ceed68709535d296a16fbfd59ab585b44dd66f2  X3Perf.log
+d6a487777d9ba4c0dc345750b92a5c976bdee9c7cc85ed7eea41b483a47a2457  X3PerfInject.cpp
+d3b9d2b1cf987ec9615222ddd476c6e78306d6304af6b93bc85fbcbb1739a7f2  X3PerfInject.exe

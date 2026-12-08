@@ -1,0 +1,3 @@
+# Store every file byte-for-byte (no line-ending conversion), so SHA256SUMS.txt
+# still matches after a clone on any machine.
+* -text
