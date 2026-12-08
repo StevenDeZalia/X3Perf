@@ -110,6 +110,17 @@
 //                    visited ("tree" set) to classify the many animation starts on uncached
 //                    nodes (in the tree or not) and log samples of what happened to them.
 //                    Tagged "v1.7.3".
+//                    Frozen copy: C:\X3Logs\X3Perf\1.7.3\X3Perf.cpp
+//   1.7.4 2026-12-08 1.7.3 (X01, docking): 0 UNCOVERED with the ListSort hook (order changed
+//                    in 18 of 7,884 sorts). In the first minute after loading only ~50% of frames
+//                    were cache-usable: script commands (0x495E01) started ~19,000 animations
+//                    whose nodes stop again at once (flags 0x211 after the start: no work);
+//                    after that burst ~99% of frames were usable. 1.7.4 wraps StartAnimA /
+//                    StartAnimB: the check runs AFTER the game's start, and only a node that is
+//                    then active and not cached marks the cache dirty (the stopped flag 0x200 is
+//                    only cleared by these two functions). A node that starts active while not
+//                    in the scene tree is remembered with its parent chain ("pending" set), and
+//                    attach / detach / destroy of a pending node also marks dirty. Tagged "v1.7.4".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -796,11 +807,13 @@ static void __cdecl ChgCheck(int i, DWORD* r);
     __asm add  esp, 8 \
     __asm popad \
     __asm jmp  dword ptr [g_chgTramp + 4*IDX] } }
-CHG_STUB(0)  CHG_STUB(1)  CHG_STUB(2)  CHG_STUB(3)  CHG_STUB(4)  CHG_STUB(5)
+CHG_STUB(2)  CHG_STUB(3)  CHG_STUB(4)  CHG_STUB(5)
 CHG_STUB(6)  CHG_STUB(7)  CHG_STUB(8)  CHG_STUB(9)  CHG_STUB(10) CHG_STUB(11)
 CHG_STUB(12) CHG_STUB(13) CHG_STUB(14) CHG_STUB(15) CHG_STUB(16)
 
 static void Hook_ListSort(void);               // v1.7.3: defined after the relevant-set helpers
+static void Hook_StartA(void);                 // v1.7.4: wrappers, defined below
+static void Hook_StartB(void);
 struct ChgHook {
     DWORD addr; int steal; int rule; int loc; const char* name; void (*stub)(void);
     BYTE sig[16];
@@ -808,8 +821,8 @@ struct ChgHook {
 // steal = whole instructions, no relative branches (except 0x48A890: see MakeTramp48A890).
 // Node locations from the disassembly / Ghidra (DESIGN.md section 2, R5).
 static const ChgHook CHG[NUM_CHG] = {
- {0x0048F1E0,5,R_NOT_CACHED,L_ESI, "StartAnimA",     ChgStub0,  {0x51,0x8B,0x44,0x24,0x08,0x53,0x55,0x8B,0xAE,0xE8,0x01,0x00,0x00,0x57,0x8B,0x38}},
- {0x0048F3E0,9,R_NOT_CACHED,L_ESI, "StartAnimB",     ChgStub1,  {0x51,0x8B,0x0F,0x89,0x86,0x5C,0x02,0x00,0x00,0x6B,0xC0,0x58,0x89,0x8E,0x58,0x02}},
+ {0x0048F1E0,5,R_NEVER,     L_ESI, "StartAnimA",     Hook_StartA,  {0x51,0x8B,0x44,0x24,0x08,0x53,0x55,0x8B,0xAE,0xE8,0x01,0x00,0x00,0x57,0x8B,0x38}},
+ {0x0048F3E0,9,R_NEVER,     L_ESI, "StartAnimB",     Hook_StartB,  {0x51,0x8B,0x0F,0x89,0x86,0x5C,0x02,0x00,0x00,0x6B,0xC0,0x58,0x89,0x8E,0x58,0x02}},
  {0x0048F460,6,R_NEVER,     L_ESI, "StopAnim",       ChgStub2,  {0x8B,0x86,0xF4,0x01,0x00,0x00,0xA9,0x00,0x02,0x00,0x00,0x75,0x3E,0xA8,0x40,0x74}},
  {0x0048F730,7,R_ALWAYS,    L_ARG1,"KeyframeEvent",  ChgStub3,  {0x6A,0xFF,0x68,0x20,0x02,0x53,0x00,0x64,0xA1,0x00,0x00,0x00,0x00,0x50,0x64,0x89}},
  {0x004875B0,5,R_ALWAYS,    L_NONE,"NodeCreateA",    ChgStub4,  {0x51,0x53,0x55,0x56,0x57,0xBE,0x70,0x02,0x00,0x00,0x56,0xE8,0x84,0xA2,0x08,0x00}},
@@ -848,6 +861,88 @@ static void StartSample(DWORD node, int hook, DWORD caller)
     }
 }
 
+// v1.7.4: nodes that started an animation while not in the scene tree, with their
+// parent chains. Attach / detach / destroy of one of them marks the cache dirty.
+static RelTable g_pend;
+static bool  g_pendAll;                        // overflow: treat every attach / detach as dirty
+static DWORD g_pendCount;
+static ULONGLONG g_startStopped, g_startCached, g_startNew;
+static void PendAdd(DWORD n)
+{
+    if (g_pendAll) return;
+    if (!g_pend.curGen) g_pend.curGen = 1;
+    for (int d = 0; n && d < MAX_DEPTH; d++) {
+        if (!RelInsert(&g_pend, n, 1)) break;
+        n = RD(n + 0x18);
+    }
+    if (g_pend.count > REL_SIZE / 2) g_pendAll = true;
+}
+static BYTE PendLookup(DWORD k)
+{
+    if (g_pendAll) return 1;
+    if (!g_pend.curGen) return 0;
+    DWORD h = RelHash(k);
+    for (;;) {
+        if (g_pend.gen[h] != g_pend.curGen) return 0;
+        if (g_pend.key[h] == k) return 1;
+        h = (h + 1) & (REL_SIZE - 1);
+    }
+}
+static void StartSample(DWORD node, int hook, DWORD caller);
+// After the game's StartAnimA / StartAnimB returned.
+static void __cdecl StartPost(DWORD node, int i, DWORD caller)
+{
+    g_chgCalls[i]++; g_chgCalled[i] = 1; g_chgCaller[i] = caller;
+    bool dirty;
+    if (!g_relValid || !node) dirty = true;
+    else if (RelLookup(node) & 1) { dirty = false; g_startCached++; }          // already cached
+    else if (!IsActive(node)) { dirty = false; g_startStopped++; }             // stopped again at once: no work
+    else {
+        dirty = true; g_startNew++;
+        if (!(g_treeValid && TreeLookup(node))) PendAdd(node);                 // off-tree: remember
+        StartSample(node, i, caller);
+    }
+    if (dirty) { g_chgRelevant[i]++; g_chgDirty[i] = 1; if (g_inWalk) g_walkDirtyNew = 1; }
+    else g_chgIrrelevant[i]++;
+}
+// 0x48F1E0: ESI = node, ECX / EDX inputs, 3 stack arguments, callee pops (ret 0Ch), returns AL.
+__declspec(naked) static void Hook_StartA(void)
+{
+    __asm {
+        push esi                            ; keep the node
+        push dword ptr [esp + 16]           ; argument 3
+        push dword ptr [esp + 16]           ; argument 2
+        push dword ptr [esp + 16]           ; argument 1
+        call dword ptr [g_chgTramp + 0]     ; the game's StartAnimA (pops its 3 arguments)
+        push eax                            ; keep the result
+        push dword ptr [esp + 8]            ; caller (our return address)
+        push 0
+        push dword ptr [esp + 12]           ; node
+        call StartPost
+        add  esp, 12
+        pop  eax
+        add  esp, 4
+        ret  12
+    }
+}
+// 0x48F3E0: ESI = node, EAX / EDI inputs, no stack arguments, returns AL.
+__declspec(naked) static void Hook_StartB(void)
+{
+    __asm {
+        push esi
+        call dword ptr [g_chgTramp + 4]     ; the game's StartAnimB
+        push eax
+        push dword ptr [esp + 8]            ; caller
+        push 1
+        push dword ptr [esp + 12]           ; node
+        call StartPost
+        add  esp, 12
+        pop  eax
+        add  esp, 4
+        ret
+    }
+}
+
 static void __cdecl ChgCheck(int i, DWORD* r)
 {
     g_chgCalls[i]++;
@@ -867,10 +962,10 @@ static void __cdecl ChgCheck(int i, DWORD* r)
     else if (!g_relValid || !node) dirty = true;           // no cache to protect / unknown node
     else {
         BYTE f = RelLookup(node);
-        bool hit = (h.rule == R_NOT_CACHED) ? !(f & 1) : (f != 0);
+        bool hit = (h.rule == R_NOT_CACHED) ? !(f & 1) : (f != 0 || PendLookup(node));   // v1.7.4: + pending
         if (hit) g_chgRelevant[i]++; else g_chgIrrelevant[i]++;
         dirty = hit;
-        if (hit && h.rule == R_NOT_CACHED) StartSample(node, i, r[8]);   // v1.7.3
+
     }
     if (dirty) { g_chgDirty[i] = 1; if (g_inWalk) g_walkDirtyNew = 1; }
 }
@@ -1149,8 +1244,10 @@ static void DumpHooks(double secs)
                     "stack checks %I64u, STACK MISMATCHES %I64u, PARENT MISMATCHES %I64u, relevant-set overflows %lu\n",
         secs, g_totFrames, g_totHits, g_totResumes, g_totRebuilds, g_totUncovered, g_totStackChecks, g_totStackMismatches,
         g_totParentMismatches, g_relOverflows);
-    Log(g_cacheLog, "#   ListSort: relevant order changed %I64u, unchanged %I64u; StartAnim on uncached nodes: in tree %I64u, not in tree %I64u\n",
-        g_sortChanged, g_sortSame, g_startInTree, g_startOffTree);                       // v1.7.3
+    Log(g_cacheLog, "#   ListSort: relevant order changed %I64u, unchanged %I64u; StartAnim: new active %I64u (in tree %I64u, not in tree %I64u), "
+                    "already cached %I64u, stopped at once %I64u; pending set %lu%s\n",
+        g_sortChanged, g_sortSame, g_startNew, g_startInTree, g_startOffTree, g_startCached, g_startStopped,
+        g_pend.count, g_pendAll ? " (overflow: all attach/detach dirty)" : "");           // v1.7.3/v1.7.4
     Log(g_cacheLog, "#   hook            address        calls  during walk  dirty frames    relevant  not relevant  last caller  rule\n");
     for (int i = 0; i < NUM_CHG; i++)
         Log(g_cacheLog, "#   %-15s %08lX  %10lu  %11I64u  %12I64u  %10I64u  %12I64u     %08lX  %s\n", CHG[i].name, CHG[i].addr,
@@ -1285,7 +1382,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[160], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 7 point 3 ready. Walk: %s. %s.%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 7 point 4 ready. Walk: %s. %s.%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.");   // v1.7
         Announce(say, g_mode);
@@ -1489,12 +1586,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.7.3 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.7.4 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.7.3 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.7.4 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.7.3 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.7.4 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
