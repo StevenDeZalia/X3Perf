@@ -1,13 +1,18 @@
 // X3Perf.dll - hooks for X3: Terran Conflict 3.4 (Steam build)
-// Version 1.5: the game's rotation math (quaternion slerp, 0x4F2240) can run on a faster
-// path: Exact (C port, bit-identical in 1.4 tests), SSE2 or AVX+FMA, chosen by CPU
-// support (Auto) or by hotkey, with a COMPARE option that keeps the game's result and
-// logs differences. Spoken mode announcements (Windows speech) instead of beeps.
-// Design and measurements: ..\1.4\DESIGN.md, ..\CHANGES.md.
+// Version 1.6: MEASUREMENT build for a cached active-node list (design: DESIGN.md in this
+// folder). The game is unchanged versus 1.5: same walk modes, same math paths. New:
+//  - census: in walk REPLACEMENT mode, the list of nodes that do work each frame
+//    (in visit order) is recorded and compared with a simulated cache;
+//  - change hooks on 17 game functions that start animations, fire keyframe events,
+//    create / attach / detach / destroy scene nodes: each only counts the call and marks
+//    the simulated cache "dirty", then runs the game's own code unchanged;
+//  - unexplained changes (list changed but no hook fired) are logged in detail;
+//  - every N frames a read-only pass over the cached list is timed (projected cost).
+// Design and measurements: DESIGN.md, ..\1.4\DESIGN.md, ..\CHANGES.md.
 //
 // VERSION HISTORY
 //   1.0  2026-12-07  Per-frame timing of the universe walk; visit/linked/flagged
-//                    counters per frame. Frozen copy: C:\X3Logs\X3Perf\X3Perf.cpp
+//                    counters per frame. Frozen copy: C:\X3Logs\X3Perf\1.0\X3Perf.cpp (moved 2026-12-08)
 //   1.1  2026-12-07  Census every N seconds (link stability, idle nodes, classes).
 //                    Frozen copy: C:\X3Logs\X3Perf\1.1\X3Perf.cpp
 //   1.2  2026-12-07  New: iterative walker that follows the same pointers in the
@@ -48,6 +53,11 @@
 //                    Speech (SAPI) announces "Walk: ..." / "Math: ..."; beeps if speech
 //                    is unavailable or Voice=0. The 1.4 benchmark lab and SSE4.1 path
 //                    are removed (results in CHANGES.md). Tagged "v1.5".
+//                    Frozen copy: C:\X3Logs\X3Perf\1.5\X3Perf.cpp
+//   1.6  2026-12-08  Cached-list measurement build (census, change hooks, shadow cache,
+//                    projection pass). Ghidra 12.2 research behind it: DESIGN.md.
+//                    Census needs walk REPLACEMENT (validated exact in 1.2-1.3.1).
+//                    Default ini: REPLACEMENT, Auto math, compare off. Tagged "v1.6".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -233,6 +243,14 @@ __declspec(noinline) static void CallOriginal(DWORD node)
 struct Frame { DWORD node; DWORD child; };
 static Frame g_stack[MAX_DEPTH];
 
+// v1.6: census state (game main thread only)
+static int   g_census = 1;                // ini Census
+static bool  g_censusOn;                  // census runs this frame (REPLACEMENT only)
+static bool  g_frameFallback;             // a depth fallback happened: frame not comparable
+static std::vector<DWORD> g_actual;       // nodes that did work this frame, in visit order
+static std::vector<DWORD> g_cache;        // simulated cached list
+static bool  g_cacheValid;
+
 static inline void Prefetch3(DWORD n)
 {
     if (!n) return;
@@ -258,6 +276,7 @@ static void Walk(DWORD root, bool dry)
             if (sp >= MAX_DEPTH) {                // too deep: hand this subtree to the original code
                 if (dry) { g_dryAborted = true; return; }
                 g_fallbacks++;
+                g_frameFallback = true;           // v1.6: subtree not recorded by the census
                 CallOriginal(c);                  // g_inWalk is set, so nested visits go straight to the original
                 f->child = RD(c);
                 continue;
@@ -272,6 +291,7 @@ static void Walk(DWORD root, bool dry)
             DWORD n = f->node;
             if (!dry && IsActive(n)) {
                 g_active++;
+                if (g_censusOn) g_actual.push_back(n);   // v1.6: active at the moment of its own work
                 unsigned __int64 t0 = __rdtsc();      // v1.3.1: time the game's per-node work
                 CallSelf(n);
                 g_selfTicks += __rdtsc() - t0;
@@ -551,19 +571,187 @@ static void MathSpoken(char* buf, size_t n)
 
 typedef void (__cdecl *DriverFn)(void);
 
+// ===========================================================================
+// v1.6: change hooks (count + mark dirty, then the game's own code, unchanged)
+// Addresses from disassembly + Ghidra 12.2 (DESIGN.md section 3).
+// ===========================================================================
+#define NUM_CHG 17
+static volatile ULONG g_chgCalls[NUM_CHG];     // total calls since load
+static volatile BYTE  g_chgDirty[NUM_CHG];     // called since the last walk start
+static volatile DWORD g_chgCaller[NUM_CHG];    // last return address seen
+static DWORD g_chgTramp[NUM_CHG];
+static ULONGLONG g_chgDuringWalk[NUM_CHG];     // calls made while the walk was running
+static ULONGLONG g_chgDirtyFrames[NUM_CHG];    // census frames this hook made dirty
+static ULONG g_chgWindowBase;                  // total calls at the last log line
+
+// Each stub: count, mark dirty, remember the caller, then jump to the game's code.
+// Flags are not preserved (callers never rely on flags across a call); all registers are.
+#define CHG_STUB(IDX) __declspec(naked) static void ChgStub##IDX(void) { __asm { \
+    __asm add  dword ptr [g_chgCalls + 4*IDX], 1 \
+    __asm mov  byte ptr [g_chgDirty + IDX], 1 \
+    __asm push eax \
+    __asm mov  eax, dword ptr [esp + 4] \
+    __asm mov  dword ptr [g_chgCaller + 4*IDX], eax \
+    __asm pop  eax \
+    __asm jmp  dword ptr [g_chgTramp + 4*IDX] } }
+CHG_STUB(0)  CHG_STUB(1)  CHG_STUB(2)  CHG_STUB(3)  CHG_STUB(4)  CHG_STUB(5)
+CHG_STUB(6)  CHG_STUB(7)  CHG_STUB(8)  CHG_STUB(9)  CHG_STUB(10) CHG_STUB(11)
+CHG_STUB(12) CHG_STUB(13) CHG_STUB(14) CHG_STUB(15) CHG_STUB(16)
+
+struct ChgHook {
+    DWORD addr; int steal; bool dirties; const char* name; void (*stub)(void);
+    BYTE sig[16];
+};
+// steal = whole instructions, no relative branches (except 0x48A890: see MakeTramp48A890).
+// dirties = false: the function can only REMOVE nodes from the active list (harmless for a
+// cache), so it is counted but does not force a rebuild.
+static const ChgHook CHG[NUM_CHG] = {
+ {0x0048F1E0,5,true, "StartAnimA",      ChgStub0,  {0x51,0x8B,0x44,0x24,0x08,0x53,0x55,0x8B,0xAE,0xE8,0x01,0x00,0x00,0x57,0x8B,0x38}},
+ {0x0048F3E0,9,true, "StartAnimB",      ChgStub1,  {0x51,0x8B,0x0F,0x89,0x86,0x5C,0x02,0x00,0x00,0x6B,0xC0,0x58,0x89,0x8E,0x58,0x02}},
+ {0x0048F460,6,false,"StopAnim",        ChgStub2,  {0x8B,0x86,0xF4,0x01,0x00,0x00,0xA9,0x00,0x02,0x00,0x00,0x75,0x3E,0xA8,0x40,0x74}},
+ {0x0048F730,7,true, "KeyframeEvent",   ChgStub3,  {0x6A,0xFF,0x68,0x20,0x02,0x53,0x00,0x64,0xA1,0x00,0x00,0x00,0x00,0x50,0x64,0x89}},
+ {0x004875B0,5,true, "NodeCreateA",     ChgStub4,  {0x51,0x53,0x55,0x56,0x57,0xBE,0x70,0x02,0x00,0x00,0x56,0xE8,0x84,0xA2,0x08,0x00}},
+ {0x00488E40,8,true, "NodeCreateB",     ChgStub5,  {0x51,0x56,0x57,0xBE,0x70,0x02,0x00,0x00,0x56,0xE8,0xF6,0x89,0x08,0x00,0x8B,0xF8}},
+ {0x00489510,8,true, "NodeCreateExt",   ChgStub6,  {0x53,0x56,0x57,0xBE,0x90,0x07,0x00,0x00,0x56,0xE8,0x26,0x83,0x08,0x00,0x8B,0xF8}},
+ {0x0047A690,6,true, "NodeClone",       ChgStub7,  {0x55,0x8B,0xEC,0x83,0xE4,0xF0,0x81,0xEC,0xA4,0x02,0x00,0x00,0x53,0x56,0x8B,0x75}},
+ {0x0048A640,6,true, "AttachToObjA",    ChgStub8,  {0x51,0x53,0x8B,0x5C,0x24,0x0C,0x56,0x57,0x8B,0xF8,0x8B,0x47,0x1C,0x85,0xC0,0x74}},
+ {0x0048A7C0,6,true, "AttachToParent",  ChgStub9,  {0x56,0x8B,0xF0,0x8B,0x46,0x1C,0x85,0xC0,0x74,0x08,0x50,0x8B,0xCE,0xE8,0x5E,0xFF}},
+ {0x0048A840,6,true, "AttachToObjB",    ChgStub10, {0x56,0x8B,0xF0,0x8B,0x46,0x1C,0x85,0xC0,0x74,0x05,0xE8,0x41,0x00,0x00,0x00,0x8B}},
+ {0x0048A730,6,true, "DetachFromObj",   ChgStub11, {0x51,0x53,0x8B,0x5C,0x24,0x0C,0x56,0x8B,0xF1,0x39,0x5E,0x1C,0x57,0x75,0x72,0x83}},
+ {0x0048A890,6,true, "DetachToLoose",   ChgStub12, {0xF6,0x40,0x18,0x01,0x74,0x35,0x8B,0x86,0x78,0x02,0x00,0x00,0x85,0xC0,0x74,0x24}},
+ {0x00488480,6,true, "NodeDestroy",     ChgStub13, {0x55,0x8B,0xEC,0x83,0xE4,0xF8,0x51,0x53,0x8B,0x5D,0x08,0x8B,0x83,0xA8,0x01,0x00}},
+ {0x00489680,6,true, "NodeDestroyExt",  ChgStub14, {0x53,0x56,0x8B,0xF0,0x33,0xDB,0xF6,0x86,0xF4,0x01,0x00,0x00,0x40,0x57,0x74,0x39}},
+ {0x0048A390,6,true, "ObjectDestroy",   ChgStub15, {0x51,0x55,0x8B,0x6C,0x24,0x0C,0x8B,0x45,0x08,0x83,0x38,0x00,0x56,0x57,0x74,0x11}},
+ {0x00416310,6,true, "SetLinkDirect",   ChgStub16, {0x55,0x8B,0xEC,0x83,0xE4,0xF0,0x81,0xEC,0x94,0x00,0x00,0x00,0x53,0x8B,0x5D,0x08}},
+};
+static bool g_chgOk;                           // all 17 hooked (all-or-nothing)
+
+static DWORD TakeDirty(bool clear)             // bit i = hook i was called
+{
+    DWORD m = 0;
+    for (int i = 0; i < NUM_CHG; i++)
+        if (g_chgDirty[i]) { m |= 1u << i; if (clear) g_chgDirty[i] = 0; }
+    return m;
+}
+static DWORD DirtyingOnly(DWORD m)             // drop hooks that cannot add work
+{
+    for (int i = 0; i < NUM_CHG; i++) if (!CHG[i].dirties) m &= ~(1u << i);
+    return m;
+}
+static void HookNames(DWORD m, char* buf, size_t n)
+{
+    buf[0] = 0;
+    for (int i = 0; i < NUM_CHG; i++)
+        if (m & (1u << i)) { if (buf[0]) strncat_s(buf, n, "+", _TRUNCATE); strncat_s(buf, n, CHG[i].name, _TRUNCATE); }
+    if (!buf[0]) strncpy_s(buf, n, "none", _TRUNCATE);
+}
+
+// --- census counters (per log window) ---
+static FILE* g_cacheLog;
+static int   g_projectEvery = 10, g_maxCacheDetails = 200, g_cacheDetails;
+static DWORD g_cenFrames, g_cenHits, g_cenRebuilds, g_cenSameFrame, g_cenUnexplained, g_cenSkipped;
+static ULONGLONG g_cenCacheSum, g_cenActualSum;
+static DWORD g_projFrames; static unsigned __int64 g_projTicks; static volatile DWORD g_projSink;
+static ULONGLONG g_totSame, g_totUnexplained, g_totFrames, g_totHits;   // whole session
+static ULONGLONG g_lastHookDump;
+
+// Read-only pass over the cached list, timed (projected cost of a cached walk's traversal).
+static void ProjectPass(void)
+{
+    size_t n = g_cache.size();
+    if (!n) return;
+    const DWORD* c = &g_cache[0];
+    DWORD sink = 0;
+    unsigned __int64 t0 = __rdtsc();
+    for (size_t i = 0; i < n; i++) {
+        if (g_hasSSE && i + 8 < n) {               // prefetch is an SSE instruction
+            DWORD p = c[i + 8];
+            _mm_prefetch((const char*)(p + 0x1F4), _MM_HINT_T0);
+            _mm_prefetch((const char*)(p + 0x258), _MM_HINT_T0);
+        }
+        DWORD nd = c[i];
+        sink += RD(nd + 0x258) ^ RD(nd + 0x1F4);
+    }
+    g_projTicks += __rdtsc() - t0;
+    g_projFrames++;
+    g_projSink += sink;
+}
+
+static void CensusCheck(DWORD dirtyMask, DWORD duringMask)
+{
+    g_cenFrames++; g_totFrames++;
+    g_cenActualSum += g_actual.size();
+    if (g_frameFallback) { g_cacheValid = false; g_cenSkipped++; return; }
+    if (!g_cacheValid || dirtyMask) {               // a 1.7 build would do a full walk here
+        for (int i = 0; i < NUM_CHG; i++) if (dirtyMask & (1u << i)) g_chgDirtyFrames[i]++;
+        g_cache.swap(g_actual);
+        g_cacheValid = true;
+        g_cenRebuilds++;
+        g_cenCacheSum += g_cache.size();
+        return;
+    }
+    g_cenCacheSum += g_cache.size();
+    // A cached walk is correct if every node that did work this frame is in the cached
+    // list, in the same relative order (extra cached nodes are harmless: re-checked).
+    size_t j = 0, n = g_cache.size(), i;
+    for (i = 0; i < g_actual.size(); i++) {
+        DWORD a = g_actual[i];
+        while (j < n && g_cache[j] != a) j++;
+        if (j == n) break;
+        j++;
+    }
+    if (i == g_actual.size()) { g_cenHits++; g_totHits++; return; }
+
+    bool sameFrame = duringMask != 0;               // a hook fired during this walk
+    if (sameFrame) { g_cenSameFrame++; g_totSame++; } else { g_cenUnexplained++; g_totUnexplained++; }
+    if (g_cacheDetails < (DWORD)g_maxCacheDetails) {
+        g_cacheDetails++;
+        DWORD nd = g_actual[i];
+        long pos = -1;
+        for (size_t k = 0; k < n; k++) if (g_cache[k] == nd) { pos = (long)k; break; }
+        char names[400]; HookNames(duringMask, names, sizeof(names));
+        Log(g_cacheLog, "%s frame %lu: actual #%u of %u not covered by cache (%u): node %08lX link %08lX flags %08lX parent %08lX owner %08lX, in cache at %ld (%s); hooks during walk: %s\n",
+            sameFrame ? "SAME-FRAME" : "UNEXPLAINED", g_frameNo, (unsigned)i, (unsigned)g_actual.size(), (unsigned)n,
+            nd, RD(nd + 0x258), RD(nd + 0x1F4), RD(nd + 0x18), RD(nd + 0x1C), pos,
+            pos < 0 ? "missing" : "out of order", names);
+    }
+    g_cache.swap(g_actual);                         // rebuild from this frame
+    g_cacheValid = true;
+}
+
+static void DumpHooks(double secs)
+{
+    if (!g_chgOk) return;
+    Log(g_cacheLog, "# %.0f s hooks (calls, during walk, dirty frames, last caller): census frames %I64u, cache usable %I64u, same-frame %I64u, unexplained %I64u\n",
+        secs, g_totFrames, g_totHits, g_totSame, g_totUnexplained);
+    for (int i = 0; i < NUM_CHG; i++)
+        Log(g_cacheLog, "#   %-15s %08lX  %10lu  %10I64u  %10I64u  %08lX%s\n", CHG[i].name, CHG[i].addr,
+            g_chgCalls[i], g_chgDuringWalk[i], g_chgDirtyFrames[i], g_chgCaller[i], CHG[i].dirties ? "" : "  (count only)");
+}
+
 static void FlushWindow(ULONGLONG now)
 {
     if (g_frames == 0) { g_windowStart = now; return; }
     double secs = (now - g_startTick) / 1000.0;
     double selfMs = g_tscPerMs > 0 ? (double)g_selfTicksSum / g_tscPerMs / g_frames : 0;   // v1.3.1
-    Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f,%s,%d,%.0f,%I64u,%I64u,%ld,%I64u\n",
+    ULONG chgTotal = 0;                                                                   // v1.6
+    for (int i = 0; i < NUM_CHG; i++) chgTotal += g_chgCalls[i];
+    Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f,%s,%d,%.0f,%I64u,%I64u,%ld,%I64u,"
+               "%d,%lu,%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%lu,%lu,%.3f\n",
         secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
         (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
         g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks,
         selfMs, g_frameMode == MODE_REPLACEMENT ? g_msSum / g_frames - selfMs : 0.0,   // v1.3.1
         MP_NAMES[g_mathActive], (int)g_mathCompareActive,                                // v1.5
         g_slerpFrames ? (double)g_slerpSum / g_slerpFrames : 0.0,
-        g_mcCalls, g_mcDiffValues, g_mcMaxDiff, g_mcOver1);
+        g_mcCalls, g_mcDiffValues, g_mcMaxDiff, g_mcOver1,
+        (int)(g_census && g_chgOk), g_cenFrames, g_cenHits, g_cenRebuilds, g_cenSameFrame, g_cenUnexplained, g_cenSkipped,   // v1.6
+        g_cenFrames ? (double)g_cenCacheSum / g_cenFrames : 0.0, g_cenFrames ? (double)g_cenActualSum / g_cenFrames : 0.0,
+        chgTotal - g_chgWindowBase, g_projFrames,
+        (g_projFrames && g_tscPerMs > 0) ? (double)g_projTicks / g_tscPerMs / g_projFrames : 0.0);
+    g_chgWindowBase = chgTotal;                                                          // v1.6
+    g_cenFrames = g_cenHits = g_cenRebuilds = g_cenSameFrame = g_cenUnexplained = g_cenSkipped = 0;
+    g_cenCacheSum = g_cenActualSum = 0; g_projFrames = 0; g_projTicks = 0;
     g_frames = 0; g_msSum = 0; g_msMax = 0; g_visitsSum = g_activeSum = 0;
     g_selfTicksSum = 0;                                                                  // v1.3.1
     g_cmpFrames = g_cmpMismatchFrames = g_cmpSkipped = g_fallbacks = 0;
@@ -664,8 +852,9 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[160], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf ready. Walk: %s. %s.%s", WALK_SPOKEN[g_mode],
-                    g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "");
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 6 ready. Walk: %s. %s.%s%s", WALK_SPOKEN[g_mode],
+                    g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
+                    (g_census && g_chgOk) ? " Census on." : " Census off.");          // v1.6
         Announce(say, g_mode);
     }
     PollHotkey(now);
@@ -673,19 +862,43 @@ static void __cdecl Hook_Driver(void)
     g_frameNo++;
     g_slerpSum += g_slerpCalls; g_slerpFrames++; g_slerpCalls = 0;   // v1.5: rotation calls per frame
 
+    // v1.6: census set-up. dirtyMask = hooks called since the last walk started.
+    DWORD dirtyMask = g_chgOk ? DirtyingOnly(TakeDirty(true)) : 0;
+    g_censusOn = g_census && g_chgOk && g_frameMode == MODE_REPLACEMENT;
+    g_actual.clear(); g_frameFallback = false;
+    bool proj = false;
+    if (g_censusOn && g_cacheValid && !dirtyMask && g_projectEvery > 0 && (g_frameNo % g_projectEvery) == 0) {
+        ProjectPass();                            // before the walk, so memory is as cold as the walk sees it
+        proj = true;                              // this frame's walk is not timed (the pass warmed the cache)
+    }
+    ULONG before[NUM_CHG];
+    for (int i = 0; i < NUM_CHG; i++) before[i] = g_chgCalls[i];
+
     g_visits = 0; g_active = 0; g_selfTicks = 0;   // v1.3.1: reset per-node timing
     LARGE_INTEGER t0, t1;
     QueryPerformanceCounter(&t0);
     ((DriverFn)g_trampDriver)();                  // the driver; top-level visits go through Hook_Visit
     QueryPerformanceCounter(&t1);
 
+    DWORD during = 0;                                                         // v1.6
+    for (int i = 0; i < NUM_CHG; i++) {
+        ULONG d = g_chgCalls[i] - before[i];
+        if (d) { g_chgDuringWalk[i] += d; if (CHG[i].dirties) during |= 1u << i; }
+    }
+    if (g_censusOn) CensusCheck(dirtyMask, during);
+    else g_cacheValid = false;                    // not recording: start fresh when census resumes
+    g_censusOn = false;
+
     double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)g_qpf.QuadPart;
-    g_frames++;
-    g_msSum += ms; if (ms > g_msMax) g_msMax = ms;
-    g_visitsSum += g_visits; g_activeSum += g_active;
-    g_selfTicksSum += g_selfTicks;                    // v1.3.1
-    if (g_frameMode == MODE_COMPARE) g_cmpFrames++;
+    if (!proj) {                                  // v1.6: projection frames are not timed
+        g_frames++;
+        g_msSum += ms; if (ms > g_msMax) g_msMax = ms;
+        g_visitsSum += g_visits; g_activeSum += g_active;
+        g_selfTicksSum += g_selfTicks;                // v1.3.1
+        if (g_frameMode == MODE_COMPARE) g_cmpFrames++;
+    }
     if (now - g_windowStart >= 1000) FlushWindow(now);
+    if (now - g_lastHookDump >= 60000) { g_lastHookDump = now; DumpHooks((now - g_startTick) / 1000.0); }   // v1.6
 }
 
 // ---------------------------------------------------------------------------
@@ -705,6 +918,21 @@ static DWORD MakeTrampoline(DWORD addr, int steal)
     memcpy(t, (void*)addr, steal);
     t[steal] = 0xE9;
     *(DWORD*)(t + steal + 1) = (addr + steal) - ((DWORD)t + steal + 5);
+    FlushInstructionCache(GetCurrentProcess(), t, 32);
+    return (DWORD)t;
+}
+
+// v1.6: 0x48A890 starts "test byte [eax+18h],1 / je 0x48A8CB" (short jump): the
+// trampoline re-creates the test and the jump with a 32-bit offset, then continues.
+static DWORD MakeTramp48A890(void)
+{
+    BYTE* t = (BYTE*)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!t) return 0;
+    memcpy(t, (void*)0x0048A890, 4);                              // test byte ptr [eax+18h],1
+    t[4] = 0x0F; t[5] = 0x84;                                     // je 0x48A8CB (rel32)
+    *(DWORD*)(t + 6) = 0x0048A8CB - ((DWORD)t + 10);
+    t[10] = 0xE9;                                                 // jmp 0x48A896
+    *(DWORD*)(t + 11) = 0x0048A896 - ((DWORD)t + 15);
     FlushInstructionCache(GetCurrentProcess(), t, 32);
     return (DWORD)t;
 }
@@ -755,6 +983,10 @@ static bool SuspendOthersSafely(void)
                 if (InRange(c.Eip, ADDR_DRIVER, STEAL_DRIVER) ||
                     InRange(c.Eip, ADDR_VISIT, STEAL_VISIT) ||
                     InRange(c.Eip, ADDR_SLERP, STEAL_SLERP)) { ok = false; break; }   // v1.4/v1.5
+                if (g_chgOk)                                                              // v1.6
+                    for (int k = 0; k < NUM_CHG && ok; k++)
+                        if (InRange(c.Eip, CHG[k].addr, CHG[k].steal)) ok = false;
+                if (!ok) break;
             }
         } while (Thread32Next(snap, &te));
     }
@@ -798,6 +1030,9 @@ static DWORD WINAPI InstallThread(LPVOID)
     GetPrivateProfileStringA("X3Perf", "MathPath", "Auto", mathStr, sizeof(mathStr), ini);    // v1.5
     g_mathCompare = GetPrivateProfileIntA("X3Perf", "MathCompare", 1, ini);                    // v1.5
     g_voice       = GetPrivateProfileIntA("X3Perf", "Voice", 1, ini);                          // v1.5
+    g_census          = GetPrivateProfileIntA("X3Perf", "Census", 1, ini);                     // v1.6
+    g_projectEvery    = GetPrivateProfileIntA("X3Perf", "ProjectEvery", 10, ini);              // v1.6
+    g_maxCacheDetails = GetPrivateProfileIntA("X3Perf", "MaxCacheDetails", 200, ini);          // v1.6
     g_mode = ParseMode(modeStr);
     if (g_mode == MODE_REPLACEMENT && !g_allowReplacement) g_mode = MODE_ORIGINAL;
     g_frameMode = g_mode;
@@ -808,12 +1043,17 @@ static DWORD WINAPI InstallThread(LPVOID)
     GetPrivateProfileStringA("X3Perf", "CompareFile", "X3Perf-compare.log", name, sizeof(name), ini);  // v1.2
     PathNextToDll(path, sizeof(path), name);
     g_cmpLog = _fsopen(path, "a", _SH_DENYWR);
+    GetPrivateProfileStringA("X3Perf", "CacheFile", "X3Perf-cache.log", name, sizeof(name), ini);   // v1.6
+    PathNextToDll(path, sizeof(path), name);
+    g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.5 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d\n",
+    Log(g_log, "# X3Perf 1.6 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
-        mathStr, g_mathCompare, g_voice);
-    Log(g_cmpLog, "# X3Perf 1.5 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+        mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
+    Log(g_cmpLog, "# X3Perf 1.6 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    Log(g_cacheLog, "# X3Perf 1.6 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -831,6 +1071,19 @@ static DWORD WINAPI InstallThread(LPVOID)
     if (!g_mathOk) { g_mathActive = MP_X87; Log(g_log, "# math path disabled: bytes at 0x4F2240 differ - slerp not hooked\n"); }
     Log(g_log, "# math path available: x87=1 Exact=1 SSE2=%d AVX=%d; requested %s, running %s\n",
         PathAvailable(MP_SSE2), PathAvailable(MP_AVX), MP_NAMES[g_mathPath], MP_NAMES[g_mathActive]);
+
+    // v1.6: change hooks, all-or-nothing (a partial set would report false "unexplained" changes)
+    g_chgOk = g_census != 0;
+    for (int i = 0; i < NUM_CHG && g_chgOk; i++)
+        if (!BytesMatch(CHG[i].addr, CHG[i].sig, sizeof(CHG[i].sig))) {
+            Log(g_log, "# census disabled: bytes at %08lX (%s) differ - no change hooks installed\n", CHG[i].addr, CHG[i].name);
+            g_chgOk = false;
+        }
+    for (int i = 0; i < NUM_CHG && g_chgOk; i++) {
+        g_chgTramp[i] = CHG[i].addr == 0x0048A890 ? MakeTramp48A890() : MakeTrampoline(CHG[i].addr, CHG[i].steal);
+        if (!g_chgTramp[i]) { Log(g_log, "# census disabled: no trampoline memory\n"); g_chgOk = false; }
+    }
+    if (g_chgOk) { g_actual.reserve(65536); g_cache.reserve(65536); }
 
     // v1.5: speech thread (falls back to beeps if speech is unavailable)
     if (g_voice) {
@@ -868,20 +1121,26 @@ static DWORD WINAPI InstallThread(LPVOID)
     if (!suspended) { Log(g_log, "# ABORT: could not find a safe moment to patch\n"); return 0; }
 
     g_startTick = g_windowStart = GetTickCount64();
+    g_lastHookDump = g_startTick;                                              // v1.6
     bool ok = WriteJump(ADDR_DRIVER, STEAL_DRIVER, (DWORD)&Hook_Driver);
     if (ok) ok = WriteJump(ADDR_VISIT, STEAL_VISIT, (DWORD)&Hook_Visit);   // v1.2: always (needed by every mode)
     if (ok && g_mathOk) {                                                      // v1.5
         g_trampSlerp = slerpTramp;
         ok = WriteJump(ADDR_SLERP, STEAL_SLERP, (DWORD)&Hook_Slerp);
     }
+    for (int i = 0; ok && g_chgOk && i < NUM_CHG; i++)                         // v1.6
+        ok = WriteJump(CHG[i].addr, CHG[i].steal, (DWORD)CHG[i].stub);
     ResumeAll();
 
     if (!ok) { Log(g_log, "# ERROR: patch write failed\n"); return 0; }
     Log(g_log, "# hooks installed. Walk: Ctrl+Shift+F9 cycles, Ctrl+Shift+F10 ORIGINAL<->REPLACEMENT. "
-               "Math: Ctrl+Shift+F11 cycles path, Ctrl+Shift+F8 toggles compare.\n");
+               "Math: Ctrl+Shift+F11 cycles path, Ctrl+Shift+F8 toggles compare. Census: %s (needs walk REPLACEMENT)\n",
+        g_chgOk ? "on, 17 change hooks" : "off");
     Log(g_log, "seconds,mode,frames,walk_ms_avg,walk_ms_max,visits_avg,active_avg,compare_frames,compare_mismatched_roots,"
                "compare_skipped_roots,depth_fallbacks,pernode_work_ms_avg,traversal_ms_avg,"
-               "math_path,math_compare,rotation_calls_per_frame,math_cmp_calls,math_cmp_diff_values,math_cmp_max_diff,math_cmp_diffs_over_1\n");
+               "math_path,math_compare,rotation_calls_per_frame,math_cmp_calls,math_cmp_diff_values,math_cmp_max_diff,math_cmp_diffs_over_1,"
+               "census,census_frames,cache_usable_frames,rebuild_frames,same_frame_changes,unexplained_changes,census_skipped,"
+               "cache_size_avg,active_list_avg,change_hook_calls,projection_frames,projection_pass_ms_avg\n");
     return 0;
 }
 
