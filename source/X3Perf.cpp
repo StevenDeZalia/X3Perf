@@ -1,32 +1,33 @@
-// X3Perf.dll - measurement-only hooks for X3: Terran Conflict 3.4 (Steam build)
-// Version 1.1 (measurement build 2): per-second walk timing + periodic census of the walk.
+// X3Perf.dll - hooks for X3: Terran Conflict 3.4 (Steam build)
+// Version 1.2: exact-equivalent replacement of the per-frame universe walk,
+// with ORIGINAL / COMPARE / REPLACEMENT modes. Design: DESIGN.md (this folder).
 //
 // VERSION HISTORY
 //   1.0  2026-12-07  Per-frame timing of the universe walk; visit/linked/flagged
 //                    counters per frame. Frozen copy: C:\X3Logs\X3Perf\X3Perf.cpp
-//   1.1  2026-12-07  Census every N seconds on two consecutive frames: link
-//                    targets by game-object class, link changes frame-to-frame
-//                    and over ~10 s, idle (skippable) nodes. Guarded reads.
-//                    Census frames excluded from timing. Needs /EHsc.
-//                    Every line or block that differs from 1.0 is tagged "v1.1".
+//   1.1  2026-12-07  Census every N seconds (link stability, idle nodes, classes).
+//                    Frozen copy: C:\X3Logs\X3Perf\1.1\X3Perf.cpp
+//   1.2  2026-12-07  New: iterative walker that follows the same pointers in the
+//                    same order, skips idle nodes and runs the game's own per-node
+//                    code for active ones; COMPARE mode; mode hotkey.
+//                    Census (1.1) is not carried over: use 1.1 for census runs.
+//                    Lines new in 1.2 are tagged "v1.2"; timing/patching code
+//                    is unchanged from 1.0/1.1 unless tagged.
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
-// Nothing about the game's behaviour is changed: the hooks read, count and
-// time, then run the original code unmodified.
 //
 //   0x0048FDF0  walk driver, called once per frame from the main loop (0x404AEE)
-//   0x0048FB50  recursive per-node visit (__thiscall, ECX = node)
-//   0x0060464C  pointer to the structure the walk belongs to; +0x80 = its id hash
-//   0x00604640  game world; +0x14 = object-id hash (used by SA_* natives)
+//   0x0048FB50  recursive per-node visit (__thiscall, ECX = node), post-order
+//   0x0048FB84  first instruction after the child loop (the per-node work)
 //   0x00604708  number of nodes the walk collected this frame (max 1024)
 //
-// Node fields read (MEDIUM confidence, from machine code): +0x00 next sibling,
-// +0x0C child list (sentinel-terminated), +0x1F4 flags, +0x258 link id.
-// Game object field read: +0x48 class (WORD, SSTYPE_* per x3kc docs).
+// Node fields (MEDIUM): +0x00 next sibling, +0x0C child list (sentinel-terminated),
+// +0x1F4 flags, +0x258 link id. A node is "active" if (link != 0 and flag 0x200
+// clear) or flag 0x1000 set; otherwise the original code does nothing for it.
 //
-// Safety rule from the project plan: if the code bytes at either hook address
-// are not exactly what we expect, NOTHING is patched and the reason is logged.
-// Build as 32-bit (x86) only. See README.md.
+// Safety: signature check on every byte the hooks and the self-only thunk rely
+// on; nothing is patched on any mismatch. REPLACEMENT is off unless
+// AllowReplacement=1. Build as 32-bit (x86) only. See README.md.
 
 #if !defined(_M_IX86)
 #error X3Perf must be built as 32-bit x86 (use the "x86 Native Tools Command Prompt").
@@ -39,71 +40,86 @@
 #include <stdarg.h>
 #include <share.h>
 #include <string.h>
-#include <unordered_map>
+#include <xmmintrin.h>   // v1.2: _mm_prefetch
+#include <vector>        // v1.2: COMPARE sequences
+#pragma comment(lib, "user32.lib")   // v1.2 build fix: GetAsyncKeyState (hotkey)
+// v1.2: C4733 warns that VisitSelf writes FS:[0]. That is intended: it rebuilds the
+// game's own SEH frame, and the handler (0x5304D0) lives in X3TC.exe, which is what
+// Windows checks it against, not this DLL.
+#pragma warning(disable: 4733)
 
 // ---------------------------------------------------------------------------
 // Target addresses and expected bytes (X3TC.exe 3.4, fixed base 0x400000)
 // ---------------------------------------------------------------------------
 static const DWORD ADDR_DRIVER    = 0x0048FDF0;
 static const DWORD ADDR_VISIT     = 0x0048FB50;
+static const DWORD ADDR_SELFWORK  = 0x0048FB84;   // v1.2
 static const DWORD ADDR_COLLECTED = 0x00604708;
-// v1.1: tables used by the census lookups
-static const DWORD ADDR_SCENEPTR  = 0x0060464C;   // walk's owner; +0x80 = id hash
-static const DWORD ADDR_WORLDPTR  = 0x00604640;   // game world; +0x14 = object-id hash
 
 static const BYTE SIG_DRIVER[] = { 0xA1,0x4C,0x46,0x60,0x00, 0x53, 0x56, 0x8B,0x70,0x28,
                                    0x33,0xDB, 0x39,0x1E, 0x57, 0x89 };
-static const BYTE SIG_VISIT[]  = { 0x6A,0xFF, 0x64,0xA1,0x00,0x00,0x00,0x00, 0x68,0xD0,0x04,0x53,0x00,
-                                   0x50, 0x64,0x89,0x25,0x00,0x00,0x00,0x00, 0x83,0xEC,0x20 };
-static const int STEAL_DRIVER = 5;  // mov eax,[0x60464C]
-static const int STEAL_VISIT  = 8;  // push -1 ; mov eax,fs:[0]
+// v1.2: extended to cover the whole prologue, the child loop and the first
+// instruction of the per-node work, because the self-only thunk depends on them.
+static const BYTE SIG_VISIT[]  = {
+    0x6A,0xFF,                                  // push -1
+    0x64,0xA1,0x00,0x00,0x00,0x00,              // mov eax,fs:[0]
+    0x68,0xD0,0x04,0x53,0x00,                   // push 0x5304D0 (SEH handler)
+    0x50,                                       // push eax
+    0x64,0x89,0x25,0x00,0x00,0x00,0x00,         // mov fs:[0],esp
+    0x83,0xEC,0x20,                             // sub esp,20h
+    0x53, 0x55, 0x56,                           // push ebx / ebp / esi
+    0x8B,0xE9,                                  // mov ebp,ecx
+    0x8B,0x75,0x0C,                             // mov esi,[ebp+0Ch]
+    0x83,0x3E,0x00,                             // cmp dword [esi],0
+    0x57,                                       // push edi
+    0x74,0x0E,                                  // je 0x48FB84
+    0x8B,0xCE,                                  // mov ecx,esi
+    0xE8,0xD3,0xFF,0xFF,0xFF,                   // call 0x48FB50
+    0x8B,0x36,                                  // mov esi,[esi]
+    0x83,0x3E,0x00,                             // cmp dword [esi],0
+    0x75,0xF2,                                  // jne 0x48FB76
+    0x8B,0x8D,0x58,0x02,0x00,0x00 };            // 0x48FB84: mov ecx,[ebp+258h]
+static const int STEAL_DRIVER = 5;
+static const int STEAL_VISIT  = 8;
 
-// v1.1: SSTYPE_* class names from the x3kc documentation
-static const char* CLASS_NAMES[32] = {
-    "Bullet","Sector","Background","Sun","Planet","Dock","Factory","Ship","Laser","Shield",
-    "Missile","WareEnergy","WareNatural","WareBio","WareFood","WareMinerals","WareTech",
-    "Asteroid","Warpgate","Camera","Special","Nebula","InStation","Dummy","Command",
-    "Cockpit","DataType","ExplosionBody","Debris","DockWreck","FactoryWreck","ShipWreck" };
+// v1.2: modes
+enum { MODE_ORIGINAL = 0, MODE_COMPARE = 1, MODE_REPLACEMENT = 2 };
+static const char* MODE_NAMES[] = { "ORIGINAL", "COMPARE", "REPLACEMENT" };
 
 // ---------------------------------------------------------------------------
-// State (main thread only, except during installation)
+// State (game main thread only, except during installation)
 // ---------------------------------------------------------------------------
 static HMODULE g_self;
 static FILE*   g_log;
-// v1.1: census log and settings
-static FILE*   g_census;
-static int     g_countVisits = 1;
-static int     g_censusEvery = 10;      // seconds; 0 = off
+static FILE*   g_cmpLog;                 // v1.2
+static int     g_mode = MODE_ORIGINAL;   // v1.2: requested mode
+static int     g_frameMode;              // v1.2: mode used for the current frame
+static int     g_allowReplacement;       // v1.2
+static int     g_maxMismatchDetails = 50;// v1.2
 
 static DWORD g_trampDriver;
 static DWORD g_trampVisit;
 
-static volatile LONG g_visits, g_linked, g_flagged;
-// v1.1
-static volatile LONG g_censusFrame;      // 1 while a census frame is being walked
+static volatile LONG g_inWalk;           // v1.2: 1 while a top-level visit is running
+static volatile LONG g_recording;        // v1.2: COMPARE: record nested visits
+static volatile LONG g_visits;
+static LONG  g_active;                   // v1.2
+
+// v1.2: COMPARE state
+static std::vector<DWORD> g_dry, g_live;
+static LONG  g_dryVisits, g_liveVisits;
+static bool  g_dryAborted;
+static DWORD g_frameNo;
 
 // per-second accumulators
 static LARGE_INTEGER g_qpf;
-static ULONGLONG g_startTick, g_windowStart, g_lastCensusTick;
+static ULONGLONG g_startTick, g_windowStart;
 static DWORD  g_frames;
 static double g_msSum, g_msMax;
-static ULONGLONG g_visitsSum, g_linkedSum, g_flaggedSum, g_collectedSum;
-static LONG   g_visitsMax;
-static DWORD  g_capHits;
+static ULONGLONG g_visitsSum, g_activeSum;
+static DWORD  g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks, g_mismatchDetails;
+static bool   g_hotkeyDown;
 
-// v1.1: census state
-// census state
-struct LinkInfo { DWORD link; DWORD target; };
-typedef std::unordered_map<DWORD, LinkInfo> LinkMap;
-static LinkMap g_cur, g_prevFrame, g_prevCensus;
-static int     g_censusStep;            // 0 idle, 1 = first frame of a pair, 2 = second
-struct CensusCounts {
-    DWORD visits, linked, flagged, idleLeaves, idleWithChildren, notGameObj, unreadable;
-    DWORD byClass[33];                  // [32] = class value out of range
-};
-static CensusCounts g_cc;
-
-// v1.1: Log() now takes the target file (1.0 wrote to one log only)
 static void Log(FILE* f, const char* fmt, ...)
 {
     if (!f) return;
@@ -112,203 +128,183 @@ static void Log(FILE* f, const char* fmt, ...)
 }
 
 // ---------------------------------------------------------------------------
-// v1.1: Guarded reads (a bad pointer must never crash the game)
+// v1.2: calling into the game
 // ---------------------------------------------------------------------------
-static bool SafeRead(DWORD addr, DWORD* out)
+#define RD(a) (*(volatile DWORD*)(a))
+
+static inline bool IsActive(DWORD n)
 {
-    __try { *out = *(volatile DWORD*)addr; return true; }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-}
-static bool SafeReadW(DWORD addr, WORD* out)
-{
-    __try { *out = *(volatile WORD*)addr; return true; }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    DWORD flags = RD(n + 0x1F4);
+    return (RD(n + 0x258) != 0 && !(flags & 0x200)) || (flags & 0x1000);
 }
 
-// Same chained-hash layout in both tables: table -> {buckets*, size}; entry -> {next, key, value}
-static DWORD HashLookup(DWORD table, DWORD key)
+// Self-only entry: the original prologue of 0x48FB50, byte-for-byte in effect,
+// then a jump past the child loop to 0x48FB84. The original epilogue returns to
+// our caller. ECX = node.
+__declspec(naked) static void VisitSelf(void)
 {
-    DWORD buckets, size, e, k, v;
-    if (!SafeRead(table, &buckets) || !buckets) return 0;
-    if (!SafeRead(table + 4, &size) || !size) return 0;
-    if (!SafeRead(buckets + ((key & (size - 1)) * 4), &e)) return 0;
-    for (int guard = 0; e && guard < 10000; guard++) {
-        if (!SafeRead(e + 4, &k)) return 0;
-        if (k == key) return SafeRead(e + 8, &v) ? v : 0;
-        if (!SafeRead(e, &e)) return 0;
+    __asm {
+        push 0xFFFFFFFF
+        mov  eax, dword ptr fs:[0]
+        push 0x005304D0
+        push eax
+        mov  dword ptr fs:[0], esp
+        sub  esp, 0x20
+        push ebx
+        push ebp
+        push esi
+        mov  ebp, ecx
+        mov  esi, [ebp + 0x0C]
+        push edi
+        push 0x0048FB84
+        ret
     }
-    return 0;
 }
 
-static DWORD WalkHashTable(void)
+__declspec(noinline) static void CallSelf(DWORD node)
 {
-    DWORD scene, table;
-    if (!SafeRead(ADDR_SCENEPTR, &scene) || !SafeRead(scene + 0x80, &table)) return 0;
-    return table;
+    __asm {
+        mov  ecx, node
+        call VisitSelf
+    }
 }
-static DWORD GameHashTable(void)
+
+__declspec(noinline) static void CallOriginal(DWORD node)
 {
-    DWORD world, table;
-    if (!SafeRead(ADDR_WORLDPTR, &world) || !SafeRead(world + 0x14, &table)) return 0;
-    return table;
+    __asm {
+        mov  ecx, node
+        call dword ptr [g_trampVisit]
+    }
 }
 
 // ---------------------------------------------------------------------------
-// v1.1: Census: called for every visited node, only on census frames
+// v1.2: iterative walker, equivalent to the original recursion:
+//   c = [n+0C]; while [c] != 0 { visit(c); c = [c] (read after visit) }; self(n)
+// dry = true: no calls, record active nodes in pre-order (for COMPARE).
 // ---------------------------------------------------------------------------
-static void __cdecl RecordVisit(DWORD node)
-{
-    DWORD flags, link, childHead, firstChild = 0;
-    g_cc.visits++;
-    if (!SafeRead(node + 0x1F4, &flags) || !SafeRead(node + 0x258, &link) ||
-        !SafeRead(node + 0x0C, &childHead)) { g_cc.unreadable++; return; }
-    bool hasChildren = childHead && SafeRead(childHead, &firstChild) && firstChild != 0;
-    bool linked  = link != 0 && !(flags & 0x200);
-    bool flagged = (flags & 0x1000) != 0;
-    if (flagged) g_cc.flagged++;
-    if (!linked && !flagged) { if (hasChildren) g_cc.idleWithChildren++; else g_cc.idleLeaves++; }
-    if (!linked) return;
+#define MAX_DEPTH 4096
+struct Frame { DWORD node; DWORD child; };
+static Frame g_stack[MAX_DEPTH];
 
-    g_cc.linked++;
-    DWORD target = HashLookup(WalkHashTable(), link);
-    DWORD gobj   = HashLookup(GameHashTable(), link);
-    WORD cls;
-    if (gobj && SafeReadW(gobj + 0x48, &cls)) g_cc.byClass[cls < 32 ? cls : 32]++;
-    else g_cc.notGameObj++;
-    LinkInfo li = { link, target };
-    g_cur[node] = li;
+static inline void Prefetch3(DWORD n)
+{
+    if (!n) return;
+    _mm_prefetch((const char*)n, _MM_HINT_T0);
+    _mm_prefetch((const char*)(n + 0x1F4), _MM_HINT_T0);
+    _mm_prefetch((const char*)(n + 0x258), _MM_HINT_T0);
 }
 
-struct Churn { DWORD same, targetChanged, linkChanged, added, removed; };
-static Churn Compare(const LinkMap& now, const LinkMap& before)
+static void Walk(DWORD root, bool dry)
 {
-    Churn c = { 0, 0, 0, 0, 0 };
-    DWORD matched = 0;
-    for (LinkMap::const_iterator it = now.begin(); it != now.end(); ++it) {
-        LinkMap::const_iterator p = before.find(it->first);
-        if (p == before.end()) { c.added++; continue; }
-        matched++;
-        if (p->second.link != it->second.link) c.linkChanged++;
-        else if (p->second.target != it->second.target) c.targetChanged++;
-        else c.same++;
-    }
-    c.removed = (DWORD)before.size() - matched;
-    return c;
-}
+    int sp = 0;
+    g_stack[0].node = root;
+    g_stack[0].child = RD(root + 0x0C);
+    sp = 1;
+    if (dry) { g_dryVisits++; if (IsActive(root)) g_dry.push_back(root); }
+    else g_visits++;
 
-static void WriteCensus(ULONGLONG now)
-{
-    double secs = (now - g_startTick) / 1000.0;
-    Churn f = Compare(g_cur, g_prevFrame);
-    char classes[1024] = ""; size_t used = 0;
-    for (int i = 0; i <= 32; i++) {
-        if (!g_cc.byClass[i]) continue;
-        int n = _snprintf_s(classes + used, sizeof(classes) - used, _TRUNCATE, "%s%s=%lu",
-                            used ? ";" : "", i < 32 ? CLASS_NAMES[i] : "OutOfRange", g_cc.byClass[i]);
-        if (n > 0) used += n;
-    }
-    if (g_prevCensus.empty()) {
-        Log(g_census, "%.1f,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,,,,,,\"%s\"\n",
-            secs, g_cc.visits, g_cc.linked, g_cc.flagged, g_cc.idleLeaves, g_cc.idleWithChildren,
-            g_cc.notGameObj, g_cc.unreadable,
-            f.same, f.targetChanged, f.linkChanged, f.added, f.removed, classes);
-    } else {
-        Churn l = Compare(g_cur, g_prevCensus);
-        Log(g_census, "%.1f,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,\"%s\"\n",
-            secs, g_cc.visits, g_cc.linked, g_cc.flagged, g_cc.idleLeaves, g_cc.idleWithChildren,
-            g_cc.notGameObj, g_cc.unreadable,
-            f.same, f.targetChanged, f.linkChanged, f.added, f.removed,
-            l.same, l.targetChanged, l.linkChanged, l.added, l.removed, classes);
+    while (sp > 0) {
+        Frame* f = &g_stack[sp - 1];
+        DWORD c = f->child;
+        DWORD cnext = c ? RD(c) : 0;
+        if (cnext != 0) {                         // c is a real child (not the sentinel)
+            if (sp >= MAX_DEPTH) {                // too deep: hand this subtree to the original code
+                if (dry) { g_dryAborted = true; return; }
+                g_fallbacks++;
+                CallOriginal(c);                  // g_inWalk is set, so nested visits go straight to the original
+                f->child = RD(c);
+                continue;
+            }
+            Prefetch3(cnext);                     // next sibling: fetch while we descend into c
+            g_stack[sp].node = c;
+            g_stack[sp].child = RD(c + 0x0C);
+            sp++;
+            if (dry) { g_dryVisits++; if (IsActive(c)) g_dry.push_back(c); }
+            else g_visits++;
+        } else {                                  // all children done: this node's own work
+            DWORD n = f->node;
+            if (!dry && IsActive(n)) { g_active++; CallSelf(n); }
+            sp--;
+            if (sp > 0) {
+                Frame* p = &g_stack[sp - 1];
+                p->child = RD(p->child);          // next sibling, read after the subtree finished
+            }
+        }
     }
 }
 
 // ---------------------------------------------------------------------------
 // Hooks
 // ---------------------------------------------------------------------------
-typedef void (__cdecl *DriverFn)(void);
-
-static void FlushWindow(ULONGLONG now)
+// v1.2: records a nested visit of the original walk (COMPARE), pre-order, at entry
+static void __cdecl RecordNested(DWORD node)
 {
-    if (g_frames == 0) { g_windowStart = now; return; }
-    double secs = (now - g_startTick) / 1000.0;
-    Log(g_log, "%.1f,%lu,%.3f,%.3f,%.0f,%ld,%.0f,%.0f,%.0f,%lu\n",
-        secs, g_frames, g_msSum / g_frames, g_msMax,
-        (double)g_visitsSum / g_frames, g_visitsMax,
-        (double)g_linkedSum / g_frames, (double)g_flaggedSum / g_frames,
-        (double)g_collectedSum / g_frames, g_capHits);
-    g_frames = 0; g_msSum = 0; g_msMax = 0;
-    g_visitsSum = g_linkedSum = g_flaggedSum = g_collectedSum = 0;
-    g_visitsMax = 0; g_capHits = 0;
-    g_windowStart = now;
+    g_liveVisits++;
+    if (IsActive(node)) g_live.push_back(node);
 }
 
-static void __cdecl Hook_Driver(void)
+// v1.2: every top-level call from the driver lands here
+static void __cdecl TopLevelVisit(DWORD node)
 {
-    ULONGLONG now = GetTickCount64();
-
-    // v1.1: census scheduling (1.0 had no census)
-    // Census runs on two consecutive frames every g_censusEvery seconds.
-    if (g_countVisits && g_censusEvery > 0) {
-        if (g_censusStep == 0 && now - g_lastCensusTick >= (ULONGLONG)g_censusEvery * 1000) g_censusStep = 1;
-        else if (g_censusStep == 1) g_censusStep = 2;
+    int mode = g_frameMode;
+    g_inWalk = 1;
+    if (mode == MODE_REPLACEMENT) {
+        Walk(node, false);
+        g_inWalk = 0;
+        return;
     }
-    bool census = g_censusStep != 0;
-    if (census) { memset(&g_cc, 0, sizeof(g_cc)); g_cur.clear(); g_censusFrame = 1; }
+    if (mode == MODE_COMPARE) {
+        g_dry.clear(); g_live.clear();
+        g_dryVisits = g_liveVisits = 0; g_dryAborted = false;
+        Walk(node, true);
+        g_recording = 1;
+        RecordNested(node);                       // the top-level node itself
+    }
+    g_visits++;                                   // the top-level node (nested ones are counted in Hook_Visit)
+    CallOriginal(node);                           // the game's own walk, unchanged
+    g_recording = 0;
+    g_inWalk = 0;
 
-    g_visits = 0; g_linked = 0; g_flagged = 0;
-    LARGE_INTEGER t0, t1;
-    QueryPerformanceCounter(&t0);
-    ((DriverFn)g_trampDriver)();               // the original walk, unchanged
-    QueryPerformanceCounter(&t1);
-    g_censusFrame = 0;
-
-    // v1.1: finish a census frame and skip timing for it
-    if (census) {
-        if (g_censusStep == 1) {
-            g_prevFrame.swap(g_cur);                // first frame: keep as baseline
-        } else {
-            WriteCensus(now);                       // second frame: compare and write
-            g_prevCensus.swap(g_cur);
-            g_prevFrame.clear(); g_cur.clear();
-            g_censusStep = 0;
-            g_lastCensusTick = now;
+    if (mode == MODE_COMPARE) {
+        if (g_dryAborted) { g_cmpSkipped++; return; }
+        bool same = g_dryVisits == g_liveVisits && g_dry.size() == g_live.size();
+        size_t firstDiff = (size_t)-1;
+        if (same) {
+            for (size_t i = 0; i < g_dry.size(); i++)
+                if (g_dry[i] != g_live[i]) { same = false; firstDiff = i; break; }
         }
-        return;                                     // census frames are slow: keep them out of timing
+        if (!same) {
+            g_cmpMismatchFrames++;
+            if (g_mismatchDetails < (DWORD)g_maxMismatchDetails) {
+                g_mismatchDetails++;
+                Log(g_cmpLog, "frame %lu root %08lX: visits new=%ld orig=%ld, active new=%u orig=%u, first difference at #%d (new %08lX, orig %08lX)\n",
+                    g_frameNo, node, g_dryVisits, g_liveVisits, (unsigned)g_dry.size(), (unsigned)g_live.size(),
+                    (int)firstDiff,
+                    firstDiff != (size_t)-1 ? g_dry[firstDiff] : 0,
+                    firstDiff != (size_t)-1 ? g_live[firstDiff] : 0);
+            }
+        }
+        g_active += (LONG)g_live.size();
     }
-
-    double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)g_qpf.QuadPart;
-    LONG collected = *(volatile LONG*)ADDR_COLLECTED;
-    g_frames++;
-    g_msSum += ms; if (ms > g_msMax) g_msMax = ms;
-    g_visitsSum += g_visits; if (g_visits > g_visitsMax) g_visitsMax = g_visits;
-    g_linkedSum += g_linked; g_flaggedSum += g_flagged; g_collectedSum += collected;
-    if (collected >= 1024) g_capHits++;
-    if (now - g_windowStart >= 1000) FlushWindow(now);
 }
 
-// Entry of every per-node visit (ECX = node). Counts, optionally records a
-// census entry, then continues into the original function.
 __declspec(naked) static void Hook_Visit(void)
 {
     __asm {
+        cmp  dword ptr [g_inWalk], 0              ; v1.2: top-level call from the driver?
+        jne  nested
+        push ecx
+        call TopLevelVisit
+        add  esp, 4
+        ret
+    nested:                                       ; recursion inside the original walk
         add  dword ptr [g_visits], 1
-        cmp  dword ptr [ecx + 0x258], 0
-        je   no_link
-        test dword ptr [ecx + 0x1F4], 0x200
-        jnz  no_link
-        add  dword ptr [g_linked], 1
-    no_link:
-        test dword ptr [ecx + 0x1F4], 0x1000
-        jz   no_flag
-        add  dword ptr [g_flagged], 1
-    no_flag:
-        ; v1.1: on census frames, record this node (registers and flags preserved)
-        cmp  dword ptr [g_censusFrame], 0
+        cmp  dword ptr [g_recording], 0
         je   go_on
         pushfd
         pushad
         push ecx
-        call RecordVisit
+        call RecordNested
         add  esp, 4
         popad
         popfd
@@ -317,8 +313,59 @@ __declspec(naked) static void Hook_Visit(void)
     }
 }
 
+typedef void (__cdecl *DriverFn)(void);
+
+static void FlushWindow(ULONGLONG now)
+{
+    if (g_frames == 0) { g_windowStart = now; return; }
+    double secs = (now - g_startTick) / 1000.0;
+    Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu\n",
+        secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
+        (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
+        g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks);
+    g_frames = 0; g_msSum = 0; g_msMax = 0; g_visitsSum = g_activeSum = 0;
+    g_cmpFrames = g_cmpMismatchFrames = g_cmpSkipped = g_fallbacks = 0;
+    g_windowStart = now;
+}
+
+// v1.2: Ctrl+Shift+F9 cycles the allowed modes; switches only between frames
+static void PollHotkey(ULONGLONG now)
+{
+    bool down = (GetAsyncKeyState(VK_F9) & 0x8000) && (GetAsyncKeyState(VK_CONTROL) & 0x8000) &&
+                (GetAsyncKeyState(VK_SHIFT) & 0x8000);
+    if (down && !g_hotkeyDown) {
+        int next = (g_mode + 1) % 3;
+        if (next == MODE_REPLACEMENT && !g_allowReplacement) next = MODE_ORIGINAL;
+        FlushWindow(now);                         // close the window under the old mode
+        g_mode = next;
+        Log(g_log, "# %.1f s: mode switched to %s\n", (now - g_startTick) / 1000.0, MODE_NAMES[g_mode]);
+    }
+    g_hotkeyDown = down;
+}
+
+static void __cdecl Hook_Driver(void)
+{
+    ULONGLONG now = GetTickCount64();
+    PollHotkey(now);
+    if (g_mode != g_frameMode) { FlushWindow(now); g_frameMode = g_mode; }
+    g_frameNo++;
+
+    g_visits = 0; g_active = 0;
+    LARGE_INTEGER t0, t1;
+    QueryPerformanceCounter(&t0);
+    ((DriverFn)g_trampDriver)();                  // the driver; top-level visits go through Hook_Visit
+    QueryPerformanceCounter(&t1);
+
+    double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)g_qpf.QuadPart;
+    g_frames++;
+    g_msSum += ms; if (ms > g_msMax) g_msMax = ms;
+    g_visitsSum += g_visits; g_activeSum += g_active;
+    if (g_frameMode == MODE_COMPARE) g_cmpFrames++;
+    if (now - g_windowStart >= 1000) FlushWindow(now);
+}
+
 // ---------------------------------------------------------------------------
-// Patching helpers
+// Patching helpers (unchanged from 1.0)
 // ---------------------------------------------------------------------------
 static bool BytesMatch(DWORD addr, const BYTE* sig, size_t n)
 {
@@ -403,31 +450,43 @@ static void PathNextToDll(char* out, size_t n, const char* name)
     strncat_s(out, n, name, _TRUNCATE);
 }
 
+static int ParseMode(const char* s)                // v1.2
+{
+    if (!_stricmp(s, "COMPARE")) return MODE_COMPARE;
+    if (!_stricmp(s, "REPLACEMENT")) return MODE_REPLACEMENT;
+    return MODE_ORIGINAL;
+}
+
 static DWORD WINAPI InstallThread(LPVOID)
 {
-    char ini[MAX_PATH], name[MAX_PATH], path[MAX_PATH];
+    char ini[MAX_PATH], name[MAX_PATH], path[MAX_PATH], modeStr[32];
     PathNextToDll(ini, sizeof(ini), "X3Perf.ini");
-    g_countVisits = GetPrivateProfileIntA("X3Perf", "CountVisits", 1, ini);
-    // v1.1: new settings CensusEverySeconds and CensusFile
-    g_censusEvery = GetPrivateProfileIntA("X3Perf", "CensusEverySeconds", 10, ini);
+    GetPrivateProfileStringA("X3Perf", "Mode", "ORIGINAL", modeStr, sizeof(modeStr), ini);   // v1.2
+    g_allowReplacement = GetPrivateProfileIntA("X3Perf", "AllowReplacement", 0, ini);         // v1.2
+    g_maxMismatchDetails = GetPrivateProfileIntA("X3Perf", "MaxMismatchDetails", 50, ini);    // v1.2
+    g_mode = ParseMode(modeStr);
+    if (g_mode == MODE_REPLACEMENT && !g_allowReplacement) g_mode = MODE_ORIGINAL;
+    g_frameMode = g_mode;
+
     GetPrivateProfileStringA("X3Perf", "LogFile", "X3Perf.log", name, sizeof(name), ini);
     PathNextToDll(path, sizeof(path), name);
     g_log = _fsopen(path, "a", _SH_DENYWR);
-    GetPrivateProfileStringA("X3Perf", "CensusFile", "X3Perf-census.log", name, sizeof(name), ini);
+    GetPrivateProfileStringA("X3Perf", "CompareFile", "X3Perf-compare.log", name, sizeof(name), ini);  // v1.2
     PathNextToDll(path, sizeof(path), name);
-    if (g_countVisits && g_censusEvery > 0) g_census = _fsopen(path, "a", _SH_DENYWR);
+    g_cmpLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.1 session %04d-%02d-%02d %02d:%02d:%02d, CountVisits=%d, CensusEverySeconds=%d\n",
-        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, g_countVisits, g_censusEvery);
+    Log(g_log, "# X3Perf 1.2 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d\n",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement);
+    Log(g_cmpLog, "# X3Perf 1.2 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
     if (!BytesMatch(ADDR_DRIVER, SIG_DRIVER, sizeof(SIG_DRIVER))) { Log(g_log, "# ABORT: bytes at 0x48FDF0 differ (wrong X3TC.exe build?) - nothing patched\n"); return 0; }
-    if (!BytesMatch(ADDR_VISIT, SIG_VISIT, sizeof(SIG_VISIT)))    { Log(g_log, "# ABORT: bytes at 0x48FB50 differ (wrong X3TC.exe build?) - nothing patched\n"); return 0; }
+    if (!BytesMatch(ADDR_VISIT, SIG_VISIT, sizeof(SIG_VISIT)))    { Log(g_log, "# ABORT: bytes at 0x48FB50-0x48FB89 differ (wrong X3TC.exe build?) - nothing patched\n"); return 0; }
 
     QueryPerformanceFrequency(&g_qpf);
-    // v1.1: pre-size the census maps
-    g_cur.reserve(32768); g_prevFrame.reserve(32768); g_prevCensus.reserve(32768);
+    g_dry.reserve(65536); g_live.reserve(65536);  // v1.2
     g_trampDriver = MakeTrampoline(ADDR_DRIVER, STEAL_DRIVER);
     g_trampVisit  = MakeTrampoline(ADDR_VISIT, STEAL_VISIT);
     if (!g_trampDriver || !g_trampVisit) { Log(g_log, "# ABORT: could not allocate trampolines\n"); return 0; }
@@ -440,24 +499,14 @@ static DWORD WINAPI InstallThread(LPVOID)
     if (!suspended) { Log(g_log, "# ABORT: could not find a safe moment to patch\n"); return 0; }
 
     g_startTick = g_windowStart = GetTickCount64();
-    // v1.1: first census about 3 s after the hooks go in
-    g_lastCensusTick = g_startTick - (ULONGLONG)g_censusEvery * 1000 + 3000;   // first census ~3 s in
     bool ok = WriteJump(ADDR_DRIVER, STEAL_DRIVER, (DWORD)&Hook_Driver);
-    if (ok && g_countVisits) ok = WriteJump(ADDR_VISIT, STEAL_VISIT, (DWORD)&Hook_Visit);
+    if (ok) ok = WriteJump(ADDR_VISIT, STEAL_VISIT, (DWORD)&Hook_Visit);   // v1.2: always (needed by every mode)
     ResumeAll();
 
     if (!ok) { Log(g_log, "# ERROR: patch write failed\n"); return 0; }
-    Log(g_log, "# hooks installed: driver=yes visit=%s\n", g_countVisits ? "yes" : "no");
-    Log(g_log, "seconds,frames,walk_ms_avg,walk_ms_max,visits_avg,visits_max,linked_avg,flagged_avg,collected_avg,frames_at_1024_cap\n");
-    // v1.1: census log header
-    if (g_census) {
-        Log(g_census, "# X3Perf 1.1 census session %04d-%02d-%02d %02d:%02d:%02d\n",
-            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-        Log(g_census, "seconds,visits,linked,flagged,idle_leaves,idle_with_children,linked_not_game_object,unreadable,"
-                      "frame_same,frame_target_changed,frame_link_changed,frame_added,frame_removed,"
-                      "since_last_same,since_last_target_changed,since_last_link_changed,since_last_added,since_last_removed,"
-                      "linked_by_game_class\n");
-    }
+    Log(g_log, "# hooks installed. Hotkey Ctrl+Shift+F9 cycles ORIGINAL -> COMPARE%s\n",
+        g_allowReplacement ? " -> REPLACEMENT" : " (REPLACEMENT disabled)");
+    Log(g_log, "seconds,mode,frames,walk_ms_avg,walk_ms_max,visits_avg,active_avg,compare_frames,compare_mismatched_roots,compare_skipped_roots,depth_fallbacks\n");
     return 0;
 }
 

@@ -1,55 +1,33 @@
-# X3Perf 1.1 (measurement build 2)
+# X3Perf 1.2: exact-equivalent universe walk (ORIGINAL / COMPARE / REPLACEMENT)
 
-Counts and times the per-frame universe walk in X3TC 3.4 (Steam). It changes no
-game behaviour and no files: hooks live in memory only and vanish when the game exits.
+Design and reasoning: `DESIGN.md`. Version history: top of `X3Perf.cpp` and `..\CHANGES.md`.
+Target: `X3TC.exe` 3.4 Steam, SHA-256 `17584e39...26b4`. On any other build nothing is patched.
 
-Target: `X3TC.exe` SHA-256 `17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4`.
-On any other build the DLL checks the code bytes, finds a mismatch, logs it, and patches nothing.
+## Build
+x86 Native Tools Command Prompt: `cd C:\X3Logs\X3Perf\1.2` then `build.bat`.
 
-## Build (once)
-1. Install Visual Studio 2022 Community with the **Desktop development with C++** workload.
-2. Open **x86 Native Tools Command Prompt for VS 2022** from the Start menu (it must be x86).
-3. `cd` to this folder and run `build.bat`.
-   You get `X3Perf.dll` and `X3PerfInject.exe`.
+## Validation order (do not skip steps)
+1. **COMPARE** (the default in `X3Perf.ini`): start the game, load a save, run
+   `X3PerfInject.exe`, play or idle 10 minutes. Repeat on X01, X10, a busy sector, and with SETA on.
+   Pass = `compare_mismatched_roots` is 0 on every line of `X3Perf.log` and
+   `X3Perf-compare.log` has no detail lines. Any mismatch: stop and send the logs.
+2. Only then set `AllowReplacement=1`.
+3. **A/B timing**: in one session press **Ctrl+Shift+F9** to cycle
+   ORIGINAL -> COMPARE -> REPLACEMENT; each switch is logged. Compare `walk_ms_avg`.
+4. **Behaviour check**: 30 minutes in REPLACEMENT with SETA, save to a NEW slot,
+   reload in the normal game (no X3Perf), check ships, stations and animations look normal.
 
-## Use
-1. Keep `X3Perf.dll`, `X3PerfInject.exe` and `X3Perf.ini` together, e.g. in `C:\X3Logs\X3Perf`.
-2. Start X3TC from Steam and load your save as usual.
-3. Run `X3PerfInject.exe`. It should print "X3Perf.dll loaded".
-4. Play or sit still as your benchmark procedure says. One line per second goes to `X3Perf.log`.
-5. Quit the game to remove the hooks.
-
-## Log columns (one row per second)
+## Log columns (`X3Perf.log`, one row per second)
 | Column | Meaning |
 |---|---|
+| mode | mode used during that second |
 | frames | frames in that second |
-| walk_ms_avg / walk_ms_max | time spent in the walk per frame |
-| visits_avg / visits_max | objects visited per frame |
-| linked_avg | visited objects with field +0x258 set and flag 0x200 clear (get a hash lookup) |
-| flagged_avg | visited objects with flag 0x1000 (collected for the follow-up pass) |
-| collected_avg | the game's own collected count (0x604708) |
-| frames_at_1024_cap | frames where the collection list was full (1024) |
+| walk_ms_avg / max | time in the whole walk per frame |
+| visits_avg | nodes visited per frame |
+| active_avg | nodes whose per-node work ran (COMPARE and REPLACEMENT only) |
+| compare_frames | frames checked in COMPARE |
+| compare_mismatched_roots | top-level subtrees where the new walker disagreed with the original |
+| compare_skipped_roots | subtrees too deep to compare (should be 0) |
+| depth_fallbacks | REPLACEMENT subtrees handed back to the original code (should be 0) |
 
-`CountVisits=1` adds a few instructions per visit, so walk times are slightly
-inflated. For clean timing, run once more with `CountVisits=0` (visit columns read 0).
-
-## Confidence
-- Hook addresses and bytes: CONFIRMED against this exe.
-- Field meanings (+0x258 link id, flag 0x200, flag 0x1000, +0x1F8 follower): MEDIUM, read from machine code.
-
-## Census log (new in 1.1): `X3Perf-census.log`
-Every `CensusEverySeconds` (default 10) X3Perf examines two consecutive frames in detail.
-Those two frames are left out of the per-second timing because the census slows them down.
-
-| Column | Meaning |
-|---|---|
-| visits, linked, flagged | as in the main log, for the census frame |
-| idle_leaves | nodes with no link, no flag and no children: nothing to do at all |
-| idle_with_children | nodes with nothing to do themselves, but with children to descend into |
-| linked_not_game_object | link ids that are not in the game's object-id table |
-| frame_same / _target_changed / _link_changed / _added / _removed | links compared with the frame before |
-| since_last_* | the same, compared with the previous census (about 10 s earlier) |
-| linked_by_game_class | the game-object class each link id belongs to (Ship, Dock, Missile, ...) |
-
-`frame_same` close to `linked` means links almost never change between frames,
-which is what makes caching them safe.
+Note: COMPARE walks every subtree twice (dry run + original), so its timing is slower than either mode.
