@@ -79,6 +79,16 @@
 //                    node's parent chain (+0x18) is checked against the real walker's stack
 //                    (also sampled every StackCheckEvery frames). Critical counters:
 //                    uncovered_frames and stack_mismatches (must stay 0). Tagged "v1.7".
+//                    Frozen copy: C:\X3Logs\X3Perf\1.7\X3Perf.cpp
+//   1.7.1 2026-12-08 1.7's first run: 91% of frames cache-usable, stack checks all correct,
+//                    but ~7 UNCOVERED frames per minute (always the same scene object, nodes
+//                    swapped by 2 positions, only "not relevant" attach/detach calls seen).
+//                    Suspect: the parent pointer (+0x18) chain misses some real ancestors, so
+//                    the relevant set was incomplete. 1.7.1 builds the relevant set from the
+//                    walker's own stack (exact ancestors as the walk sees them), checks every
+//                    active node's +0x18 against the walker's parent (parent_mismatches), and
+//                    samples the resume check at every 1000th active node every 50 frames.
+//                    Tagged "v1.7.1".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -280,6 +290,60 @@ static DWORD g_cenStackChecks, g_cenStackMismatches;   // v1.7 (per log window)
 static ULONGLONG g_totStackChecks, g_totStackMismatches;
 static int   g_stackDetails;
 
+// --- v1.7.1: "relevant" set = cached nodes (flag 1) and their ancestors (flag 2), built
+// during every full walk from the walker's own stack (exact ancestors in walk order) into
+// a second table, swapped in when the cache is rebuilt from that walk. ---
+#define REL_BITS 18
+#define REL_SIZE (1u << REL_BITS)
+struct RelTable { DWORD key[REL_SIZE]; DWORD gen[REL_SIZE]; BYTE flag[REL_SIZE]; DWORD curGen, count; bool valid; };
+static RelTable g_relA, g_relB;
+static RelTable* g_rel = &g_relA;          // used by the hooks (matches g_cache)
+static RelTable* g_relBuild = &g_relB;     // being built by this frame's walk
+static bool  g_relValid;
+static DWORD g_relOverflows;
+static inline DWORD RelHash(DWORD k) { return ((k >> 3) * 2654435761u) >> (32 - REL_BITS); }
+static BYTE RelLookup(DWORD k)
+{
+    RelTable* t = g_rel;
+    DWORD h = RelHash(k);
+    for (;;) {
+        if (t->gen[h] != t->curGen) return 0;
+        if (t->key[h] == k) return t->flag[h];
+        h = (h + 1) & (REL_SIZE - 1);
+    }
+}
+static bool RelInsert(RelTable* t, DWORD k, BYTE f)     // true if new
+{
+    DWORD h = RelHash(k);
+    for (;;) {
+        if (t->gen[h] != t->curGen) { t->gen[h] = t->curGen; t->key[h] = k; t->flag[h] = f; t->count++; return true; }
+        if (t->key[h] == k) { t->flag[h] |= f; return false; }
+        h = (h + 1) & (REL_SIZE - 1);
+    }
+}
+static void RelStartBuild(void) { g_relBuild->curGen++; g_relBuild->count = 0; g_relBuild->valid = true; }
+// Called by the walker for an active node n whose frame is g_stack[sp-1]: n and every node
+// below it on the stack (its ancestors) become relevant.
+static void RelAddActive(DWORD n, int sp)
+{
+    RelTable* t = g_relBuild;
+    if (!t->valid) return;
+    RelInsert(t, n, 1);
+    for (int j = sp - 2; j >= 0; j--)
+        if (!RelInsert(t, g_stack[j].node, 2)) break;   // already there: so are its ancestors
+    if (t->count > REL_SIZE / 2) { t->valid = false; g_relOverflows++; }
+}
+static void InvalidateCache(void) { g_cacheValid = false; g_relValid = false; }
+static void RebuildCache(void)
+{
+    g_cache.swap(g_actual); g_cacheValid = true;
+    RelTable* t = g_rel; g_rel = g_relBuild; g_relBuild = t;
+    g_relValid = g_rel->valid;
+}
+
+// v1.7.1: parent pointer check (R6) for every active node
+static DWORD g_cenParentMismatches; static ULONGLONG g_totParentMismatches; static int g_parentDetails;
+
 // v1.7: the walker has just finished node n's own work and popped it (sp = frames left).
 // A cached walk resuming here would rebuild the stack from n's parent chain (+0x18) up to
 // the current root, each level pointing at the next child to visit. Check that this equals
@@ -352,7 +416,20 @@ static void Walk(DWORD root, bool dry)
             bool did = false;                                 // v1.7
             if (!dry && IsActive(n)) {
                 g_active++;
-                if (g_censusOn) g_actual.push_back(n);   // v1.6: active at the moment of its own work
+                if (g_censusOn) {
+                    g_actual.push_back(n);                // v1.6: active at the moment of its own work
+                    RelAddActive(n, sp);                  // v1.7.1
+                    DWORD wp = sp >= 2 ? g_stack[sp - 2].node : 0;   // v1.7.1: parent as the walk sees it
+                    DWORD pp = RD(n + 0x18);
+                    if (pp != wp) {
+                        g_cenParentMismatches++; g_totParentMismatches++;
+                        if (g_parentDetails < 50) {
+                            g_parentDetails++;
+                            Log(g_cacheLog, "PARENT-MISMATCH frame %lu: node %08lX +18 %08lX walk parent %08lX depth %d root %08lX owner %08lX\n",
+                                g_frameNo, n, pp, wp, sp - 1, g_curRoot, RD(n + 0x1C));
+                        }
+                    }
+                }
                 unsigned __int64 t0 = __rdtsc();      // v1.3.1: time the game's per-node work
                 CallSelf(n);
                 g_selfTicks += __rdtsc() - t0;
@@ -367,7 +444,7 @@ static void Walk(DWORD root, bool dry)
                 if (g_walkDirtyNew && g_resumeIdx < 0) {
                     g_resumeIdx = (long)g_actual.size();
                     StackCheck(n, sp, "resume");
-                } else if (g_stackSampleAt && g_active == g_stackSampleAt) {
+                } else if (g_stackSampleAt && (g_active % g_stackSampleAt) == 0) {   // v1.7.1: every 1000th
                     StackCheck(n, sp, "sample");
                 }
             }
@@ -707,48 +784,8 @@ static const ChgHook CHG[NUM_CHG] = {
 };
 static bool g_chgOk;                           // all 17 hooked (all-or-nothing)
 
-// --- v1.7: "relevant" set = cached nodes (flag 1) and their ancestors (flag 2) ---
-#define REL_BITS 18
-#define REL_SIZE (1u << REL_BITS)
-static DWORD g_relKey[REL_SIZE], g_relGen[REL_SIZE];
-static BYTE  g_relFlag[REL_SIZE];
-static DWORD g_relCurGen, g_relCount;
-static bool  g_relValid;
-static inline DWORD RelHash(DWORD k) { return ((k >> 3) * 2654435761u) >> (32 - REL_BITS); }
-static BYTE RelLookup(DWORD k)
-{
-    DWORD h = RelHash(k);
-    for (;;) {
-        if (g_relGen[h] != g_relCurGen) return 0;
-        if (g_relKey[h] == k) return g_relFlag[h];
-        h = (h + 1) & (REL_SIZE - 1);
-    }
-}
-static bool RelInsert(DWORD k, BYTE f)         // true if new
-{
-    DWORD h = RelHash(k);
-    for (;;) {
-        if (g_relGen[h] != g_relCurGen) { g_relGen[h] = g_relCurGen; g_relKey[h] = k; g_relFlag[h] = f; g_relCount++; return true; }
-        if (g_relKey[h] == k) { g_relFlag[h] |= f; return false; }
-        h = (h + 1) & (REL_SIZE - 1);
-    }
-}
-static DWORD g_relOverflows;
-static void BuildRelevant(void)                // right after a full walk: all pointers valid
-{
-    g_relCurGen++; g_relCount = 0; g_relValid = true;
-    for (size_t i = 0; i < g_cache.size(); i++) {
-        RelInsert(g_cache[i], 1);
-        DWORD x = RD(g_cache[i] + 0x18);
-        for (int d = 0; x && d < MAX_DEPTH; d++) {
-            if (!RelInsert(x, 2)) break;       // already there: its ancestors are too
-            x = RD(x + 0x18);
-        }
-        if (g_relCount > REL_SIZE / 2) { g_relValid = false; g_relOverflows++; return; }   // too many: treat every call as relevant
-    }
-}
-static void InvalidateCache(void) { g_cacheValid = false; g_relValid = false; }
-static void RebuildCache(void) { g_cache.swap(g_actual); g_cacheValid = true; BuildRelevant(); }
+// v1.7.1: relevant set (RelTable, RelLookup, RebuildCache, InvalidateCache) is defined
+// before the walker, which now builds it.
 
 static void __cdecl ChgCheck(int i, DWORD* r)
 {
@@ -869,6 +906,13 @@ static void CensusCheck(DWORD dirtyMask, DWORD calledMask)
             g_frameNo, (unsigned)i, (unsigned)g_actual.size(), (unsigned)limit, (unsigned)n,
             nd, RD(nd + 0x258), RD(nd + 0x1F4), RD(nd + 0x18), RD(nd + 0x1C), pos,
             pos < 0 ? "missing" : "out of order", names);
+        // v1.7.1: neighbours in both lists (node / parent / owner)
+        for (long k = (long)i - 3; k <= (long)i + 3; k++)
+            if (k >= 0 && k < (long)g_actual.size())
+                Log(g_cacheLog, "   actual[%ld] %08lX parent %08lX owner %08lX\n", k, g_actual[k], RD(g_actual[k] + 0x18), RD(g_actual[k] + 0x1C));
+        for (long k = pos - 3; pos >= 0 && k <= pos + 3; k++)
+            if (k >= 0 && k < (long)n)
+                Log(g_cacheLog, "   cache[%ld]  %08lX\n", k, g_cache[k]);
     }
     RebuildCache();
 }
@@ -877,8 +921,9 @@ static void DumpHooks(double secs)
 {
     if (!g_chgOk) return;
     Log(g_cacheLog, "# %.0f s: census frames %I64u, cache usable %I64u, resumed %I64u, rebuilt %I64u, UNCOVERED %I64u, "
-                    "stack checks %I64u, STACK MISMATCHES %I64u, relevant-set overflows %lu\n",
-        secs, g_totFrames, g_totHits, g_totResumes, g_totRebuilds, g_totUncovered, g_totStackChecks, g_totStackMismatches, g_relOverflows);
+                    "stack checks %I64u, STACK MISMATCHES %I64u, PARENT MISMATCHES %I64u, relevant-set overflows %lu\n",
+        secs, g_totFrames, g_totHits, g_totResumes, g_totRebuilds, g_totUncovered, g_totStackChecks, g_totStackMismatches,
+        g_totParentMismatches, g_relOverflows);
     Log(g_cacheLog, "#   hook            address        calls  during walk  dirty frames    relevant  not relevant  last caller  rule\n");
     for (int i = 0; i < NUM_CHG; i++)
         Log(g_cacheLog, "#   %-15s %08lX  %10lu  %11I64u  %12I64u  %10I64u  %12I64u     %08lX  %s\n", CHG[i].name, CHG[i].addr,
@@ -894,7 +939,7 @@ static void FlushWindow(ULONGLONG now)
     ULONG chgTotal = 0; ULONGLONG relTot = 0, irrTot = 0;                               // v1.6/v1.7
     for (int i = 0; i < NUM_CHG; i++) { chgTotal += g_chgCalls[i]; relTot += g_chgRelevant[i]; irrTot += g_chgIrrelevant[i]; }
     Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f,%s,%d,%.0f,%I64u,%I64u,%ld,%I64u,"
-               "%d,%lu,%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%lu,%I64u,%I64u,%lu,%lu,%lu,%.3f\n",
+               "%d,%lu,%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%lu,%I64u,%I64u,%lu,%lu,%lu,%.3f,%lu\n",
         secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
         (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
         g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks,
@@ -906,7 +951,9 @@ static void FlushWindow(ULONGLONG now)
         g_cenFrames ? (double)g_cenCacheSum / g_cenFrames : 0.0, g_cenFrames ? (double)g_cenActualSum / g_cenFrames : 0.0,
         chgTotal - g_chgWindowBase, relTot - g_relWindowBase, irrTot - g_irrWindowBase,
         g_cenStackChecks, g_cenStackMismatches, g_projFrames,
-        (g_projFrames && g_tscPerMs > 0) ? (double)g_projTicks / g_tscPerMs / g_projFrames : 0.0);
+        (g_projFrames && g_tscPerMs > 0) ? (double)g_projTicks / g_tscPerMs / g_projFrames : 0.0,
+        g_cenParentMismatches);                                                          // v1.7.1
+    g_cenParentMismatches = 0;
     g_chgWindowBase = chgTotal; g_relWindowBase = relTot; g_irrWindowBase = irrTot;
     g_frames = 0; g_msSum = 0; g_msMax = 0; g_visitsSum = g_activeSum = 0;
     g_selfTicksSum = 0;                                                                  // v1.3.1
@@ -1011,7 +1058,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[160], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 7 ready. Walk: %s. %s.%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 7 point 1 ready. Walk: %s. %s.%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.");   // v1.7
         Announce(say, g_mode);
@@ -1027,7 +1074,8 @@ static void __cdecl Hook_Driver(void)
     g_censusOn = g_census && g_chgOk && g_frameMode == MODE_REPLACEMENT;
     g_actual.clear(); g_frameFallback = false;
     g_walkDirtyNew = 0; g_resumeIdx = -1;
-    g_stackSampleAt = (g_censusOn && g_stackEvery > 0 && (g_frameNo % g_stackEvery) == 0) ? 500 : 0;
+    g_stackSampleAt = (g_censusOn && g_stackEvery > 0 && (g_frameNo % g_stackEvery) == 0) ? 1000 : 0;   // v1.7.1
+    if (g_censusOn) RelStartBuild();                                                       // v1.7.1
     bool proj = false;
     if (g_censusOn && g_cacheValid && !dirtyMask && g_projectEvery > 0 && (g_frameNo % g_projectEvery) == 0) {
         ProjectPass();                            // before the walk, so memory is as cold as the walk sees it
@@ -1207,12 +1255,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.7 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.7.1 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.7 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.7.1 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.7 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.7.1 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -1300,7 +1348,7 @@ static DWORD WINAPI InstallThread(LPVOID)
                "math_path,math_compare,rotation_calls_per_frame,math_cmp_calls,math_cmp_diff_values,math_cmp_max_diff,math_cmp_diffs_over_1,"
                "census,census_frames,cache_usable_frames,rebuild_frames,resume_frames,uncovered_frames,census_skipped,"
                "cache_size_avg,active_list_avg,change_hook_calls,relevant_calls,not_relevant_calls,"
-               "stack_checks,stack_mismatches,projection_frames,projection_pass_ms_avg\n");
+               "stack_checks,stack_mismatches,projection_frames,projection_pass_ms_avg,parent_mismatches\n");
     return 0;
 }
 

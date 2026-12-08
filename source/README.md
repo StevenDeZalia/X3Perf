@@ -1,36 +1,21 @@
-# X3Perf 1.7: CACHE-COMPARE (game unchanged)
+# X3Perf 1.7.1: CACHE-COMPARE with exact ancestors (game unchanged)
 
-First stage of 1.7 (design: `DESIGN.md`). The game still runs the full walk
-(REPLACEMENT, proven exact since 1.2). 1.7 checks, frame by frame, that a cached walk
-would have done exactly the same work, using the new rules:
-- attach / detach / destroy of a node only matter if the node is cached or an ancestor
-  of a cached node ("relevant"); animation start only if the node is not cached;
-  create / clone / keyframe event / object destroy always; stop animation never.
-- if a hook fires while the walk runs, a cached walk would resume as a full walk right
-  after the current node. 1.7 rebuilds that resume position from the node's parent chain
-  and checks it against the real walker's position.
-Slerp*, Slerp.h, X3PerfInject.cpp unchanged from 1.5. History: top of X3Perf.cpp.
+1.7's first run (X01, ~75 s): 91% of frames would have used the cache and every resume
+check was correct, but ~7 frames per minute were UNCOVERED: in one scene object, nodes
+swapped places while only "not relevant" attach/detach calls had been seen. Likely cause:
+the parent pointers (+0x18) used to find a cached node's ancestors miss some real
+ancestors, so some nodes were wrongly treated as not relevant.
 
-## Build
-x86 Native Tools Command Prompt: `cd C:\X3Logs\X3Perf\1.7` then `build.bat`
-(also writes SHA256SUMS.txt).
-On load you hear: "X 3 Perf 1 point 7 ready. Walk: Replacement. Math: Auto, A V X.
-Cache compare on."
+Changes from 1.7 (tagged "v1.7.1" in X3Perf.cpp):
+- The relevant set is built from the walker's own stack (the exact ancestors the walk
+  goes through), every full walk, and swapped in when the cache is rebuilt.
+- Every active node's +0x18 is compared with its parent in the walk:
+  `parent_mismatches` column and PARENT-MISMATCH lines in X3Perf-cache.log.
+- The resume check is sampled at every 1000th active node every 50 frames (was 1 node).
+- UNCOVERED lines now also list the neighbouring nodes in both lists.
+Design: `..\1.7\DESIGN.md`. Build: `build.bat` (writes SHA256SUMS.txt).
 
-## What must stay 0
-`uncovered_frames` (rules said "no change" but the list changed) and `stack_mismatches`
-(resume position wrong). Details in X3Perf-cache.log.
-
-## What we hope to see
-`cache_usable_frames` close to `census_frames` (1.6.1 rebuilt on every frame); per hook,
-"not relevant" calls (X3Perf-cache.log, every 60 s) should be most of the
-detach / attach calls.
-
-## Test plan
-X01: home sector 10 min normal + 10 min SETA, dock / undock, a few gate jumps and back.
-Then X10 briefly. If everything stays 0, a long run before CACHED (1.7.1) is written.
-
-## New / changed log columns
-`resume_frames`, `uncovered_frames` (replace 1.6.1's same_frame / unexplained),
-`relevant_calls`, `not_relevant_calls`, `stack_checks`, `stack_mismatches`
-(covered_frames / dirty_but_covered_frames from 1.6.1 are gone).
+## Test
+Same as 1.7. Listen for "X 3 Perf 1 point 7 point 1 ready ... Cache compare on."
+Must stay 0: uncovered_frames, stack_mismatches. parent_mismatches tells us whether the
+parent pointers can be trusted for the resume logic.
