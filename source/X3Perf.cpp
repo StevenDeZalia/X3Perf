@@ -58,6 +58,15 @@
 //                    projection pass). Ghidra 12.2 research behind it: DESIGN.md.
 //                    Census needs walk REPLACEMENT (validated exact in 1.2-1.3.1).
 //                    Default ini: REPLACEMENT, Auto math, compare off. Tagged "v1.6".
+//                    Frozen copy: C:\X3Logs\X3Perf\1.6\X3Perf.cpp
+//   1.6.1 2026-12-08 1.6's first run: every frame was a rebuild (~10 attach/detach pairs per
+//                    frame from 0x4294E0, ~218 calls/frame of 0x416310) and 0 unexplained.
+//                    1.6.1 measures whether those calls really change the list: the cache is
+//                    now checked on EVERY frame (pointer comparison only, no memory read), so
+//                    each hook gets "false alarm" (list still covered) and "real change"
+//                    counts, and the log shows how often a cache would be usable with perfect
+//                    change detection. SetLinkDirect (0x416310) is count-only: its link write
+//                    follows calls to NodeCreateA + AttachToParent, which are hooked. Tagged "v1.6.1".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -582,6 +591,8 @@ static volatile DWORD g_chgCaller[NUM_CHG];    // last return address seen
 static DWORD g_chgTramp[NUM_CHG];
 static ULONGLONG g_chgDuringWalk[NUM_CHG];     // calls made while the walk was running
 static ULONGLONG g_chgDirtyFrames[NUM_CHG];    // census frames this hook made dirty
+static ULONGLONG g_chgFalseAlarm[NUM_CHG];     // v1.6.1: dirty, but the list was still covered
+static ULONGLONG g_chgRealChange[NUM_CHG];     // v1.6.1: dirty, and the list really changed
 static ULONG g_chgWindowBase;                  // total calls at the last log line
 
 // Each stub: count, mark dirty, remember the caller, then jump to the game's code.
@@ -622,7 +633,7 @@ static const ChgHook CHG[NUM_CHG] = {
  {0x00488480,6,true, "NodeDestroy",     ChgStub13, {0x55,0x8B,0xEC,0x83,0xE4,0xF8,0x51,0x53,0x8B,0x5D,0x08,0x8B,0x83,0xA8,0x01,0x00}},
  {0x00489680,6,true, "NodeDestroyExt",  ChgStub14, {0x53,0x56,0x8B,0xF0,0x33,0xDB,0xF6,0x86,0xF4,0x01,0x00,0x00,0x40,0x57,0x74,0x39}},
  {0x0048A390,6,true, "ObjectDestroy",   ChgStub15, {0x51,0x55,0x8B,0x6C,0x24,0x0C,0x8B,0x45,0x08,0x83,0x38,0x00,0x56,0x57,0x74,0x11}},
- {0x00416310,6,true, "SetLinkDirect",   ChgStub16, {0x55,0x8B,0xEC,0x83,0xE4,0xF0,0x81,0xEC,0x94,0x00,0x00,0x00,0x53,0x8B,0x5D,0x08}},
+ {0x00416310,6,false,"SetLinkDirect",   ChgStub16, {0x55,0x8B,0xEC,0x83,0xE4,0xF0,0x81,0xEC,0x94,0x00,0x00,0x00,0x53,0x8B,0x5D,0x08}},
 };
 static bool g_chgOk;                           // all 17 hooked (all-or-nothing)
 
@@ -648,8 +659,10 @@ static void HookNames(DWORD m, char* buf, size_t n)
 
 // --- census counters (per log window) ---
 static FILE* g_cacheLog;
-static int   g_projectEvery = 10, g_maxCacheDetails = 200, g_cacheDetails;
+static int   g_projectEvery = 10, g_maxCacheDetails = 200, g_cacheDetails;   // v1.6.1: int compare (no C4018)
 static DWORD g_cenFrames, g_cenHits, g_cenRebuilds, g_cenSameFrame, g_cenUnexplained, g_cenSkipped;
+static DWORD g_cenCovered, g_cenDirtyCovered;   // v1.6.1: covered regardless of dirty / dirty but covered
+static ULONGLONG g_totCovered;                  // v1.6.1
 static ULONGLONG g_cenCacheSum, g_cenActualSum;
 static DWORD g_projFrames; static unsigned __int64 g_projTicks; static volatile DWORD g_projSink;
 static ULONGLONG g_totSame, g_totUnexplained, g_totFrames, g_totHits;   // whole session
@@ -677,22 +690,11 @@ static void ProjectPass(void)
     g_projSink += sink;
 }
 
-static void CensusCheck(DWORD dirtyMask, DWORD duringMask)
+// v1.6.1: true if every node that did work this frame is in the cached list, in the same
+// relative order (extra cached nodes are harmless: a cached walk re-checks them).
+// Compares pointer values only; never reads node memory.
+static size_t CoveredUpTo(void)
 {
-    g_cenFrames++; g_totFrames++;
-    g_cenActualSum += g_actual.size();
-    if (g_frameFallback) { g_cacheValid = false; g_cenSkipped++; return; }
-    if (!g_cacheValid || dirtyMask) {               // a 1.7 build would do a full walk here
-        for (int i = 0; i < NUM_CHG; i++) if (dirtyMask & (1u << i)) g_chgDirtyFrames[i]++;
-        g_cache.swap(g_actual);
-        g_cacheValid = true;
-        g_cenRebuilds++;
-        g_cenCacheSum += g_cache.size();
-        return;
-    }
-    g_cenCacheSum += g_cache.size();
-    // A cached walk is correct if every node that did work this frame is in the cached
-    // list, in the same relative order (extra cached nodes are harmless: re-checked).
     size_t j = 0, n = g_cache.size(), i;
     for (i = 0; i < g_actual.size(); i++) {
         DWORD a = g_actual[i];
@@ -700,12 +702,41 @@ static void CensusCheck(DWORD dirtyMask, DWORD duringMask)
         if (j == n) break;
         j++;
     }
-    if (i == g_actual.size()) { g_cenHits++; g_totHits++; return; }
+    return i;                                       // == g_actual.size() if covered
+}
+
+static void CensusCheck(DWORD dirtyMask, DWORD duringMask)
+{
+    g_cenFrames++; g_totFrames++;
+    g_cenActualSum += g_actual.size();
+    if (g_frameFallback) { g_cacheValid = false; g_cenSkipped++; return; }
+    if (!g_cacheValid) {                            // first census frame
+        g_cache.swap(g_actual); g_cacheValid = true; g_cenRebuilds++;
+        g_cenCacheSum += g_cache.size();
+        return;
+    }
+    g_cenCacheSum += g_cache.size();
+    size_t i = CoveredUpTo();
+    bool covered = i == g_actual.size();
+    if (covered) { g_cenCovered++; g_totCovered++; }
+
+    if (dirtyMask) {                                // a 1.7 build would do a full walk here
+        for (int k = 0; k < NUM_CHG; k++) if (dirtyMask & (1u << k)) {
+            g_chgDirtyFrames[k]++;
+            if (covered) g_chgFalseAlarm[k]++; else g_chgRealChange[k]++;
+        }
+        if (covered) g_cenDirtyCovered++;
+        g_cenRebuilds++;
+        g_cache.swap(g_actual);
+        return;
+    }
+    if (covered) { g_cenHits++; g_totHits++; return; }
 
     bool sameFrame = duringMask != 0;               // a hook fired during this walk
     if (sameFrame) { g_cenSameFrame++; g_totSame++; } else { g_cenUnexplained++; g_totUnexplained++; }
-    if (g_cacheDetails < (DWORD)g_maxCacheDetails) {
+    if (g_cacheDetails < g_maxCacheDetails) {
         g_cacheDetails++;
+        size_t n = g_cache.size();
         DWORD nd = g_actual[i];
         long pos = -1;
         for (size_t k = 0; k < n; k++) if (g_cache[k] == nd) { pos = (long)k; break; }
@@ -716,17 +747,18 @@ static void CensusCheck(DWORD dirtyMask, DWORD duringMask)
             pos < 0 ? "missing" : "out of order", names);
     }
     g_cache.swap(g_actual);                         // rebuild from this frame
-    g_cacheValid = true;
 }
 
 static void DumpHooks(double secs)
 {
     if (!g_chgOk) return;
-    Log(g_cacheLog, "# %.0f s hooks (calls, during walk, dirty frames, last caller): census frames %I64u, cache usable %I64u, same-frame %I64u, unexplained %I64u\n",
-        secs, g_totFrames, g_totHits, g_totSame, g_totUnexplained);
+    Log(g_cacheLog, "# %.0f s hooks (calls, during walk, dirty frames, false alarms, real changes, last caller): census frames %I64u, "
+                    "usable %I64u, covered-any %I64u, same-frame %I64u, unexplained %I64u\n",
+        secs, g_totFrames, g_totHits, g_totCovered, g_totSame, g_totUnexplained);
     for (int i = 0; i < NUM_CHG; i++)
-        Log(g_cacheLog, "#   %-15s %08lX  %10lu  %10I64u  %10I64u  %08lX%s\n", CHG[i].name, CHG[i].addr,
-            g_chgCalls[i], g_chgDuringWalk[i], g_chgDirtyFrames[i], g_chgCaller[i], CHG[i].dirties ? "" : "  (count only)");
+        Log(g_cacheLog, "#   %-15s %08lX  %10lu  %10I64u  %10I64u  %10I64u  %10I64u  %08lX%s\n", CHG[i].name, CHG[i].addr,
+            g_chgCalls[i], g_chgDuringWalk[i], g_chgDirtyFrames[i], g_chgFalseAlarm[i], g_chgRealChange[i],
+            g_chgCaller[i], CHG[i].dirties ? "" : "  (count only)");
 }
 
 static void FlushWindow(ULONGLONG now)
@@ -737,7 +769,7 @@ static void FlushWindow(ULONGLONG now)
     ULONG chgTotal = 0;                                                                   // v1.6
     for (int i = 0; i < NUM_CHG; i++) chgTotal += g_chgCalls[i];
     Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f,%s,%d,%.0f,%I64u,%I64u,%ld,%I64u,"
-               "%d,%lu,%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%lu,%lu,%.3f\n",
+               "%d,%lu,%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%lu,%lu,%.3f,%lu,%lu\n",
         secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
         (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
         g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks,
@@ -748,10 +780,12 @@ static void FlushWindow(ULONGLONG now)
         (int)(g_census && g_chgOk), g_cenFrames, g_cenHits, g_cenRebuilds, g_cenSameFrame, g_cenUnexplained, g_cenSkipped,   // v1.6
         g_cenFrames ? (double)g_cenCacheSum / g_cenFrames : 0.0, g_cenFrames ? (double)g_cenActualSum / g_cenFrames : 0.0,
         chgTotal - g_chgWindowBase, g_projFrames,
-        (g_projFrames && g_tscPerMs > 0) ? (double)g_projTicks / g_tscPerMs / g_projFrames : 0.0);
+        (g_projFrames && g_tscPerMs > 0) ? (double)g_projTicks / g_tscPerMs / g_projFrames : 0.0,
+        g_cenCovered, g_cenDirtyCovered);                                                   // v1.6.1
     g_chgWindowBase = chgTotal;                                                          // v1.6
     g_cenFrames = g_cenHits = g_cenRebuilds = g_cenSameFrame = g_cenUnexplained = g_cenSkipped = 0;
     g_cenCacheSum = g_cenActualSum = 0; g_projFrames = 0; g_projTicks = 0;
+    g_cenCovered = g_cenDirtyCovered = 0;                                               // v1.6.1
     g_frames = 0; g_msSum = 0; g_msMax = 0; g_visitsSum = g_activeSum = 0;
     g_selfTicksSum = 0;                                                                  // v1.3.1
     g_cmpFrames = g_cmpMismatchFrames = g_cmpSkipped = g_fallbacks = 0;
@@ -852,7 +886,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[160], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 6 ready. Walk: %s. %s.%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 6 point 1 ready. Walk: %s. %s.%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Census on." : " Census off.");          // v1.6
         Announce(say, g_mode);
@@ -867,7 +901,10 @@ static void __cdecl Hook_Driver(void)
     g_censusOn = g_census && g_chgOk && g_frameMode == MODE_REPLACEMENT;
     g_actual.clear(); g_frameFallback = false;
     bool proj = false;
-    if (g_censusOn && g_cacheValid && !dirtyMask && g_projectEvery > 0 && (g_frameNo % g_projectEvery) == 0) {
+    // v1.6.1: projection also on dirty frames, unless a node may have been freed since the
+    // cached list was taken (hooks 13-15: NodeDestroy, NodeDestroyExt, ObjectDestroy).
+    const DWORD DESTROY_MASK = (1u << 13) | (1u << 14) | (1u << 15);
+    if (g_censusOn && g_cacheValid && !(dirtyMask & DESTROY_MASK) && g_projectEvery > 0 && (g_frameNo % g_projectEvery) == 0) {
         ProjectPass();                            // before the walk, so memory is as cold as the walk sees it
         proj = true;                              // this frame's walk is not timed (the pass warmed the cache)
     }
@@ -1048,12 +1085,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.6 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.6.1 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.6 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.6.1 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.6 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.6.1 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -1140,7 +1177,8 @@ static DWORD WINAPI InstallThread(LPVOID)
                "compare_skipped_roots,depth_fallbacks,pernode_work_ms_avg,traversal_ms_avg,"
                "math_path,math_compare,rotation_calls_per_frame,math_cmp_calls,math_cmp_diff_values,math_cmp_max_diff,math_cmp_diffs_over_1,"
                "census,census_frames,cache_usable_frames,rebuild_frames,same_frame_changes,unexplained_changes,census_skipped,"
-               "cache_size_avg,active_list_avg,change_hook_calls,projection_frames,projection_pass_ms_avg\n");
+               "cache_size_avg,active_list_avg,change_hook_calls,projection_frames,projection_pass_ms_avg,"
+               "covered_frames,dirty_but_covered_frames\n");
     return 0;
 }
 
