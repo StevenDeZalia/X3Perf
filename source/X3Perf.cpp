@@ -1,6 +1,6 @@
 // X3Perf.dll - hooks for X3: Terran Conflict 3.4 (Steam build)
-// Version 1.3: the 1.2 walker with REPLACEMENT unlocked for A/B timing and
-// behaviour testing. Design: ..\1.2\DESIGN.md.
+// Version 1.3.1: 1.3 plus a split of the walk's time (per-node work vs traversal),
+// a sound cue and window-title label for the current mode. Design: ..\1.2\DESIGN.md.
 //
 // VERSION HISTORY
 //   1.0  2026-12-07  Per-frame timing of the universe walk; visit/linked/flagged
@@ -19,6 +19,12 @@
 //                    the ini; new hotkey Ctrl+Shift+F10 toggles ORIGINAL <->
 //                    REPLACEMENT directly for clean A/B; starts in ORIGINAL.
 //                    Walker and per-node logic identical to 1.2. Tagged "v1.3".
+//                    Result: REPLACEMENT correct but no faster (5.446 vs 5.438 ms
+//                    per frame on X01). Frozen copy: C:\X3Logs\X3Perf\1.3\X3Perf.cpp
+//   1.3.1 2026-12-07 Measurement: in REPLACEMENT, times the game's per-node work
+//                    (CallSelf) separately, so walk = traversal + per-node work.
+//                    Sound cue and window-title label on every mode switch.
+//                    Walker logic unchanged. Tagged "v1.3.1".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -48,6 +54,7 @@
 #include <string.h>
 #include <xmmintrin.h>   // v1.2: _mm_prefetch
 #include <vector>        // v1.2: COMPARE sequences
+#include <intrin.h>      // v1.3.1: __rdtsc
 #pragma comment(lib, "user32.lib")   // v1.2 build fix: GetAsyncKeyState (hotkey)
 // v1.2: C4733 warns that VisitSelf writes FS:[0]. That is intended: it rebuilds the
 // game's own SEH frame, and the handler (0x5304D0) lives in X3TC.exe, which is what
@@ -110,6 +117,11 @@ static volatile LONG g_inWalk;           // v1.2: 1 while a top-level visit is r
 static volatile LONG g_recording;        // v1.2: COMPARE: record nested visits
 static volatile LONG g_visits;
 static LONG  g_active;                   // v1.2
+static unsigned __int64 g_selfTicks;     // v1.3.1: TSC ticks spent in per-node work this frame
+static double g_tscPerMs;                // v1.3.1: TSC calibration
+static unsigned __int64 g_selfTicksSum;  // v1.3.1: per-second accumulator
+static HWND  g_gameWnd;                  // v1.3.1
+static char  g_baseTitle[256];           // v1.3.1
 
 // v1.2: COMPARE state
 static std::vector<DWORD> g_dry, g_live;
@@ -229,7 +241,12 @@ static void Walk(DWORD root, bool dry)
             else g_visits++;
         } else {                                  // all children done: this node's own work
             DWORD n = f->node;
-            if (!dry && IsActive(n)) { g_active++; CallSelf(n); }
+            if (!dry && IsActive(n)) {
+                g_active++;
+                unsigned __int64 t0 = __rdtsc();      // v1.3.1: time the game's per-node work
+                CallSelf(n);
+                g_selfTicks += __rdtsc() - t0;
+            }
             sp--;
             if (sp > 0) {
                 Frame* p = &g_stack[sp - 1];
@@ -325,11 +342,14 @@ static void FlushWindow(ULONGLONG now)
 {
     if (g_frames == 0) { g_windowStart = now; return; }
     double secs = (now - g_startTick) / 1000.0;
-    Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu\n",
+    double selfMs = g_tscPerMs > 0 ? (double)g_selfTicksSum / g_tscPerMs / g_frames : 0;   // v1.3.1
+    Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f\n",
         secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
         (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
-        g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks);
+        g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks,
+        selfMs, g_frameMode == MODE_REPLACEMENT ? g_msSum / g_frames - selfMs : 0.0);   // v1.3.1
     g_frames = 0; g_msSum = 0; g_msMax = 0; g_visitsSum = g_activeSum = 0;
+    g_selfTicksSum = 0;                                                                  // v1.3.1
     g_cmpFrames = g_cmpMismatchFrames = g_cmpSkipped = g_fallbacks = 0;
     g_windowStart = now;
 }
@@ -337,11 +357,48 @@ static void FlushWindow(ULONGLONG now)
 // v1.2: Ctrl+Shift+F9 cycles the allowed modes; switches only between frames
 // v1.3: Ctrl+Shift+F10 toggles ORIGINAL <-> REPLACEMENT directly (A/B timing)
 static bool g_hotkey2Down;                        // v1.3
+// v1.3.1: audible and visible mode cue
+static DWORD WINAPI BeepThread(LPVOID p)
+{
+    int mode = (int)(INT_PTR)p;
+    if (mode == MODE_REPLACEMENT) Beep(1200, 180);                 // high: REPLACEMENT
+    else if (mode == MODE_ORIGINAL) Beep(500, 180);                // low: ORIGINAL
+    else { Beep(800, 120); Sleep(60); Beep(800, 120); }           // two mid: COMPARE
+    return 0;
+}
+static BOOL CALLBACK FindGameWindow(HWND w, LPARAM)
+{
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid == GetCurrentProcessId() && IsWindowVisible(w) && GetWindow(w, GW_OWNER) == NULL) {
+        g_gameWnd = w;
+        return FALSE;
+    }
+    return TRUE;
+}
+static void ShowMode(int mode, bool beep)
+{
+    if (!g_gameWnd) {
+        EnumWindows(FindGameWindow, 0);
+        if (g_gameWnd) GetWindowTextA(g_gameWnd, g_baseTitle, sizeof(g_baseTitle));
+    }
+    if (g_gameWnd) {
+        char t[320];
+        _snprintf_s(t, sizeof(t), _TRUNCATE, "%s [X3Perf: %s]", g_baseTitle, MODE_NAMES[mode]);
+        SetWindowTextA(g_gameWnd, t);
+    }
+    if (beep) {
+        HANDLE h = CreateThread(NULL, 0, BeepThread, (LPVOID)(INT_PTR)mode, 0, NULL);
+        if (h) CloseHandle(h);
+    }
+}
+
 static void SwitchMode(ULONGLONG now, int next)   // v1.3: shared by both hotkeys
 {
     FlushWindow(now);                             // close the window under the old mode
     g_mode = next;
     Log(g_log, "# %.1f s: mode switched to %s\n", (now - g_startTick) / 1000.0, MODE_NAMES[g_mode]);
+    ShowMode(g_mode, true);                       // v1.3.1
 }
 static void PollHotkey(ULONGLONG now)
 {
@@ -362,11 +419,13 @@ static void PollHotkey(ULONGLONG now)
 static void __cdecl Hook_Driver(void)
 {
     ULONGLONG now = GetTickCount64();
+    static bool labelled = false;                 // v1.3.1: label the window on the first frame
+    if (!labelled) { labelled = true; ShowMode(g_mode, true); }
     PollHotkey(now);
     if (g_mode != g_frameMode) { FlushWindow(now); g_frameMode = g_mode; }
     g_frameNo++;
 
-    g_visits = 0; g_active = 0;
+    g_visits = 0; g_active = 0; g_selfTicks = 0;   // v1.3.1: reset per-node timing
     LARGE_INTEGER t0, t1;
     QueryPerformanceCounter(&t0);
     ((DriverFn)g_trampDriver)();                  // the driver; top-level visits go through Hook_Visit
@@ -376,6 +435,7 @@ static void __cdecl Hook_Driver(void)
     g_frames++;
     g_msSum += ms; if (ms > g_msMax) g_msMax = ms;
     g_visitsSum += g_visits; g_activeSum += g_active;
+    g_selfTicksSum += g_selfTicks;                    // v1.3.1
     if (g_frameMode == MODE_COMPARE) g_cmpFrames++;
     if (now - g_windowStart >= 1000) FlushWindow(now);
 }
@@ -492,9 +552,9 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cmpLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.3 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d\n",
+    Log(g_log, "# X3Perf 1.3.1 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement);
-    Log(g_cmpLog, "# X3Perf 1.3 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.3.1 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -502,6 +562,15 @@ static DWORD WINAPI InstallThread(LPVOID)
     if (!BytesMatch(ADDR_VISIT, SIG_VISIT, sizeof(SIG_VISIT)))    { Log(g_log, "# ABORT: bytes at 0x48FB50-0x48FB89 differ (wrong X3TC.exe build?) - nothing patched\n"); return 0; }
 
     QueryPerformanceFrequency(&g_qpf);
+    {   // v1.3.1: calibrate the CPU timestamp counter against QPC (~200 ms)
+        LARGE_INTEGER q0, q1; QueryPerformanceCounter(&q0);
+        unsigned __int64 c0 = __rdtsc();
+        Sleep(200);
+        unsigned __int64 c1 = __rdtsc(); QueryPerformanceCounter(&q1);
+        double ms = (double)(q1.QuadPart - q0.QuadPart) * 1000.0 / (double)g_qpf.QuadPart;
+        g_tscPerMs = ms > 0 ? (double)(c1 - c0) / ms : 0;
+        Log(g_log, "# TSC calibration: %.0f ticks per ms\n", g_tscPerMs);
+    }
     g_dry.reserve(65536); g_live.reserve(65536);  // v1.2
     g_trampDriver = MakeTrampoline(ADDR_DRIVER, STEAL_DRIVER);
     g_trampVisit  = MakeTrampoline(ADDR_VISIT, STEAL_VISIT);
@@ -523,7 +592,7 @@ static DWORD WINAPI InstallThread(LPVOID)
     Log(g_log, "# hooks installed. Ctrl+Shift+F9 cycles ORIGINAL -> COMPARE%s%s\n",
         g_allowReplacement ? " -> REPLACEMENT" : " (REPLACEMENT disabled)",
         g_allowReplacement ? "; Ctrl+Shift+F10 toggles ORIGINAL <-> REPLACEMENT" : "");   // v1.3
-    Log(g_log, "seconds,mode,frames,walk_ms_avg,walk_ms_max,visits_avg,active_avg,compare_frames,compare_mismatched_roots,compare_skipped_roots,depth_fallbacks\n");
+    Log(g_log, "seconds,mode,frames,walk_ms_avg,walk_ms_max,visits_avg,active_avg,compare_frames,compare_mismatched_roots,compare_skipped_roots,depth_fallbacks,pernode_work_ms_avg,traversal_ms_avg\n");
     return 0;
 }
 
