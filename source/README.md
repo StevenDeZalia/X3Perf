@@ -1,21 +1,17 @@
-# X3Perf 1.7.1: CACHE-COMPARE with exact ancestors (game unchanged)
+# X3Perf 1.7.2: CACHE-COMPARE + writer trace (game unchanged)
 
-1.7's first run (X01, ~75 s): 91% of frames would have used the cache and every resume
-check was correct, but ~7 frames per minute were UNCOVERED: in one scene object, nodes
-swapped places while only "not relevant" attach/detach calls had been seen. Likely cause:
-the parent pointers (+0x18) used to find a cached node's ancestors miss some real
-ancestors, so some nodes were wrongly treated as not relevant.
+1.7.1 showed the parent pointers are always right (0 mismatches over every active node,
+every frame) and the resume logic is right, but UNCOVERED frames remain: whole subtrees
+under the same parent swap order with no relevant hook call. So some game code relinks
+scene nodes without using the hooked attach / detach functions.
 
-Changes from 1.7 (tagged "v1.7.1" in X3Perf.cpp):
-- The relevant set is built from the walker's own stack (the exact ancestors the walk
-  goes through), every full walk, and swapped in when the cache is rebuilt.
-- Every active node's +0x18 is compared with its parent in the walk:
-  `parent_mismatches` column and PARENT-MISMATCH lines in X3Perf-cache.log.
-- The resume check is sampled at every 1000th active node every 50 frames (was 1 node).
-- UNCOVERED lines now also list the neighbouring nodes in both lists.
-Design: `..\1.7\DESIGN.md`. Build: `build.bat` (writes SHA256SUMS.txt).
+1.7.2 finds that code. On an UNCOVERED frame it finds the two sibling subtrees that swapped
+and sets CPU data breakpoints (debug registers, game thread only) on their next / prev
+links. Every instruction that writes one of them is recorded (WRITE-HIT lines in
+X3Perf-cache.log: address, stack words). The breakpoints are removed after 2 minutes or
+200 hits and re-armed on the next UNCOVERED frame (at most 10 times per session).
+Nothing else changes; WriterTrace=0 in the ini switches it off.
 
-## Test
-Same as 1.7. Listen for "X 3 Perf 1 point 7 point 1 ready ... Cache compare on."
-Must stay 0: uncovered_frames, stack_mismatches. parent_mismatches tells us whether the
-parent pointers can be trusted for the resume logic.
+Build: `build.bat` (writes SHA256SUMS.txt). On load: "X 3 Perf 1 point 7 point 2 ready".
+Test: the same route as before (home sector, docking). The more UNCOVERED frames, the more
+WRITE-HIT lines; a few minutes after the first WATCH line is enough.

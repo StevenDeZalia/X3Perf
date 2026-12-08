@@ -89,6 +89,17 @@
 //                    active node's +0x18 against the walker's parent (parent_mismatches), and
 //                    samples the resume check at every 1000th active node every 50 frames.
 //                    Tagged "v1.7.1".
+//                    Frozen copy: C:\X3Logs\X3Perf\1.7.1\X3Perf.cpp
+//   1.7.2 2026-12-08 1.7.1: parent pointers always correct (0 mismatches), resume checks all
+//                    correct, but UNCOVERED frames remain: whole subtrees under the same
+//                    parent / scene object swap order with no relevant hook call, so some
+//                    game code relinks nodes without the hooked functions. 1.7.2 finds that
+//                    code: on an UNCOVERED frame it puts CPU data breakpoints (debug
+//                    registers DR0-DR3, game thread only) on the next/prev links of the two
+//                    swapped sibling subtrees; a vectored exception handler records the
+//                    address of every instruction that writes them (WRITE-HIT lines in
+//                    X3Perf-cache.log). Game behaviour unchanged. WriterTrace=0 disables.
+//                    Tagged "v1.7.2".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -871,6 +882,111 @@ static size_t CoveredUpTo(size_t limit)
     return i;
 }
 
+// ===========================================================================
+// v1.7.2: writer trace with CPU data breakpoints (debug registers), game thread only.
+// ===========================================================================
+static int    g_writerTrace = 1;               // ini WriterTrace
+static DWORD  g_mainTid;                       // game thread (set on the first driver call)
+static HANDLE g_mainThread, g_dbgEvent, g_dbgDone;
+static volatile DWORD g_dbgAddr[4];            // addresses to watch (4 bytes each), 0 = unused
+static volatile LONG  g_dbgArmed, g_dbgArms;   // currently armed / times armed
+static ULONGLONG g_dbgArmedAt;
+static PVOID  g_veh;
+struct WriteHit { DWORD eip, esp0, esp1, esp2, ebpRet, which, frame, inWalk; };
+#define MAX_HITS 256
+static WriteHit g_hits[MAX_HITS];
+static volatile LONG g_hitCount, g_hitLogged;
+static volatile LONG g_hitTotal;
+
+static LONG CALLBACK WriterVeh(PEXCEPTION_POINTERS ep)
+{
+    if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP) return EXCEPTION_CONTINUE_SEARCH;
+    if (GetCurrentThreadId() != g_mainTid) return EXCEPTION_CONTINUE_SEARCH;
+    CONTEXT* c = ep->ContextRecord;
+    DWORD which = c->Dr6 & 0xF;
+    if (!which || !g_dbgArmed) return EXCEPTION_CONTINUE_SEARCH;
+    InterlockedIncrement(&g_hitTotal);
+    LONG k = g_hitCount;
+    if (k < MAX_HITS) {
+        WriteHit& h = g_hits[k];
+        h.eip = (DWORD)ep->ExceptionRecord->ExceptionAddress;   // instruction after the write
+        h.which = which; h.frame = g_frameNo; h.inWalk = (DWORD)g_inWalk;
+        h.esp0 = h.esp1 = h.esp2 = h.ebpRet = 0;
+        __try {
+            const DWORD* sp = (const DWORD*)c->Esp;
+            h.esp0 = sp[0]; h.esp1 = sp[1]; h.esp2 = sp[2];
+            if (c->Ebp) h.ebpRet = ((const DWORD*)c->Ebp)[1];
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        g_hitCount = k + 1;
+    }
+    c->Dr6 = 0;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+// Helper thread: sets / clears the game thread's debug registers (a thread cannot safely
+// change its own debug registers with SetThreadContext).
+static DWORD WINAPI DbgThread(LPVOID)
+{
+    for (;;) {
+        WaitForSingleObject(g_dbgEvent, INFINITE);
+        if (!g_mainThread) continue;
+        if (SuspendThread(g_mainThread) == (DWORD)-1) continue;
+        CONTEXT c; memset(&c, 0, sizeof(c));
+        c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+        if (GetThreadContext(g_mainThread, &c)) {
+            c.Dr0 = g_dbgAddr[0]; c.Dr1 = g_dbgAddr[1]; c.Dr2 = g_dbgAddr[2]; c.Dr3 = g_dbgAddr[3];
+            DWORD dr7 = 0;
+            for (int i = 0; i < 4; i++)
+                if (g_dbgAddr[i])
+                    dr7 |= (1u << (i * 2)) | (1u << (16 + i * 4)) | (3u << (18 + i * 4));   // local enable, write, 4 bytes
+            c.Dr7 = dr7; c.Dr6 = 0;
+            SetThreadContext(g_mainThread, &c);
+        }
+        ResumeThread(g_mainThread);
+    }
+}
+
+static void ArmWatch(DWORD a0, DWORD a1, DWORD a2, DWORD a3)   // all 0 = disarm
+{
+    if (!g_dbgEvent) return;
+    g_dbgAddr[0] = a0; g_dbgAddr[1] = a1; g_dbgAddr[2] = a2; g_dbgAddr[3] = a3;
+    g_dbgArmed = (a0 | a1 | a2 | a3) ? 1 : 0;
+    SetEvent(g_dbgEvent);
+}
+
+// The sibling subtrees that swapped: walk up from A and B (parent pointers, verified in
+// 1.7.1) to their first common ancestor; the two nodes just below it are the siblings.
+static void WatchSwap(DWORD a, DWORD b)
+{
+    if (!g_writerTrace || g_dbgArmed || g_dbgArms >= 10 || !a || !b) return;
+    DWORD ca[64], cb[64]; int na = 0, nb = 0;
+    for (DWORD x = a; x && na < 64; x = RD(x + 0x18)) ca[na++] = x;
+    for (DWORD x = b; x && nb < 64; x = RD(x + 0x18)) cb[nb++] = x;
+    int i = na - 1, j = nb - 1;                  // compare from the roots down
+    while (i >= 0 && j >= 0 && ca[i] == cb[j]) { i--; j--; }
+    if (i < 0 || j < 0) return;                  // one is an ancestor of the other
+    DWORD sa = ca[i], sb = cb[j];
+    ArmWatch(sa, sa + 4, sb, sb + 4);            // next and prev links of both
+    g_dbgArms++;
+    g_dbgArmedAt = GetTickCount64();
+    Log(g_cacheLog, "WATCH armed (#%ld) frame %lu: sibling subtrees %08lX (from %08lX) and %08lX (from %08lX), common parent %08lX; watching next/prev of both\n",
+        g_dbgArms, g_frameNo, sa, a, sb, b, (i + 1 < na) ? ca[i + 1] : 0);
+}
+
+static void FlushHits(ULONGLONG now)           // main thread, outside the handler
+{
+    LONG n = g_hitCount;
+    while (g_hitLogged < n) {
+        const WriteHit& h = g_hits[g_hitLogged++];
+        Log(g_cacheLog, "WRITE-HIT frame %lu: after-eip %08lX watch %lu in-walk %lu  stack %08lX %08lX %08lX  [ebp+4] %08lX\n",
+            h.frame, h.eip, h.which, h.inWalk, h.esp0, h.esp1, h.esp2, h.ebpRet);
+    }
+    if (g_dbgArmed && (now - g_dbgArmedAt > 120000 || g_hitTotal > 200)) {   // keep each watch 2 min or 200 hits
+        ArmWatch(0, 0, 0, 0);
+        Log(g_cacheLog, "WATCH disarmed (total hits so far %ld)\n", g_hitTotal);
+    }
+}
+
 // v1.7: what a CACHED build would have done this frame, and whether it would have been right.
 static void CensusCheck(DWORD dirtyMask, DWORD calledMask)
 {
@@ -914,6 +1030,7 @@ static void CensusCheck(DWORD dirtyMask, DWORD calledMask)
             if (k >= 0 && k < (long)n)
                 Log(g_cacheLog, "   cache[%ld]  %08lX\n", k, g_cache[k]);
     }
+    if (i > 0) WatchSwap(g_actual[i], g_actual[i - 1]);   // v1.7.2
     RebuildCache();
 }
 
@@ -1058,12 +1175,17 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[160], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 7 point 1 ready. Walk: %s. %s.%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 7 point 2 ready. Walk: %s. %s.%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.");   // v1.7
         Announce(say, g_mode);
     }
     PollHotkey(now);
+    if (!g_mainTid && g_writerTrace) {                                          // v1.7.2
+        g_mainTid = GetCurrentThreadId();
+        g_mainThread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT, FALSE, g_mainTid);
+    }
+    if (g_writerTrace) FlushHits(now);                                           // v1.7.2
     if (g_mode != g_frameMode) { FlushWindow(now); g_frameMode = g_mode; }
     g_frameNo++;
     g_slerpSum += g_slerpCalls; g_slerpFrames++; g_slerpCalls = 0;   // v1.5: rotation calls per frame
@@ -1240,6 +1362,7 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_projectEvery    = GetPrivateProfileIntA("X3Perf", "ProjectEvery", 10, ini);              // v1.6
     g_maxCacheDetails = GetPrivateProfileIntA("X3Perf", "MaxCacheDetails", 200, ini);          // v1.6
     g_stackEvery      = GetPrivateProfileIntA("X3Perf", "StackCheckEvery", 50, ini);           // v1.7
+    g_writerTrace     = GetPrivateProfileIntA("X3Perf", "WriterTrace", 1, ini);                // v1.7.2
     g_mode = ParseMode(modeStr);
     if (g_mode == MODE_REPLACEMENT && !g_allowReplacement) g_mode = MODE_ORIGINAL;
     g_frameMode = g_mode;
@@ -1255,12 +1378,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.7.1 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.7.2 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.7.1 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.7.2 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.7.1 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.7.2 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -1291,6 +1414,14 @@ static DWORD WINAPI InstallThread(LPVOID)
         if (!g_chgTramp[i]) { Log(g_log, "# census disabled: no trampoline memory\n"); g_chgOk = false; }
     }
     if (g_chgOk) { g_actual.reserve(65536); g_cache.reserve(65536); }
+
+    // v1.7.2: writer trace (vectored handler + helper thread); nothing is armed until needed
+    if (g_writerTrace && g_chgOk) {
+        g_veh = AddVectoredExceptionHandler(1, WriterVeh);
+        g_dbgEvent = CreateEventA(NULL, FALSE, FALSE, NULL);
+        HANDLE th = (g_veh && g_dbgEvent) ? CreateThread(NULL, 0, DbgThread, NULL, 0, NULL) : NULL;
+        if (th) CloseHandle(th); else { g_writerTrace = 0; Log(g_log, "# writer trace unavailable\n"); }
+    } else g_writerTrace = 0;
 
     // v1.5: speech thread (falls back to beeps if speech is unavailable)
     if (g_voice) {
