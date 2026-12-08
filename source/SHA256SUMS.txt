@@ -1,20 +1,17 @@
-# X3Perf 1.4 - SHA-256 of the files in C:\X3Logs\X3Perf\1.4 (generated 2026-12-08)
-# Includes the logs of the frozen test runs, so results can be traced to their exact files.
-# Check with: ..\verify.bat 1.4
-d34378cfd59f55db6ebbefeb6829b4cb663764be77be839beac220dd1b2b92bc  build.bat
-92ceb59b4265ea81beb495b0dc65f3552feb9b9ef283e0c17417ef85c586d085  DESIGN.md
-2f637e027a91456cf82a969b7b09a4ee787637a032d67cf501b93f1447d1709b  README.md
-0b457e9adfbf7ad30963628318c09a51ef24ab3acfa908516f4bcc5a8ccbbed8  Slerp.h
-ef70afa5fa9be26bb9243b6317caa93f7ee9639ad24f6d060920f318ee29a7dd  SlerpAVX.cpp
-d10d5a37c085cee167842cf824d432d3ee3d2a0c7bb7fa0b0a45dc0ca33aa3e1  SlerpFast.inl
-cba2cea4cc3ad690f8be8c740af379ff0a109021ce943f75e9927af42c56e9f5  SlerpPort.cpp
-870899b47405dcaf8f20693d32a61bba4a17942466218c1bd8dadbcd38fe25d3  SlerpSSE2.cpp
-d7caf4ecbdb6c292b572121158594d0175565e52ddc8ad9a81693b07c88cc7a0  SlerpSSE41.cpp
-babb50fedce23bb21306e980f732b61b90240458555f43668413f9aed7613442  X3Perf-compare.log
-a2168c6c0557f8aeb083f43531b75f480b903567a324b2d1367262c80757c6ee  X3Perf-math.log
-931a52cf2d8879f04f95099ee8438511ce191763e1d15ba6bb2d48d4c628ab01  X3Perf.cpp
-b624b6537e59ce5da01dc524cd3f85d9004c5ad714ee1d59eacdf5de75e63e55  X3Perf.dll
-e718f9965d9921988a43b3d4e326585501adf449fbd2f0ab9d98a66eaf2e45e0  X3Perf.ini
-bad7ef38adfad175ce6beb2156a27e7a4a9f2bc8e301c699b5494cae2e19cd62  X3Perf.log
+# X3Perf 1.5 - SHA-256 of the files in C:\X3Logs\X3Perf\1.5 (generated 2026-12-08)
+# Includes the final logs of the 1.5 test sessions (sealed 2026-12-08 after the game was closed).
+# Check with: ..\verify.bat 1.5
+c71f9c6b3630276cbd1ac89f1bdba11d3a87c36e649c84b5a240346ba86523d2  build.bat
+af540c8061ebb7d89a4444fc2112e6b08055ede381a4657889a97c449376d975  README.md
+0ffa43f0ee9bc03cddef451b9e4b6a685715717aab28e8f3194646675ba883ea  Slerp.h
+fc3f9bde43010bea3a6b18bf7f82c7bc46a9ffca831bab8b1b65cdfd40747a4e  SlerpAVX.cpp
+f12dd54647ed77b05804b4dfb89029b284d165b1e6c84118d76a15af60a179a7  SlerpFast.inl
+db76e878fd80c605d4b80d4e80456bc951f9b1643ed4f45fb56ee393e02816aa  SlerpPort.cpp
+05f61341c4ff7b91c774dbc9fa48b141bf34d71e829c18e001ec0978c304eef1  SlerpSSE2.cpp
+d7866f28c7961530bce53991595f5bfe2e95c649935cfdd8c3568f8f7682c1a6  X3Perf-compare.log
+e1d79645583837a2033d5ddbd132d4178e8a2d575e6c9e9b0eafbc797a20d29a  X3Perf.cpp
+b9827c02ea8578cb03f8e9e1423fadc354c6afa89f005ee769390b6e6fde8c11  X3Perf.dll
+f1f35ffaac2788f831a43a1040d8ccf2b0c42a94cec19c231f55686758884b4a  X3Perf.ini
+ea4e859972b1f8d4c77f1b30bb1423f6aa5743594f62e5af206fb68234590ae9  X3Perf.log
 d6a487777d9ba4c0dc345750b92a5c976bdee9c7cc85ed7eea41b483a47a2457  X3PerfInject.cpp
-276fd6e20d710c7dda8f76de867858ac523b82100286b36b9702664d91ac7b70  X3PerfInject.exe
+808a122b01185b61e86a5e0872c2924ad556ef1339dcd53a81c747bb95b22a78  X3PerfInject.exe

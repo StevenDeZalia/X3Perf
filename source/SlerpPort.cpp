@@ -1,16 +1,17 @@
-// X3Perf 1.4 - straight C port of the game's slerp at 0x4F2240 (x87, CRT sin/acos).
+// X3Perf 1.5 - straight C port of the game's slerp at 0x4F2240 (x87, CRT sin/acos).
 // Built /arch:IA32. Purpose: prove our reading of the machine code. Should match the
 // game's outputs exactly or nearly so (differences can come from intermediate
 // precision: the game keeps some values in 80-bit x87 registers).
 #include "Slerp.h"
 #include <math.h>
 
-static void SlerpOne(const SlerpIn& in, int* out)
+static void SlerpCore(const int* ia, const int* ib, int it, int* out)
 {
     const double s = 1.0 / 65536.0;
-    double t = in.t * s;
-    double a0 = in.a[0] * s, a1 = in.a[1] * s, a2 = in.a[2] * s, a3 = in.a[3] * s;
-    double b0 = in.b[0] * s, b1 = in.b[1] * s, b2 = in.b[2] * s, b3 = in.b[3] * s;
+    const int ra0 = ia[0], ra1 = ia[1], ra2 = ia[2], ra3 = ia[3];   // copies, in case out aliases A
+    double t = it * s;
+    double a0 = ra0 * s, a1 = ra1 * s, a2 = ra2 * s, a3 = ra3 * s;
+    double b0 = ib[0] * s, b1 = ib[1] * s, b2 = ib[2] * s, b3 = ib[3] * s;
 
     double d = a0 * b0 + a1 * b1 + a2 * b2 + a3 * b3;
     bool neg = false;
@@ -20,7 +21,7 @@ static void SlerpOne(const SlerpIn& in, int* out)
 
     double theta = acos(d);
     double sn = sin(theta);
-    if (sn == 0.0) { out[0] = in.a[0]; out[1] = in.a[1]; out[2] = in.a[2]; out[3] = in.a[3]; return; }
+    if (sn == 0.0) { out[0] = ra0; out[1] = ra1; out[2] = ra2; out[3] = ra3; return; }
 
     double inv = 1.0 / sn;
     double w0 = sin((1.0 - t) * theta) * inv;
@@ -40,5 +41,10 @@ static void SlerpOne(const SlerpIn& in, int* out)
 
 void SlerpBatch_PortX87(const SlerpIn* in, int (*out)[4], int n)
 {
-    for (int i = 0; i < n; i++) SlerpOne(in[i], out[i]);
+    for (int i = 0; i < n; i++) SlerpCore(in[i].a, in[i].b, in[i].t, out[i]);
+}
+
+void Slerp1_PortX87(const int* a, const int* b, int t, int* out)   // v1.5: "Exact"
+{
+    SlerpCore(a, b, t, out);
 }

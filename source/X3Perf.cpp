@@ -1,7 +1,9 @@
 // X3Perf.dll - hooks for X3: Terran Conflict 3.4 (Steam build)
-// Version 1.4: 1.3.1 plus a rotation-math lab: counts and samples the game's quaternion
-// slerp (0x4F2240) and benchmarks x87 / SSE2 / SSE4.1 / AVX+FMA versions on the same
-// recorded inputs, without changing the game's results. Design: DESIGN.md (this folder).
+// Version 1.5: the game's rotation math (quaternion slerp, 0x4F2240) can run on a faster
+// path: Exact (C port, bit-identical in 1.4 tests), SSE2 or AVX+FMA, chosen by CPU
+// support (Auto) or by hotkey, with a COMPARE option that keeps the game's result and
+// logs differences. Spoken mode announcements (Windows speech) instead of beeps.
+// Design and measurements: ..\1.4\DESIGN.md, ..\CHANGES.md.
 //
 // VERSION HISTORY
 //   1.0  2026-12-07  Per-frame timing of the universe walk; visit/linked/flagged
@@ -37,6 +39,15 @@
 //                    this file is built /arch:IA32 and SSE/AVX code lives only in the
 //                    Slerp*.cpp files, called only when supported. Walker prefetch now
 //                    used only if the CPU has SSE. Tagged "v1.4".
+//                    Frozen copy: C:\X3Logs\X3Perf\1.4\X3Perf.cpp
+//   1.5  2026-12-08  Math path in the game: MathPath = Auto / Exact / SSE2 / AVX / x87
+//                    (Auto: AVX+FMA, else SSE2, else the game's x87). MathCompare=1
+//                    runs the chosen path AND the game's x87 on every call, uses the
+//                    game's result, and logs differences. Hotkeys: Ctrl+Shift+F11
+//                    cycles the math path, Ctrl+Shift+F8 toggles math compare.
+//                    Speech (SAPI) announces "Walk: ..." / "Math: ..."; beeps if speech
+//                    is unavailable or Voice=0. The 1.4 benchmark lab and SSE4.1 path
+//                    are removed (results in CHANGES.md). Tagged "v1.5".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -69,6 +80,9 @@
 #include <intrin.h>      // v1.3.1: __rdtsc
 #include <immintrin.h>   // v1.4: _xgetbv (instruction only; no SSE code is generated in this file)
 #include "Slerp.h"       // v1.4
+#include <sapi.h>         // v1.5: Windows speech
+#pragma comment(lib, "ole32.lib")   // v1.5
+#pragma comment(lib, "sapi.lib")    // v1.5: CLSID_SpVoice / IID_ISpVoice
 #pragma comment(lib, "user32.lib")   // v1.2 build fix: GetAsyncKeyState (hotkey)
 // v1.2: C4733 warns that VisitSelf writes FS:[0]. That is intended: it rebuilds the
 // game's own SEH frame, and the handler (0x5304D0) lives in X3TC.exe, which is what
@@ -353,7 +367,7 @@ __declspec(naked) static void Hook_Visit(void)
 
 
 // ===========================================================================
-// v1.4: rotation-math lab
+// v1.5: rotation math path + speech (the 1.4 lab code was here; see 1.4 folder)
 // ===========================================================================
 static const DWORD ADDR_SLERP = 0x004F2240;
 // sub esp,4Ch / fild [esp+50h] / push ebx / fld [0x564AF0] / fmul st(1),st
@@ -361,19 +375,23 @@ static const BYTE  SIG_SLERP[] = { 0x83,0xEC,0x4C, 0xDB,0x44,0x24,0x50, 0x53,
                                    0xD9,0x05,0xF0,0x4A,0x56,0x00, 0xDC,0xC9 };
 static const int   STEAL_SLERP = 7;          // sub esp,4Ch + fild [esp+50h] (stack-relative)
 
+enum { MP_X87 = 0, MP_EXACT = 1, MP_SSE2 = 2, MP_AVX = 3, MP_AUTO = 4 };
+static const char* MP_NAMES[]  = { "x87", "Exact", "SSE2", "AVX", "Auto" };
+static const char* MP_SPOKEN[] = { "x 87", "Exact", "S S E 2", "A V X", "Auto" };
+static const char* WALK_SPOKEN[] = { "Original", "Compare", "Replacement" };
+
 static DWORD g_trampSlerp;
+static bool  g_mathOk;                       // slerp hooked
+static int   g_mathPath = MP_AUTO;           // requested path (may be MP_AUTO)
+static volatile LONG g_mathActive = MP_X87;  // path the hook uses (never MP_AUTO)
+static int   g_mathCompare = 1;              // requested compare setting
+static volatile LONG g_mathCompareActive;    // what the hook uses
 static volatile LONG g_slerpCalls;           // calls since the last driver call
-static volatile LONG g_sampling;             // 1 during a sample frame
-static SlerpIn  g_curIn;
-static SlerpIn* g_samples;
-static int    (*g_sampleOut)[4];
-static int    (*g_scratch)[4];
-static int    g_nSamples;
-static int    g_mathLab = 1, g_maxSamples = 50000, g_benchSamples = 4000, g_sampleEvery = 10;
-static FILE*  g_mathLog;
-static ULONGLONG g_lastSampleTick, g_slerpCallsSum;
-static DWORD  g_slerpFrames, g_round;
-static bool   g_hasSSE2, g_hasSSE3, g_hasSSE41, g_hasSSE42, g_hasAVX, g_hasFMA, g_hasAVX2, g_hasAVX512F, g_osAVX;
+static ULONGLONG g_slerpSum; static DWORD g_slerpFrames;
+static ULONGLONG g_mcCalls, g_mcDiffValues, g_mcOver1; static LONG g_mcMaxDiff;
+static bool  g_hasSSE2, g_hasSSE3, g_hasSSE41, g_hasSSE42, g_hasAVX, g_hasFMA, g_hasAVX2, g_hasAVX512F, g_osAVX;
+static bool  g_hotkey3Down, g_hotkey4Down;
+static int   g_voice = 1;
 
 static void DetectCpu(void)
 {
@@ -397,50 +415,21 @@ static void DetectCpu(void)
     g_osAVX = osxsave && ((_xgetbv(0) & 6) == 6);   // Windows saves the AVX registers
 }
 
-static void __cdecl SampleBefore(const int* a, const int* b, int t)
+static bool PathAvailable(int p)
 {
-    memcpy(g_curIn.a, a, 16); memcpy(g_curIn.b, b, 16); g_curIn.t = t;
-}
-static void __cdecl SampleAfter(const int* out)
-{
-    if (g_nSamples < g_maxSamples) {
-        g_samples[g_nSamples] = g_curIn;
-        memcpy(g_sampleOut[g_nSamples], out, 16);
-        g_nSamples++;
+    switch (p) {
+    case MP_X87: case MP_EXACT: case MP_AUTO: return true;
+    case MP_SSE2: return g_hasSSE2;
+    case MP_AVX:  return g_hasAVX && g_hasAVX2 && g_hasFMA && g_osAVX;
     }
+    return false;
 }
-
-// Entry: [esp]=return, [esp+4]=t, EDI=A, ECX=B, ESI=out. Not sampling: count and go.
-__declspec(naked) static void Hook_Slerp(void)
+static int ResolvePath(int p)                 // Auto: AVX+FMA, else SSE2, else the game's x87
 {
-    __asm {
-        add  dword ptr [g_slerpCalls], 1
-        cmp  dword ptr [g_sampling], 0
-        jne  sample
-        jmp  dword ptr [g_trampSlerp]
-    sample:
-        pushfd
-        pushad
-        mov  eax, [esp + 40]                  ; t (36 bytes pushed + return address)
-        push eax
-        push ecx                              ; B
-        push edi                              ; A
-        call SampleBefore
-        add  esp, 12
-        popad
-        popfd
-        push dword ptr [esp + 4]              ; t again, for the original
-        call dword ptr [g_trampSlerp]         ; the game's own function, unchanged
-        add  esp, 4
-        pushfd
-        pushad
-        push esi                              ; out
-        call SampleAfter
-        add  esp, 4
-        popad
-        popfd
-        ret
-    }
+    if (p != MP_AUTO) return PathAvailable(p) ? p : MP_X87;
+    if (PathAvailable(MP_AVX))  return MP_AVX;
+    if (PathAvailable(MP_SSE2)) return MP_SSE2;
+    return MP_X87;
 }
 
 __declspec(noinline) static void CallOrigSlerp(const int* a, const int* b, int* out, int t)
@@ -460,105 +449,104 @@ __declspec(noinline) static void CallOrigSlerp(const int* a, const int* b, int* 
         pop  esi
     }
 }
-static void SlerpBatch_Orig(const SlerpIn* in, int (*out)[4], int n)
+
+static inline void RunPath(int p, const int* a, const int* b, int t, int* out)
 {
-    for (int i = 0; i < n; i++) CallOrigSlerp(in[i].a, in[i].b, out[i], in[i].t);
+    if (p == MP_AVX)        Slerp1_AVXFMA(a, b, t, out);
+    else if (p == MP_SSE2)  Slerp1_SSE2(a, b, t, out);
+    else                    Slerp1_PortX87(a, b, t, out);   // MP_EXACT
 }
 
-struct MathImpl { const char* name; SlerpBatchFn fn; bool avail; const char* why; };
-static MathImpl g_impls[5];
-static const int NUM_IMPLS = 5;
-
-static void InitImpls(void)
+static void __cdecl MathDispatch(const int* a, const int* b, int t, int* out)
 {
-    MathImpl list[NUM_IMPLS] = {
-        { "orig_x87", SlerpBatch_Orig,    true, "" },
-        { "port_x87", SlerpBatch_PortX87, true, "" },
-        { "sse2",     SlerpBatch_SSE2,    g_hasSSE2, "CPU has no SSE2" },
-        { "sse41",    SlerpBatch_SSE41,   g_hasSSE2 && g_hasSSE41, "CPU has no SSE4.1" },
-        { "avx_fma",  SlerpBatch_AVXFMA,  g_hasAVX && g_hasAVX2 && g_hasFMA && g_osAVX,
-                      !g_osAVX ? "AVX not enabled by Windows/CPU" : "CPU lacks AVX2 or FMA" },
-    };
-    for (int i = 0; i < NUM_IMPLS; i++) g_impls[i] = list[i];
-}
-
-static void RunBench(ULONGLONG now)
-{
-    double secs = (now - g_startTick) / 1000.0;
-    double callsPerFrame = g_slerpFrames ? (double)g_slerpCallsSum / g_slerpFrames : 0;
-    int n = g_nSamples < g_benchSamples ? g_nSamples : g_benchSamples;
-    if (n < 16) {
-        Log(g_mathLog, "# %.1f s: only %d calls recorded in the sample frame, round skipped\n", secs, g_nSamples);
-        g_slerpCallsSum = 0; g_slerpFrames = 0;
+    int p = g_mathActive;
+    if (g_mathCompareActive) {
+        int fast[4];
+        RunPath(p, a, b, t, fast);              // inputs fully read before anything is written
+        CallOrigSlerp(a, b, out, t);            // the game's own result is the one the game gets
+        g_mcCalls++;
+        for (int k = 0; k < 4; k++) {
+            LONG d = fast[k] - out[k];
+            if (d < 0) d = -d;
+            if (d) { g_mcDiffValues++; if (d > 1) g_mcOver1++; if (d > g_mcMaxDiff) g_mcMaxDiff = d; }
+        }
         return;
     }
-    struct Res { bool ran; double ns; double exactPct; int maxDiff; int over1; } res[NUM_IMPLS];
-    int warm = n < 256 ? n : 256;
-    for (int i = 0; i < NUM_IMPLS; i++) {
-        res[i].ran = false;
-        if (g_impls[i].avail) g_impls[i].fn(g_samples, g_scratch, warm);   // warm-up, discarded
-    }
-    for (int j = 0; j < NUM_IMPLS; j++) {
-        int idx = (j + (int)g_round) % NUM_IMPLS;                         // rotating order
-        MathImpl& m = g_impls[idx];
-        if (!m.avail) continue;
-        unsigned __int64 c0 = __rdtsc();
-        m.fn(g_samples, g_scratch, n);
-        unsigned __int64 c1 = __rdtsc();
-        long exact = 0; int maxDiff = 0, over1 = 0;
-        for (int i = 0; i < n; i++)
-            for (int k = 0; k < 4; k++) {
-                __int64 d = (__int64)g_scratch[i][k] - (__int64)g_sampleOut[i][k];
-                if (d < 0) d = -d;
-                if (d == 0) exact++;
-                if (d > 1) over1++;
-                if (d > maxDiff) maxDiff = (int)(d > 0x7FFFFFFF ? 0x7FFFFFFF : d);
-            }
-        res[idx].ran = true;
-        res[idx].ns = g_tscPerMs > 0 ? (double)(c1 - c0) / g_tscPerMs * 1e6 / n : 0;
-        res[idx].exactPct = 100.0 * exact / (4.0 * n);
-        res[idx].maxDiff = maxDiff;
-        res[idx].over1 = over1;
-    }
-    g_round++;
-    double nsOrig = res[0].ns;
-    for (int i = 0; i < NUM_IMPLS; i++) {
-        if (!res[i].ran) continue;
-        Log(g_mathLog, "%.1f,%u,%.0f,%d,%s,%.1f,%.3f,%d,%d,%.3f\n",
-            secs, g_round, callsPerFrame, n, g_impls[i].name, res[i].ns, res[i].exactPct,
-            res[i].maxDiff, res[i].over1, callsPerFrame * (nsOrig - res[i].ns) / 1e6);
-    }
-    g_slerpCallsSum = 0; g_slerpFrames = 0;
+    RunPath(p, a, b, t, out);
 }
 
-// Called at the start of every driver call (once per frame). Returns true if this
-// frame is a sample frame (its walk timing is then left out).
-static bool MathLabFrame(ULONGLONG now)
+// Entry: [esp]=return, [esp+4]=t (caller pops), EDI=A, ECX=B, ESI=out.
+__declspec(naked) static void Hook_Slerp(void)
 {
-    if (!g_mathLab || !g_trampSlerp) return false;
-    static bool cwLogged = false;
-    if (!cwLogged) {
-        cwLogged = true;
-        WORD cw;
-        __asm fnstcw cw
-        int pc = (cw >> 8) & 3;
-        Log(g_mathLog, "# x87 control word on the game thread: 0x%04X (precision: %s)\n", cw,
-            pc == 0 ? "24-bit single" : pc == 2 ? "53-bit double" : pc == 3 ? "64-bit extended" : "reserved");
-        Log(g_mathLog, "seconds,round,calls_per_frame,samples,impl,ns_per_call,exact_pct,max_diff_units,diffs_over_1,projected_ms_saved_per_frame\n");
+    __asm {
+        add  dword ptr [g_slerpCalls], 1
+        cmp  dword ptr [g_mathActive], 0      ; MP_X87: the game's own function
+        jne  ours
+        jmp  dword ptr [g_trampSlerp]
+    ours:
+        push esi                              ; out
+        push dword ptr [esp + 8]              ; t
+        push ecx                              ; B
+        push edi                              ; A
+        call MathDispatch
+        add  esp, 16
+        ret
     }
-    g_slerpCallsSum += g_slerpCalls; g_slerpFrames++; g_slerpCalls = 0;
-    if (g_sampling) {                         // the sample frame just finished
-        g_sampling = 0;
-        RunBench(now);
-        return false;
+}
+
+// --- speech: a background thread owns the SAPI voice; Announce() never blocks ---
+static HANDLE g_speechEvent;
+static CRITICAL_SECTION g_speechCs;
+static wchar_t g_speechText[200];
+static volatile LONG g_speechState;          // 0 starting, 1 ready, -1 unavailable
+
+static DWORD WINAPI SpeechThread(LPVOID)
+{
+    if (FAILED(CoInitializeEx(NULL, COINIT_MULTITHREADED))) { g_speechState = -1; return 0; }
+    ISpVoice* v = NULL;
+    if (FAILED(CoCreateInstance(CLSID_SpVoice, NULL, CLSCTX_ALL, IID_ISpVoice, (void**)&v)) || !v) {
+        g_speechState = -1; CoUninitialize(); return 0;
     }
-    if (now - g_lastSampleTick >= (ULONGLONG)g_sampleEvery * 1000) {
-        g_lastSampleTick = now;
-        g_nSamples = 0;
-        g_sampling = 1;
-        return true;
+    g_speechState = 1;
+    for (;;) {
+        WaitForSingleObject(g_speechEvent, INFINITE);
+        wchar_t txt[200];
+        EnterCriticalSection(&g_speechCs);
+        wcscpy_s(txt, 200, g_speechText);
+        LeaveCriticalSection(&g_speechCs);
+        v->Speak(txt, SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_NOT_XML, NULL);   // newest replaces older
     }
-    return false;
+}
+
+static DWORD WINAPI BeepThread(LPVOID p)      // fallback when speech is off or unavailable
+{
+    int kind = (int)(INT_PTR)p;               // 0..2 walk modes, 10 = math change
+    if (kind == MODE_REPLACEMENT) Beep(1200, 180);
+    else if (kind == MODE_ORIGINAL) Beep(500, 180);
+    else if (kind == MODE_COMPARE) { Beep(800, 120); Sleep(60); Beep(800, 120); }
+    else { Beep(900, 70); Sleep(40); Beep(900, 70); Sleep(40); Beep(900, 70); }
+    return 0;
+}
+
+static void Announce(const char* text, int beepKind)
+{
+    if (g_voice && g_speechEvent && g_speechState >= 0) {
+        EnterCriticalSection(&g_speechCs);
+        MultiByteToWideChar(CP_ACP, 0, text, -1, g_speechText, 200);
+        LeaveCriticalSection(&g_speechCs);
+        SetEvent(g_speechEvent);
+    } else {
+        HANDLE h = CreateThread(NULL, 0, BeepThread, (LPVOID)(INT_PTR)beepKind, 0, NULL);
+        if (h) CloseHandle(h);
+    }
+}
+
+static void MathSpoken(char* buf, size_t n)
+{
+    if (g_mathPath == MP_AUTO)
+        _snprintf_s(buf, n, _TRUNCATE, "Math: Auto, %s", MP_SPOKEN[g_mathActive]);
+    else
+        _snprintf_s(buf, n, _TRUNCATE, "Math: %s", MP_SPOKEN[g_mathPath]);
 }
 
 typedef void (__cdecl *DriverFn)(void);
@@ -568,29 +556,25 @@ static void FlushWindow(ULONGLONG now)
     if (g_frames == 0) { g_windowStart = now; return; }
     double secs = (now - g_startTick) / 1000.0;
     double selfMs = g_tscPerMs > 0 ? (double)g_selfTicksSum / g_tscPerMs / g_frames : 0;   // v1.3.1
-    Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f\n",
+    Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f,%s,%d,%.0f,%I64u,%I64u,%ld,%I64u\n",
         secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
         (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
         g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks,
-        selfMs, g_frameMode == MODE_REPLACEMENT ? g_msSum / g_frames - selfMs : 0.0);   // v1.3.1
+        selfMs, g_frameMode == MODE_REPLACEMENT ? g_msSum / g_frames - selfMs : 0.0,   // v1.3.1
+        MP_NAMES[g_mathActive], (int)g_mathCompareActive,                                // v1.5
+        g_slerpFrames ? (double)g_slerpSum / g_slerpFrames : 0.0,
+        g_mcCalls, g_mcDiffValues, g_mcMaxDiff, g_mcOver1);
     g_frames = 0; g_msSum = 0; g_msMax = 0; g_visitsSum = g_activeSum = 0;
     g_selfTicksSum = 0;                                                                  // v1.3.1
     g_cmpFrames = g_cmpMismatchFrames = g_cmpSkipped = g_fallbacks = 0;
+    g_slerpSum = 0; g_slerpFrames = 0;                                                   // v1.5
+    g_mcCalls = g_mcDiffValues = g_mcOver1 = 0; g_mcMaxDiff = 0;                         // v1.5
     g_windowStart = now;
 }
 
 // v1.2: Ctrl+Shift+F9 cycles the allowed modes; switches only between frames
 // v1.3: Ctrl+Shift+F10 toggles ORIGINAL <-> REPLACEMENT directly (A/B timing)
 static bool g_hotkey2Down;                        // v1.3
-// v1.3.1: audible and visible mode cue
-static DWORD WINAPI BeepThread(LPVOID p)
-{
-    int mode = (int)(INT_PTR)p;
-    if (mode == MODE_REPLACEMENT) Beep(1200, 180);                 // high: REPLACEMENT
-    else if (mode == MODE_ORIGINAL) Beep(500, 180);                // low: ORIGINAL
-    else { Beep(800, 120); Sleep(60); Beep(800, 120); }           // two mid: COMPARE
-    return 0;
-}
 static BOOL CALLBACK FindGameWindow(HWND w, LPARAM)
 {
     DWORD pid = 0;
@@ -601,29 +585,41 @@ static BOOL CALLBACK FindGameWindow(HWND w, LPARAM)
     }
     return TRUE;
 }
-static void ShowMode(int mode, bool beep)
+// v1.5: window title shows both walk mode and math path
+static void UpdateTitle(void)
 {
     if (!g_gameWnd) {
         EnumWindows(FindGameWindow, 0);
         if (g_gameWnd) GetWindowTextA(g_gameWnd, g_baseTitle, sizeof(g_baseTitle));
     }
-    if (g_gameWnd) {
-        char t[320];
-        _snprintf_s(t, sizeof(t), _TRUNCATE, "%s [X3Perf: %s]", g_baseTitle, MODE_NAMES[mode]);
-        SetWindowTextA(g_gameWnd, t);
-    }
-    if (beep) {
-        HANDLE h = CreateThread(NULL, 0, BeepThread, (LPVOID)(INT_PTR)mode, 0, NULL);
-        if (h) CloseHandle(h);
-    }
+    if (!g_gameWnd) return;
+    char t[400], math[40];
+    if (g_mathPath == MP_AUTO) _snprintf_s(math, sizeof(math), _TRUNCATE, "AUTO-%s", MP_NAMES[g_mathActive]);
+    else _snprintf_s(math, sizeof(math), _TRUNCATE, "%s", MP_NAMES[g_mathPath]);
+    _snprintf_s(t, sizeof(t), _TRUNCATE, "%s [X3Perf: Walk %s | Math %s%s]", g_baseTitle,
+                MODE_NAMES[g_mode], math, g_mathCompareActive ? " (compare)" : "");
+    SetWindowTextA(g_gameWnd, t);
 }
 
-static void SwitchMode(ULONGLONG now, int next)   // v1.3: shared by both hotkeys
+static void SwitchMode(ULONGLONG now, int next)   // v1.3: walk mode, shared by both walk hotkeys
 {
     FlushWindow(now);                             // close the window under the old mode
     g_mode = next;
     Log(g_log, "# %.1f s: mode switched to %s\n", (now - g_startTick) / 1000.0, MODE_NAMES[g_mode]);
-    ShowMode(g_mode, true);                       // v1.3.1
+    UpdateTitle();                                                    // v1.5
+    char say[64]; _snprintf_s(say, sizeof(say), _TRUNCATE, "Walk: %s", WALK_SPOKEN[g_mode]);
+    Announce(say, g_mode);                                            // v1.5
+}
+static void SwitchMath(ULONGLONG now, int next) // v1.5
+{
+    FlushWindow(now);
+    g_mathPath = next;
+    g_mathActive = ResolvePath(next);
+    Log(g_log, "# %.1f s: math path %s (running %s)\n", (now - g_startTick) / 1000.0,
+        MP_NAMES[g_mathPath], MP_NAMES[g_mathActive]);
+    UpdateTitle();
+    char say[64]; MathSpoken(say, sizeof(say));
+    Announce(say, 10);
 }
 static void PollHotkey(ULONGLONG now)
 {
@@ -639,24 +635,49 @@ static void PollHotkey(ULONGLONG now)
     if (down2 && !g_hotkey2Down && g_allowReplacement)
         SwitchMode(now, g_mode == MODE_REPLACEMENT ? MODE_ORIGINAL : MODE_REPLACEMENT);
     g_hotkey2Down = down2;
+    if (!g_mathOk) return;
+    bool down3 = mods && (GetAsyncKeyState(VK_F11) & 0x8000);   // v1.5: cycle math path
+    if (down3 && !g_hotkey3Down) {
+        int next = g_mathPath;
+        do { next = (next + 1) % 5; } while (!PathAvailable(next));
+        SwitchMath(now, next);
+    }
+    g_hotkey3Down = down3;
+    bool down4 = mods && (GetAsyncKeyState(VK_F8) & 0x8000);    // v1.5: toggle math compare
+    if (down4 && !g_hotkey4Down) {
+        FlushWindow(now);
+        g_mathCompare = !g_mathCompare;
+        g_mathCompareActive = g_mathCompare;
+        Log(g_log, "# %.1f s: math compare %s\n", (now - g_startTick) / 1000.0, g_mathCompare ? "ON" : "OFF");
+        UpdateTitle();
+        Announce(g_mathCompare ? "Math compare on" : "Math compare off", 10);
+    }
+    g_hotkey4Down = down4;
 }
 
 static void __cdecl Hook_Driver(void)
 {
     ULONGLONG now = GetTickCount64();
-    static bool labelled = false;                 // v1.3.1: label the window on the first frame
-    if (!labelled) { labelled = true; ShowMode(g_mode, true); }
+    static bool labelled = false;                 // v1.3.1/v1.5: label the window and announce on the first frame
+    if (!labelled) {
+        labelled = true;
+        UpdateTitle();
+        char say[160], math[64];
+        MathSpoken(math, sizeof(math));
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf ready. Walk: %s. %s.%s", WALK_SPOKEN[g_mode],
+                    g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "");
+        Announce(say, g_mode);
+    }
     PollHotkey(now);
     if (g_mode != g_frameMode) { FlushWindow(now); g_frameMode = g_mode; }
     g_frameNo++;
-    bool sampleFrame = MathLabFrame(now);         // v1.4: math lab (bench runs here, outside the timed walk)
+    g_slerpSum += g_slerpCalls; g_slerpFrames++; g_slerpCalls = 0;   // v1.5: rotation calls per frame
 
     g_visits = 0; g_active = 0; g_selfTicks = 0;   // v1.3.1: reset per-node timing
     LARGE_INTEGER t0, t1;
     QueryPerformanceCounter(&t0);
     ((DriverFn)g_trampDriver)();                  // the driver; top-level visits go through Hook_Visit
     QueryPerformanceCounter(&t1);
-    if (sampleFrame) return;                      // v1.4: sampling slows this frame: keep it out of timing
 
     double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)g_qpf.QuadPart;
     g_frames++;
@@ -733,7 +754,7 @@ static bool SuspendOthersSafely(void)
             if (GetThreadContext(h, &c)) {
                 if (InRange(c.Eip, ADDR_DRIVER, STEAL_DRIVER) ||
                     InRange(c.Eip, ADDR_VISIT, STEAL_VISIT) ||
-                    InRange(c.Eip, ADDR_SLERP, STEAL_SLERP)) { ok = false; break; }   // v1.4
+                    InRange(c.Eip, ADDR_SLERP, STEAL_SLERP)) { ok = false; break; }   // v1.4/v1.5
             }
         } while (Thread32Next(snap, &te));
     }
@@ -761,20 +782,22 @@ static int ParseMode(const char* s)                // v1.2
     return MODE_ORIGINAL;
 }
 
+static int ParseMathPath(const char* s)       // v1.5
+{
+    for (int i = 0; i < 5; i++) if (!_stricmp(s, MP_NAMES[i])) return i;
+    return MP_AUTO;
+}
+
 static DWORD WINAPI InstallThread(LPVOID)
 {
-    char ini[MAX_PATH], name[MAX_PATH], path[MAX_PATH], modeStr[32];
+    char ini[MAX_PATH], name[MAX_PATH], path[MAX_PATH], modeStr[32], mathStr[32];
     PathNextToDll(ini, sizeof(ini), "X3Perf.ini");
     GetPrivateProfileStringA("X3Perf", "Mode", "ORIGINAL", modeStr, sizeof(modeStr), ini);   // v1.2
     g_allowReplacement = GetPrivateProfileIntA("X3Perf", "AllowReplacement", 0, ini);         // v1.2
     g_maxMismatchDetails = GetPrivateProfileIntA("X3Perf", "MaxMismatchDetails", 50, ini);    // v1.2
-    g_mathLab      = GetPrivateProfileIntA("X3Perf", "MathLab", 1, ini);                       // v1.4
-    g_sampleEvery  = GetPrivateProfileIntA("X3Perf", "SampleEverySeconds", 10, ini);           // v1.4
-    g_maxSamples   = GetPrivateProfileIntA("X3Perf", "MaxSamples", 50000, ini);                // v1.4
-    g_benchSamples = GetPrivateProfileIntA("X3Perf", "BenchSamples", 4000, ini);               // v1.4
-    if (g_sampleEvery < 1) g_sampleEvery = 1;
-    if (g_maxSamples < 64) g_maxSamples = 64;
-    if (g_benchSamples > g_maxSamples) g_benchSamples = g_maxSamples;
+    GetPrivateProfileStringA("X3Perf", "MathPath", "Auto", mathStr, sizeof(mathStr), ini);    // v1.5
+    g_mathCompare = GetPrivateProfileIntA("X3Perf", "MathCompare", 1, ini);                    // v1.5
+    g_voice       = GetPrivateProfileIntA("X3Perf", "Voice", 1, ini);                          // v1.5
     g_mode = ParseMode(modeStr);
     if (g_mode == MODE_REPLACEMENT && !g_allowReplacement) g_mode = MODE_ORIGINAL;
     g_frameMode = g_mode;
@@ -785,40 +808,36 @@ static DWORD WINAPI InstallThread(LPVOID)
     GetPrivateProfileStringA("X3Perf", "CompareFile", "X3Perf-compare.log", name, sizeof(name), ini);  // v1.2
     PathNextToDll(path, sizeof(path), name);
     g_cmpLog = _fsopen(path, "a", _SH_DENYWR);
-    GetPrivateProfileStringA("X3Perf", "MathFile", "X3Perf-math.log", name, sizeof(name), ini);   // v1.4
-    PathNextToDll(path, sizeof(path), name);
-    if (g_mathLab) g_mathLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.4 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d\n",
-        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement);
-    Log(g_cmpLog, "# X3Perf 1.4 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_log, "# X3Perf 1.5 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d\n",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
+        mathStr, g_mathCompare, g_voice);
+    Log(g_cmpLog, "# X3Perf 1.5 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
     if (!BytesMatch(ADDR_DRIVER, SIG_DRIVER, sizeof(SIG_DRIVER))) { Log(g_log, "# ABORT: bytes at 0x48FDF0 differ (wrong X3TC.exe build?) - nothing patched\n"); return 0; }
     if (!BytesMatch(ADDR_VISIT, SIG_VISIT, sizeof(SIG_VISIT)))    { Log(g_log, "# ABORT: bytes at 0x48FB50-0x48FB89 differ (wrong X3TC.exe build?) - nothing patched\n"); return 0; }
 
-    // v1.4: CPU features, implementations, math-lab buffers
+    // v1.4/v1.5: CPU features and math path
     DetectCpu();
-    InitImpls();
     Log(g_log, "# CPU: SSE=%d SSE2=%d SSE3=%d SSE4.1=%d SSE4.2=%d AVX=%d AVX2=%d FMA=%d AVX-512F=%d OS-AVX=%d\n",
         g_hasSSE, g_hasSSE2, g_hasSSE3, g_hasSSE41, g_hasSSE42, g_hasAVX, g_hasAVX2, g_hasFMA, g_hasAVX512F, g_osAVX);
-    if (g_mathLab) {
-        Log(g_mathLog, "# X3Perf 1.4 math session %04d-%02d-%02d %02d:%02d:%02d, SampleEverySeconds=%d, MaxSamples=%d, BenchSamples=%d\n",
-            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, g_sampleEvery, g_maxSamples, g_benchSamples);
-        Log(g_mathLog, "# CPU: SSE=%d SSE2=%d SSE3=%d SSE4.1=%d SSE4.2=%d AVX=%d AVX2=%d FMA=%d AVX-512F=%d OS-AVX=%d\n",
-            g_hasSSE, g_hasSSE2, g_hasSSE3, g_hasSSE41, g_hasSSE42, g_hasAVX, g_hasAVX2, g_hasFMA, g_hasAVX512F, g_osAVX);
-        for (int i = 0; i < NUM_IMPLS; i++)
-            Log(g_mathLog, "# impl %-8s %s%s\n", g_impls[i].name, g_impls[i].avail ? "available" : "SKIPPED: ",
-                g_impls[i].avail ? "" : g_impls[i].why);
-        g_samples   = (SlerpIn*)VirtualAlloc(NULL, sizeof(SlerpIn) * g_maxSamples, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-        g_sampleOut = (int (*)[4])VirtualAlloc(NULL, 16 * g_maxSamples, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-        g_scratch   = (int (*)[4])VirtualAlloc(NULL, 16 * g_maxSamples, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-        if (!g_samples || !g_sampleOut || !g_scratch) { g_mathLab = 0; Log(g_mathLog, "# math lab disabled: out of memory\n"); }
-        else if (!BytesMatch(ADDR_SLERP, SIG_SLERP, sizeof(SIG_SLERP))) {
-            g_mathLab = 0; Log(g_mathLog, "# math lab disabled: bytes at 0x4F2240 differ - slerp not hooked\n");
-        }
+    g_mathPath = ParseMathPath(mathStr);
+    g_mathActive = ResolvePath(g_mathPath);
+    g_mathCompareActive = g_mathCompare;
+    g_mathOk = BytesMatch(ADDR_SLERP, SIG_SLERP, sizeof(SIG_SLERP));
+    if (!g_mathOk) { g_mathActive = MP_X87; Log(g_log, "# math path disabled: bytes at 0x4F2240 differ - slerp not hooked\n"); }
+    Log(g_log, "# math path available: x87=1 Exact=1 SSE2=%d AVX=%d; requested %s, running %s\n",
+        PathAvailable(MP_SSE2), PathAvailable(MP_AVX), MP_NAMES[g_mathPath], MP_NAMES[g_mathActive]);
+
+    // v1.5: speech thread (falls back to beeps if speech is unavailable)
+    if (g_voice) {
+        InitializeCriticalSection(&g_speechCs);
+        g_speechEvent = CreateEventA(NULL, FALSE, FALSE, NULL);
+        HANDLE th = g_speechEvent ? CreateThread(NULL, 0, SpeechThread, NULL, 0, NULL) : NULL;
+        if (th) CloseHandle(th); else g_speechState = -1;
     }
 
     QueryPerformanceFrequency(&g_qpf);
@@ -835,10 +854,10 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_trampDriver = MakeTrampoline(ADDR_DRIVER, STEAL_DRIVER);
     g_trampVisit  = MakeTrampoline(ADDR_VISIT, STEAL_VISIT);
     if (!g_trampDriver || !g_trampVisit) { Log(g_log, "# ABORT: could not allocate trampolines\n"); return 0; }
-    DWORD slerpTramp = 0;                                                      // v1.4
-    if (g_mathLab) {
+    DWORD slerpTramp = 0;                                                      // v1.5
+    if (g_mathOk) {
         slerpTramp = MakeTrampoline(ADDR_SLERP, STEAL_SLERP);
-        if (!slerpTramp) { g_mathLab = 0; Log(g_mathLog, "# math lab disabled: no trampoline\n"); }
+        if (!slerpTramp) { g_mathOk = false; g_mathActive = MP_X87; Log(g_log, "# math path disabled: no trampoline\n"); }
     }
 
     bool suspended = false;
@@ -851,18 +870,18 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_startTick = g_windowStart = GetTickCount64();
     bool ok = WriteJump(ADDR_DRIVER, STEAL_DRIVER, (DWORD)&Hook_Driver);
     if (ok) ok = WriteJump(ADDR_VISIT, STEAL_VISIT, (DWORD)&Hook_Visit);   // v1.2: always (needed by every mode)
-    if (ok && g_mathLab) {                                                     // v1.4
+    if (ok && g_mathOk) {                                                      // v1.5
         g_trampSlerp = slerpTramp;
         ok = WriteJump(ADDR_SLERP, STEAL_SLERP, (DWORD)&Hook_Slerp);
     }
     ResumeAll();
 
     if (!ok) { Log(g_log, "# ERROR: patch write failed\n"); return 0; }
-    Log(g_log, "# hooks installed. Ctrl+Shift+F9 cycles ORIGINAL -> COMPARE%s%s\n",
-        g_allowReplacement ? " -> REPLACEMENT" : " (REPLACEMENT disabled)",
-        g_allowReplacement ? "; Ctrl+Shift+F10 toggles ORIGINAL <-> REPLACEMENT" : "");   // v1.3
-    Log(g_log, "# math lab: %s\n", g_mathLab ? "on (see X3Perf-math.log)" : "off");   // v1.4
-    Log(g_log, "seconds,mode,frames,walk_ms_avg,walk_ms_max,visits_avg,active_avg,compare_frames,compare_mismatched_roots,compare_skipped_roots,depth_fallbacks,pernode_work_ms_avg,traversal_ms_avg\n");
+    Log(g_log, "# hooks installed. Walk: Ctrl+Shift+F9 cycles, Ctrl+Shift+F10 ORIGINAL<->REPLACEMENT. "
+               "Math: Ctrl+Shift+F11 cycles path, Ctrl+Shift+F8 toggles compare.\n");
+    Log(g_log, "seconds,mode,frames,walk_ms_avg,walk_ms_max,visits_avg,active_avg,compare_frames,compare_mismatched_roots,"
+               "compare_skipped_roots,depth_fallbacks,pernode_work_ms_avg,traversal_ms_avg,"
+               "math_path,math_compare,rotation_calls_per_frame,math_cmp_calls,math_cmp_diff_values,math_cmp_max_diff,math_cmp_diffs_over_1\n");
     return 0;
 }
 

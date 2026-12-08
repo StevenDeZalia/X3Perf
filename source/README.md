@@ -1,34 +1,33 @@
-# X3Perf 1.4: rotation-math lab (measurement only)
+# X3Perf 1.5: faster rotation math in the game (with a safety COMPARE)
 
-Measures whether faster rotation math (SSE2, SSE4.1, AVX+FMA) is worth it, using the
-game's own inputs, without changing anything the game computes. Design: `DESIGN.md`.
-History: top of `X3Perf.cpp` and `..\CHANGES.md`. Walk modes and hotkeys are as in 1.3.1.
+1.4 measured the game's rotation math (quaternion slerp, 0x4F2240) at ~85-90 ns per call,
+~12,300 calls per frame on X01, and fast versions at ~10 ns with 1-unit differences on
+about 1 value in 1,000-3,000. 1.5 lets the game actually use a faster path.
+History: top of `X3Perf.cpp` and `..\CHANGES.md`. Design: `..\1.4\DESIGN.md`.
 
 ## Build
-x86 Native Tools Command Prompt: `cd C:\X3Logs\X3Perf\1.4` then `build.bat`.
-The build compiles five source files, each with its own instruction-set setting.
+x86 Native Tools Command Prompt: `cd C:\X3Logs\X3Perf\1.5` then `build.bat`.
 
-## Run
-1. Start the game, load **X01**, SETA off, then run `C:\X3Logs\X3Perf\1.4\X3PerfInject.exe`.
-   You hear one low beep (walk in ORIGINAL; the math lab runs in every mode).
-2. Leave it **3-5 minutes**: about 20-30 benchmark rounds. Then the same with SETA on if you like.
-3. Optional: repeat on the desktop (13900KS) to compare CPUs.
+## Hotkeys (Fn Lock on)
+| Keys | Does | You hear |
+|---|---|---|
+| Ctrl+Shift+F11 | cycle math path x87 -> Exact -> SSE2 -> AVX -> Auto | "Math: S S E 2" / "Math: Auto, A V X" ... |
+| Ctrl+Shift+F8 | math compare on/off | "Math compare on/off" |
+| Ctrl+Shift+F10 | walk ORIGINAL <-> REPLACEMENT | "Walk: Replacement" ... |
+| Ctrl+Shift+F9 | walk cycle | |
+On load you hear e.g. "X 3 Perf ready. Walk: Original. Math: Auto, A V X. Compare on."
+The window title shows both, e.g. `[X3Perf: Walk ORIGINAL | Math AUTO-AVX (compare)]`.
 
-## X3Perf-math.log
-Header: CPU features found, which implementations are available or skipped (and why),
-and the x87 precision the game thread runs with. Then one line per implementation per round:
+## Test plan
+1. **Compare run** (ini default MathCompare=1): X01, 5 minutes normal + 5 minutes SETA.
+   The game uses its own results; the log shows how often Auto's result differs
+   (`math_cmp_diff_values`) and by how much (`math_cmp_max_diff`, should be 1).
+2. **Exact check**: Ctrl+Shift+F11 to "Exact" with compare on: differences should be 0.
+3. **Speed A/B**: Ctrl+Shift+F8 (compare off), then alternate x87 and Auto with
+   Ctrl+Shift+F11 every ~60 s, a few times. Compare `walk_ms_avg` and frames per second.
+4. **Behaviour**: a longer session on Auto with compare off, then save to slot 9,
+   reload in the plain game.
 
-| Column | Meaning |
-|---|---|
-| calls_per_frame | rotation calls per frame (average since the previous round) |
-| samples | recorded calls each implementation was timed on |
-| impl | `orig_x87` (the game's function), `port_x87` (C port), `sse2`, `sse41`, `avx_fma` |
-| ns_per_call | time per call |
-| exact_pct | % of output values identical to the game's |
-| max_diff_units | largest difference, in 1/65536 units |
-| diffs_over_1 | output values more than 1 unit off |
-| projected_ms_saved_per_frame | calls_per_frame x (orig ns - this ns) |
-
-Expected: `orig_x87` 100% exact (re-running the game's own function). `port_x87`
-close to 100% (checks our reading of the code). The game's own frames are not slowed,
-except one sample frame every 10 s and a benchmark of well under 1 ms on the next frame.
+## New log columns (X3Perf.log)
+`math_path` (path actually running), `math_compare` (0/1), `rotation_calls_per_frame`,
+`math_cmp_calls`, `math_cmp_diff_values`, `math_cmp_max_diff`, `math_cmp_diffs_over_1`.
