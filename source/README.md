@@ -1,4 +1,4 @@
-# X3Perf 1.0 (measurement build 1)
+# X3Perf 1.1 (measurement build 2)
 
 Counts and times the per-frame universe walk in X3TC 3.4 (Steam). It changes no
 game behaviour and no files: hooks live in memory only and vanish when the game exits.
@@ -36,3 +36,20 @@ inflated. For clean timing, run once more with `CountVisits=0` (visit columns re
 ## Confidence
 - Hook addresses and bytes: CONFIRMED against this exe.
 - Field meanings (+0x258 link id, flag 0x200, flag 0x1000, +0x1F8 follower): MEDIUM, read from machine code.
+
+## Census log (new in 1.1): `X3Perf-census.log`
+Every `CensusEverySeconds` (default 10) X3Perf examines two consecutive frames in detail.
+Those two frames are left out of the per-second timing because the census slows them down.
+
+| Column | Meaning |
+|---|---|
+| visits, linked, flagged | as in the main log, for the census frame |
+| idle_leaves | nodes with no link, no flag and no children: nothing to do at all |
+| idle_with_children | nodes with nothing to do themselves, but with children to descend into |
+| linked_not_game_object | link ids that are not in the game's object-id table |
+| frame_same / _target_changed / _link_changed / _added / _removed | links compared with the frame before |
+| since_last_* | the same, compared with the previous census (about 10 s earlier) |
+| linked_by_game_class | the game-object class each link id belongs to (Ship, Dock, Missile, ...) |
+
+`frame_same` close to `linked` means links almost never change between frames,
+which is what makes caching them safe.
