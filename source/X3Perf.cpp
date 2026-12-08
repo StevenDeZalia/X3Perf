@@ -1,6 +1,6 @@
 // X3Perf.dll - hooks for X3: Terran Conflict 3.4 (Steam build)
-// Version 1.2: exact-equivalent replacement of the per-frame universe walk,
-// with ORIGINAL / COMPARE / REPLACEMENT modes. Design: DESIGN.md (this folder).
+// Version 1.3: the 1.2 walker with REPLACEMENT unlocked for A/B timing and
+// behaviour testing. Design: ..\1.2\DESIGN.md.
 //
 // VERSION HISTORY
 //   1.0  2026-12-07  Per-frame timing of the universe walk; visit/linked/flagged
@@ -13,6 +13,12 @@
 //                    Census (1.1) is not carried over: use 1.1 for census runs.
 //                    Lines new in 1.2 are tagged "v1.2"; timing/patching code
 //                    is unchanged from 1.0/1.1 unless tagged.
+//                    Frozen copy: C:\X3Logs\X3Perf\1.2\X3Perf.cpp
+//   1.3  2026-12-07  1.2 passed COMPARE (146,084 frames, 0 mismatches: X01 and
+//                    X10, normal speed and SETA, menu). REPLACEMENT unlocked in
+//                    the ini; new hotkey Ctrl+Shift+F10 toggles ORIGINAL <->
+//                    REPLACEMENT directly for clean A/B; starts in ORIGINAL.
+//                    Walker and per-node logic identical to 1.2. Tagged "v1.3".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -329,18 +335,28 @@ static void FlushWindow(ULONGLONG now)
 }
 
 // v1.2: Ctrl+Shift+F9 cycles the allowed modes; switches only between frames
+// v1.3: Ctrl+Shift+F10 toggles ORIGINAL <-> REPLACEMENT directly (A/B timing)
+static bool g_hotkey2Down;                        // v1.3
+static void SwitchMode(ULONGLONG now, int next)   // v1.3: shared by both hotkeys
+{
+    FlushWindow(now);                             // close the window under the old mode
+    g_mode = next;
+    Log(g_log, "# %.1f s: mode switched to %s\n", (now - g_startTick) / 1000.0, MODE_NAMES[g_mode]);
+}
 static void PollHotkey(ULONGLONG now)
 {
-    bool down = (GetAsyncKeyState(VK_F9) & 0x8000) && (GetAsyncKeyState(VK_CONTROL) & 0x8000) &&
-                (GetAsyncKeyState(VK_SHIFT) & 0x8000);
+    bool mods = (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_SHIFT) & 0x8000);
+    bool down = mods && (GetAsyncKeyState(VK_F9) & 0x8000);
     if (down && !g_hotkeyDown) {
         int next = (g_mode + 1) % 3;
         if (next == MODE_REPLACEMENT && !g_allowReplacement) next = MODE_ORIGINAL;
-        FlushWindow(now);                         // close the window under the old mode
-        g_mode = next;
-        Log(g_log, "# %.1f s: mode switched to %s\n", (now - g_startTick) / 1000.0, MODE_NAMES[g_mode]);
+        SwitchMode(now, next);
     }
     g_hotkeyDown = down;
+    bool down2 = mods && (GetAsyncKeyState(VK_F10) & 0x8000);   // v1.3
+    if (down2 && !g_hotkey2Down && g_allowReplacement)
+        SwitchMode(now, g_mode == MODE_REPLACEMENT ? MODE_ORIGINAL : MODE_REPLACEMENT);
+    g_hotkey2Down = down2;
 }
 
 static void __cdecl Hook_Driver(void)
@@ -476,9 +492,9 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cmpLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.2 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d\n",
+    Log(g_log, "# X3Perf 1.3 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement);
-    Log(g_cmpLog, "# X3Perf 1.2 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.3 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -504,8 +520,9 @@ static DWORD WINAPI InstallThread(LPVOID)
     ResumeAll();
 
     if (!ok) { Log(g_log, "# ERROR: patch write failed\n"); return 0; }
-    Log(g_log, "# hooks installed. Hotkey Ctrl+Shift+F9 cycles ORIGINAL -> COMPARE%s\n",
-        g_allowReplacement ? " -> REPLACEMENT" : " (REPLACEMENT disabled)");
+    Log(g_log, "# hooks installed. Ctrl+Shift+F9 cycles ORIGINAL -> COMPARE%s%s\n",
+        g_allowReplacement ? " -> REPLACEMENT" : " (REPLACEMENT disabled)",
+        g_allowReplacement ? "; Ctrl+Shift+F10 toggles ORIGINAL <-> REPLACEMENT" : "");   // v1.3
     Log(g_log, "seconds,mode,frames,walk_ms_avg,walk_ms_max,visits_avg,active_avg,compare_frames,compare_mismatched_roots,compare_skipped_roots,depth_fallbacks\n");
     return 0;
 }

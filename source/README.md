@@ -1,33 +1,24 @@
-# X3Perf 1.2: exact-equivalent universe walk (ORIGINAL / COMPARE / REPLACEMENT)
+# X3Perf 1.3: REPLACEMENT unlocked (A/B timing and behaviour test)
 
-Design and reasoning: `DESIGN.md`. Version history: top of `X3Perf.cpp` and `..\CHANGES.md`.
-Target: `X3TC.exe` 3.4 Steam, SHA-256 `17584e39...26b4`. On any other build nothing is patched.
+Same walker and per-node handling as 1.2 (which passed COMPARE: 146,084 frames,
+0 mismatches). Design: `..\1.2\DESIGN.md`. History: top of `X3Perf.cpp`, `..\CHANGES.md`.
 
 ## Build
-x86 Native Tools Command Prompt: `cd C:\X3Logs\X3Perf\1.2` then `build.bat`.
+x86 Native Tools Command Prompt: `cd C:\X3Logs\X3Perf\1.3` then `build.bat`.
 
-## Validation order (do not skip steps)
-1. **COMPARE** (the default in `X3Perf.ini`): start the game, load a save, run
-   `X3PerfInject.exe`, play or idle 10 minutes. Repeat on X01, X10, a busy sector, and with SETA on.
-   Pass = `compare_mismatched_roots` is 0 on every line of `X3Perf.log` and
-   `X3Perf-compare.log` has no detail lines. Any mismatch: stop and send the logs.
-2. Only then set `AllowReplacement=1`.
-3. **A/B timing**: in one session press **Ctrl+Shift+F9** to cycle
-   ORIGINAL -> COMPARE -> REPLACEMENT; each switch is logged. Compare `walk_ms_avg`.
-4. **Behaviour check**: 30 minutes in REPLACEMENT with SETA, save to a NEW slot,
-   reload in the normal game (no X3Perf), check ships, stations and animations look normal.
+## Hotkeys (in game)
+- **Ctrl+Shift+F10**: toggle ORIGINAL <-> REPLACEMENT (use this for A/B).
+- **Ctrl+Shift+F9**: cycle ORIGINAL -> COMPARE -> REPLACEMENT.
+Every switch is written to `X3Perf.log` with its time.
 
-## Log columns (`X3Perf.log`, one row per second)
-| Column | Meaning |
-|---|---|
-| mode | mode used during that second |
-| frames | frames in that second |
-| walk_ms_avg / max | time in the whole walk per frame |
-| visits_avg | nodes visited per frame |
-| active_avg | nodes whose per-node work ran (COMPARE and REPLACEMENT only) |
-| compare_frames | frames checked in COMPARE |
-| compare_mismatched_roots | top-level subtrees where the new walker disagreed with the original |
-| compare_skipped_roots | subtrees too deep to compare (should be 0) |
-| depth_fallbacks | REPLACEMENT subtrees handed back to the original code (should be 0) |
+## Test plan
+1. **A/B timing** on X01, SETA off, camera still: inject (starts ORIGINAL), wait 60 s,
+   press Ctrl+Shift+F10 (REPLACEMENT), wait 60 s, press again, repeat 3 times.
+   Then the same with SETA on. Compare `walk_ms_avg` and frames per second between modes.
+2. **Behaviour**: 30 minutes in REPLACEMENT with SETA. Watch ships, stations,
+   docking and animations. Save into an UNUSED slot (benchmark slots are read-only),
+   quit, restart the game WITHOUT X3Perf, load that save, check it plays normally.
+3. If anything looks wrong at any point: press Ctrl+Shift+F10 to go back to
+   ORIGINAL, note the time, and send the logs.
 
-Note: COMPARE walks every subtree twice (dry run + original), so its timing is slower than either mode.
+Log columns are the same as 1.2 (see `..\1.2\README.md`).
