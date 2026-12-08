@@ -100,6 +100,16 @@
 //                    address of every instruction that writes them (WRITE-HIT lines in
 //                    X3Perf-cache.log). Game behaviour unchanged. WriterTrace=0 disables.
 //                    Tagged "v1.7.2".
+//                    Frozen copy: C:\X3Logs\X3Perf\1.7.2\X3Perf.cpp
+//   1.7.3 2026-12-08 1.7.2's writer trace found the unhooked relinker: 0x47D250 (only caller
+//                    0x47F0E9, per scene object per frame) sorts an object's root-node list by
+//                    a distance / level-of-detail value (+0x120) with an inline bubble sort.
+//                    1.7.3 hooks it as a wrapper: the order of relevant nodes in the list is
+//                    recorded before and compared after the game's sort; dirty only if it
+//                    changed ("ListSort", hook 17). Also: a set of all nodes the last walk
+//                    visited ("tree" set) to classify the many animation starts on uncached
+//                    nodes (in the tree or not) and log samples of what happened to them.
+//                    Tagged "v1.7.3".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -344,6 +354,28 @@ static void RelAddActive(DWORD n, int sp)
         if (!RelInsert(t, g_stack[j].node, 2)) break;   // already there: so are its ancestors
     if (t->count > REL_SIZE / 2) { t->valid = false; g_relOverflows++; }
 }
+// v1.7.3: "tree" set = every node the last full walk visited (double-buffered like above)
+static RelTable g_treeA, g_treeB;
+static RelTable* g_tree = &g_treeA;  static RelTable* g_treeBuild = &g_treeB;
+static bool g_treeValid;
+static BYTE TreeLookup(DWORD k)
+{
+    RelTable* t = g_tree;
+    DWORD h = RelHash(k);
+    for (;;) {
+        if (t->gen[h] != t->curGen) return 0;
+        if (t->key[h] == k) return 1;
+        h = (h + 1) & (REL_SIZE - 1);
+    }
+}
+static inline void TreeAdd(DWORD n)
+{
+    RelTable* t = g_treeBuild;
+    if (!t->valid) return;
+    RelInsert(t, n, 1);
+    if (t->count > REL_SIZE / 2) t->valid = false;
+}
+static void TreeSwap(void) { RelTable* t = g_tree; g_tree = g_treeBuild; g_treeBuild = t; g_treeValid = g_tree->valid; }
 static void InvalidateCache(void) { g_cacheValid = false; g_relValid = false; }
 static void RebuildCache(void)
 {
@@ -401,7 +433,7 @@ static void Walk(DWORD root, bool dry)
     g_stack[0].child = RD(root + 0x0C);
     sp = 1;
     if (dry) { g_dryVisits++; if (IsActive(root)) g_dry.push_back(root); }
-    else g_visits++;
+    else { g_visits++; if (g_censusOn) TreeAdd(root); }          // v1.7.3
 
     while (sp > 0) {
         Frame* f = &g_stack[sp - 1];
@@ -421,7 +453,7 @@ static void Walk(DWORD root, bool dry)
             g_stack[sp].child = RD(c + 0x0C);
             sp++;
             if (dry) { g_dryVisits++; if (IsActive(c)) g_dry.push_back(c); }
-            else g_visits++;
+            else { g_visits++; if (g_censusOn) TreeAdd(c); }         // v1.7.3
         } else {                                  // all children done: this node's own work
             DWORD n = f->node;
             bool did = false;                                 // v1.7
@@ -735,10 +767,10 @@ typedef void (__cdecl *DriverFn)(void);
 // section 2) and marks the cache dirty only if it can change the cached list; then the
 // game's own code runs, unchanged.
 // ===========================================================================
-#define NUM_CHG 17
+#define NUM_CHG 18                             // v1.7.3: + ListSort
 enum { R_NEVER, R_ALWAYS, R_NOT_CACHED, R_RELEVANT };          // v1.7 rules
 enum { L_NONE, L_ESI, L_EAX, L_ECX, L_ARG1 };                   // v1.7 where the node is
-static const char* RULE_NAMES[] = { "count only", "always", "if not cached", "if relevant" };
+static const char* RULE_NAMES[] = { "count only / special", "always", "if not cached", "if relevant" };
 static volatile ULONG g_chgCalls[NUM_CHG];     // total calls since load
 static volatile BYTE  g_chgDirty[NUM_CHG];     // said "dirty" since the last walk start
 static volatile BYTE  g_chgCalled[NUM_CHG];    // v1.7: called at all since the last walk start
@@ -768,6 +800,7 @@ CHG_STUB(0)  CHG_STUB(1)  CHG_STUB(2)  CHG_STUB(3)  CHG_STUB(4)  CHG_STUB(5)
 CHG_STUB(6)  CHG_STUB(7)  CHG_STUB(8)  CHG_STUB(9)  CHG_STUB(10) CHG_STUB(11)
 CHG_STUB(12) CHG_STUB(13) CHG_STUB(14) CHG_STUB(15) CHG_STUB(16)
 
+static void Hook_ListSort(void);               // v1.7.3: defined after the relevant-set helpers
 struct ChgHook {
     DWORD addr; int steal; int rule; int loc; const char* name; void (*stub)(void);
     BYTE sig[16];
@@ -792,11 +825,28 @@ static const ChgHook CHG[NUM_CHG] = {
  {0x00489680,6,R_RELEVANT,  L_EAX, "NodeDestroyExt", ChgStub14, {0x53,0x56,0x8B,0xF0,0x33,0xDB,0xF6,0x86,0xF4,0x01,0x00,0x00,0x40,0x57,0x74,0x39}},
  {0x0048A390,6,R_ALWAYS,    L_NONE,"ObjectDestroy",  ChgStub15, {0x51,0x55,0x8B,0x6C,0x24,0x0C,0x8B,0x45,0x08,0x83,0x38,0x00,0x56,0x57,0x74,0x11}},
  {0x00416310,6,R_NEVER,     L_NONE,"SetLinkDirect",  ChgStub16, {0x55,0x8B,0xEC,0x83,0xE4,0xF0,0x81,0xEC,0x94,0x00,0x00,0x00,0x53,0x8B,0x5D,0x08}},
+ // v1.7.3: wrapper hook (Hook_ListSort below); rule handled there
+ {0x0047D250,5,R_NEVER,     L_NONE,"ListSort",       Hook_ListSort, {0x53,0x8B,0x5C,0x24,0x08,0x56,0x8B,0x33,0x33,0xC0,0x39,0x06,0x89,0x44,0x24,0x0C}},
 };
 static bool g_chgOk;                           // all 17 hooked (all-or-nothing)
 
 // v1.7.1: relevant set (RelTable, RelLookup, RebuildCache, InvalidateCache) is defined
 // before the walker, which now builds it.
+
+// v1.7.3: animation starts on nodes that are not cached: in the tree (visited by the last
+// walk) or not, and a few samples followed up after the next walk.
+static ULONGLONG g_startInTree, g_startOffTree;
+struct StartSampleRec { DWORD node, hook, caller, frame, inTree; };
+static StartSampleRec g_ss[8]; static int g_ssN, g_ssLogged;
+static void StartSample(DWORD node, int hook, DWORD caller)
+{
+    bool inTree = g_treeValid && TreeLookup(node);
+    if (inTree) g_startInTree++; else g_startOffTree++;
+    if (g_ssLogged < 60 && g_ssN < 8) {
+        StartSampleRec& s = g_ss[g_ssN++];
+        s.node = node; s.hook = hook; s.caller = caller; s.frame = g_frameNo; s.inTree = inTree;
+    }
+}
 
 static void __cdecl ChgCheck(int i, DWORD* r)
 {
@@ -820,8 +870,52 @@ static void __cdecl ChgCheck(int i, DWORD* r)
         bool hit = (h.rule == R_NOT_CACHED) ? !(f & 1) : (f != 0);
         if (hit) g_chgRelevant[i]++; else g_chgIrrelevant[i]++;
         dirty = hit;
+        if (hit && h.rule == R_NOT_CACHED) StartSample(node, i, r[8]);   // v1.7.3
     }
     if (dirty) { g_chgDirty[i] = 1; if (g_inWalk) g_walkDirtyNew = 1; }
+}
+
+// v1.7.3: wrapper for the game's root-list sort 0x47D250 (cdecl, one argument: the list).
+// Before: record the relevant nodes of the list in order; after: compare.
+#define SORT_MAX 4096
+static DWORD g_sortBefore[SORT_MAX]; static int g_sortN; static bool g_sortTooLong;
+static ULONGLONG g_sortChanged, g_sortSame;
+static void __cdecl SortPre(DWORD list)
+{
+    g_chgCalls[17]++; g_chgCalled[17] = 1;
+    g_sortN = 0; g_sortTooLong = false;
+    if (!g_relValid || !list) return;
+    for (DWORD x = RD(list); x && RD(x); x = RD(x)) {
+        if (RelLookup(x)) { if (g_sortN < SORT_MAX) g_sortBefore[g_sortN++] = x; else { g_sortTooLong = true; break; } }
+    }
+}
+static void __cdecl SortPost(DWORD list)
+{
+    if (!g_relValid || !list) return;
+    bool changed = g_sortTooLong;
+    int k = 0;
+    for (DWORD x = RD(list); !changed && x && RD(x); x = RD(x)) {
+        if (RelLookup(x)) { if (k >= g_sortN || g_sortBefore[k] != x) changed = true; k++; }
+    }
+    if (k != g_sortN) changed = true;
+    if (changed) { g_sortChanged++; g_chgRelevant[17]++; g_chgDirty[17] = 1; if (g_inWalk) g_walkDirtyNew = 1; }
+    else { g_sortSame++; g_chgIrrelevant[17]++; }
+}
+__declspec(naked) static void Hook_ListSort(void)
+{
+    __asm {
+        mov  eax, dword ptr [esp + 4]      ; list
+        push eax
+        call SortPre
+        add  esp, 4
+        push dword ptr [esp + 4]           ; call the game's sort with the same argument
+        call dword ptr [g_chgTramp + 4*17]
+        add  esp, 4
+        push dword ptr [esp + 4]
+        call SortPost
+        add  esp, 4
+        ret
+    }
 }
 
 static DWORD TakeMask(volatile BYTE* a)        // bit i = flag i set; clears the flags
@@ -988,8 +1082,22 @@ static void FlushHits(ULONGLONG now)           // main thread, outside the handl
 }
 
 // v1.7: what a CACHED build would have done this frame, and whether it would have been right.
+static void FollowStartSamples(void)            // v1.7.3: right after the walk
+{
+    for (int k = 0; k < g_ssN && g_ssLogged < 60; k++, g_ssLogged++) {
+        const StartSampleRec& s = g_ss[k];
+        bool active = false;
+        for (size_t j = 0; j < g_actual.size(); j++) if (g_actual[j] == s.node) { active = true; break; }
+        Log(g_cacheLog, "START-NOT-CACHED frame %lu %s node %08lX caller %08lX: in last tree %s; after next walk: did work %s, link %08lX flags %08lX parent %08lX owner %08lX\n",
+            s.frame, CHG[s.hook].name, s.node, s.caller, s.inTree ? "yes" : "no", active ? "yes" : "no",
+            RD(s.node + 0x258), RD(s.node + 0x1F4), RD(s.node + 0x18), RD(s.node + 0x1C));
+    }
+    g_ssN = 0;
+}
+
 static void CensusCheck(DWORD dirtyMask, DWORD calledMask)
 {
+    FollowStartSamples();                                     // v1.7.3
     g_cenFrames++; g_totFrames++;
     g_cenActualSum += g_actual.size();
     if (g_frameFallback) { InvalidateCache(); g_cenSkipped++; return; }
@@ -1041,6 +1149,8 @@ static void DumpHooks(double secs)
                     "stack checks %I64u, STACK MISMATCHES %I64u, PARENT MISMATCHES %I64u, relevant-set overflows %lu\n",
         secs, g_totFrames, g_totHits, g_totResumes, g_totRebuilds, g_totUncovered, g_totStackChecks, g_totStackMismatches,
         g_totParentMismatches, g_relOverflows);
+    Log(g_cacheLog, "#   ListSort: relevant order changed %I64u, unchanged %I64u; StartAnim on uncached nodes: in tree %I64u, not in tree %I64u\n",
+        g_sortChanged, g_sortSame, g_startInTree, g_startOffTree);                       // v1.7.3
     Log(g_cacheLog, "#   hook            address        calls  during walk  dirty frames    relevant  not relevant  last caller  rule\n");
     for (int i = 0; i < NUM_CHG; i++)
         Log(g_cacheLog, "#   %-15s %08lX  %10lu  %11I64u  %12I64u  %10I64u  %12I64u     %08lX  %s\n", CHG[i].name, CHG[i].addr,
@@ -1175,7 +1285,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[160], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 7 point 2 ready. Walk: %s. %s.%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 7 point 3 ready. Walk: %s. %s.%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.");   // v1.7
         Announce(say, g_mode);
@@ -1198,6 +1308,7 @@ static void __cdecl Hook_Driver(void)
     g_walkDirtyNew = 0; g_resumeIdx = -1;
     g_stackSampleAt = (g_censusOn && g_stackEvery > 0 && (g_frameNo % g_stackEvery) == 0) ? 1000 : 0;   // v1.7.1
     if (g_censusOn) RelStartBuild();                                                       // v1.7.1
+    if (g_censusOn) { g_treeBuild->curGen++; g_treeBuild->count = 0; g_treeBuild->valid = true; }   // v1.7.3
     bool proj = false;
     if (g_censusOn && g_cacheValid && !dirtyMask && g_projectEvery > 0 && (g_frameNo % g_projectEvery) == 0) {
         ProjectPass();                            // before the walk, so memory is as cold as the walk sees it
@@ -1213,7 +1324,7 @@ static void __cdecl Hook_Driver(void)
     QueryPerformanceCounter(&t1);
 
     for (int i = 0; i < NUM_CHG; i++) g_chgDuringWalk[i] += g_chgCalls[i] - before[i];   // v1.6
-    if (g_censusOn) CensusCheck(dirtyMask, calledMask);                                  // v1.7
+    if (g_censusOn) { CensusCheck(dirtyMask, calledMask); if (!g_frameFallback) TreeSwap(); else g_treeValid = false; }   // v1.7 / v1.7.3
     else InvalidateCache();                       // not recording: start fresh when census resumes
     g_censusOn = false;
 
@@ -1378,12 +1489,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.7.2 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.7.3 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.7.2 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.7.3 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.7.2 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.7.3 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -1473,7 +1584,7 @@ static DWORD WINAPI InstallThread(LPVOID)
     if (!ok) { Log(g_log, "# ERROR: patch write failed\n"); return 0; }
     Log(g_log, "# hooks installed. Walk: Ctrl+Shift+F9 cycles, Ctrl+Shift+F10 ORIGINAL<->REPLACEMENT. "
                "Math: Ctrl+Shift+F11 cycles path, Ctrl+Shift+F8 toggles compare. Census: %s (needs walk REPLACEMENT)\n",
-        g_chgOk ? "on, 17 change hooks" : "off");
+        g_chgOk ? "on, 18 change hooks" : "off");
     Log(g_log, "seconds,mode,frames,walk_ms_avg,walk_ms_max,visits_avg,active_avg,compare_frames,compare_mismatched_roots,"
                "compare_skipped_roots,depth_fallbacks,pernode_work_ms_avg,traversal_ms_avg,"
                "math_path,math_compare,rotation_calls_per_frame,math_cmp_calls,math_cmp_diff_values,math_cmp_max_diff,math_cmp_diffs_over_1,"
