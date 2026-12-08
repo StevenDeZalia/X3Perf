@@ -1,22 +1,36 @@
-# X3Perf 1.6.1: cached-list census, every-frame check
+# X3Perf 1.7: CACHE-COMPARE (game unchanged)
 
-1.6's first run (X01, 81 s): 0 unexplained changes, but every frame was a rebuild,
-because two functions run on every frame: ~10 detach/attach pairs (from 0x4294E0) and
-~218 calls of 0x416310. 1.6.1 finds out whether those calls really change the list of
-working nodes. Game behaviour is still unchanged (same as 1.5 / 1.6).
+First stage of 1.7 (design: `DESIGN.md`). The game still runs the full walk
+(REPLACEMENT, proven exact since 1.2). 1.7 checks, frame by frame, that a cached walk
+would have done exactly the same work, using the new rules:
+- attach / detach / destroy of a node only matter if the node is cached or an ancestor
+  of a cached node ("relevant"); animation start only if the node is not cached;
+  create / clone / keyframe event / object destroy always; stop animation never.
+- if a hook fires while the walk runs, a cached walk would resume as a full walk right
+  after the current node. 1.7 rebuilds that resume position from the node's parent chain
+  and checks it against the real walker's position.
+Slerp*, Slerp.h, X3PerfInject.cpp unchanged from 1.5. History: top of X3Perf.cpp.
 
-Changes from 1.6 (all tagged "v1.6.1" in X3Perf.cpp):
-- The simulated cache is compared on every frame, also when a hook fired (pointer
-  comparison only, node memory is not read). Each hook gets "false alarm" (list still
-  covered) and "real change" counts in X3Perf-cache.log.
-- New columns: `covered_frames` (frames where the previous list still covered this one:
-  how often a cache could be used with perfect change detection) and
-  `dirty_but_covered_frames`.
-- 0x416310 (SetLinkDirect) is count-only: its link write happens right after calls to
-  NodeCreateA and AttachToParent, which are hooked (Ghidra).
-- The projection pass also runs on dirty frames unless a node-destroy hook fired.
-Design: `..\1.6\DESIGN.md`. Build: `build.bat` here (writes SHA256SUMS.txt).
+## Build
+x86 Native Tools Command Prompt: `cd C:\X3Logs\X3Perf\1.7` then `build.bat`
+(also writes SHA256SUMS.txt).
+On load you hear: "X 3 Perf 1 point 7 ready. Walk: Replacement. Math: Auto, A V X.
+Cache compare on."
 
-## Test
-Same as 1.6: X01 10 min normal + 10 min SETA; X10 if time allows.
-Listen for "X 3 Perf 1 point 6 point 1 ready ... Census on."
+## What must stay 0
+`uncovered_frames` (rules said "no change" but the list changed) and `stack_mismatches`
+(resume position wrong). Details in X3Perf-cache.log.
+
+## What we hope to see
+`cache_usable_frames` close to `census_frames` (1.6.1 rebuilt on every frame); per hook,
+"not relevant" calls (X3Perf-cache.log, every 60 s) should be most of the
+detach / attach calls.
+
+## Test plan
+X01: home sector 10 min normal + 10 min SETA, dock / undock, a few gate jumps and back.
+Then X10 briefly. If everything stays 0, a long run before CACHED (1.7.1) is written.
+
+## New / changed log columns
+`resume_frames`, `uncovered_frames` (replace 1.6.1's same_frame / unexplained),
+`relevant_calls`, `not_relevant_calls`, `stack_checks`, `stack_mismatches`
+(covered_frames / dirty_but_covered_frames from 1.6.1 are gone).
