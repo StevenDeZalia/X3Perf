@@ -179,6 +179,19 @@
 //                    Ctrl+Shift+F6: key search Hint <-> Original; Ctrl+Shift+F5: key compare
 //                    (runs both, counts differences, the game gets the original answer).
 //                    Tagged "v1.9".
+//   1.9.1 2026-12-09 1.9 result: exact (857.9 M compared lookups, 0 mismatches) but no
+//                    measurable gain (Hint 3.79 / 3.66 ms vs Original 3.75 ms): the search was
+//                    the first code to touch each node's key data, so its samples were memory
+//                    waits that simply moved to the next reader. 1.9.1 fetches that data ahead,
+//                    as 1.7.6 did for the nodes. The hint slot now also records the node's path
+//                    record (EAX at the 3 call sites = ScenePose's path record, 0x58 bytes) and
+//                    the address of each channel's last key (read by FUN_0048D760, 6 channels).
+//                    The cached loop prefetches, 6 nodes ahead: the record, keys i and i+1 of
+//                    channels 0-2, and the 6 last keys. Prefetch never changes results (it only
+//                    loads memory early; wrong addresses are ignored by the CPU).
+//                    "Keys: Fast" = hint + prefetch (KeyHint / KeyPrefetch in the ini choose
+//                    which); "Keys: Original" = the game's search, no slots, no prefetch.
+//                    Ctrl+Shift+F6 Fast <-> Original. Tagged "v1.9.1".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -379,7 +392,12 @@ static FILE* g_cacheLog;                  // v1.7: declared here (used by StackC
 struct RootRec { DWORD root, b, e; bool rel; };
 static std::vector<RootRec> g_frameRoots;  // full frame: every root with work or relevant at cache time
 static std::vector<RootRec> g_croots;      // cache: roots with cached nodes, ranges into g_cache
-struct KeyHint { const int* arr[3]; int idx[3]; int pad[2]; };    // v1.9: 32 bytes, one per cached node
+struct KeyHint {                            // v1.9 / v1.9.1: 64 bytes, one per cached node
+    const int* rec;                        // v1.9.1: ScenePose path record (0x58 bytes)
+    const int* arr[3]; int idx[3];         // key array and last index, channels 0-2
+    const char* last[6];                   // v1.9.1: last key of each of the 6 channels
+    int pad[3];
+};
 static std::vector<KeyHint> g_hints;       // v1.9: parallel to g_cache
 static bool  g_diagOn;                     // parent / stack diagnostics (CACHE-COMPARE only)
 static bool  g_frameCached;                // this frame uses the cache
@@ -646,6 +664,9 @@ static inline void PrefetchNode(DWORD n)
     _mm_prefetch(p + 0x240, _MM_HINT_T0);
 }
 
+// v1.9.1: prefetch the key data a node's pose code will read (addresses from its hint slot)
+struct KeyHint;
+static inline void PrefetchKeys(const KeyHint* h);
 // v1.7.5: one root of a cached frame. Returns false if this root must be walked in full.
 // ---------------------------------------------------------------------------
 // v1.9: keyframe search hints
@@ -655,7 +676,9 @@ static const DWORD KEY_SITES[3] = { 0x0048E5D4, 0x0048E798, 0x0048E9A0 };   // c
 static const BYTE SIG_KEYSEARCH[] = { 0x83,0xC1,0xFF,0x53,0x8B,0x5C,0x24,0x08,0x8D,0x04,0x89,0x56,0xC1,0xE0,0x04,0x33,0xF6 };
 static KeyHint* g_hintCur;                 // slot of the node being worked on (cached frames only)
 static bool  g_keyOk;                      // call sites redirected
-static int   g_keyHint = 1;                // 1 = use hints, 0 = game's search only
+static int   g_keyFast = 1;                // v1.9.1: 1 = Fast (slots, hint and/or prefetch), 0 = game's search only
+static int   g_keyHint = 1;                // use the hint index (when Fast)
+static int   g_keyPrefetch = 1;            // v1.9.1: prefetch key data ahead (when Fast)
 static int   g_keyCompare;                 // 1 = run both, count differences, return the game's
 static DWORD g_ksCalls, g_ksNoSlot, g_ksHitSame, g_ksHitNext, g_ksMiss, g_ksCmp, g_ksCmpBad;   // per window
 static ULONGLONG g_totKsCalls, g_totKsHit, g_totKsMiss, g_totKsCmp, g_totKsCmpBad;
@@ -686,13 +709,25 @@ static inline bool KeyFits(const int* a, int n, int i, int t)
     if (i == n - 1) return t >= KT(a, i);
     return KT(a, i) < t && t < KT(a, i + 1);
 }
-static int __cdecl KeySearchC(int n, const int* a, int t, int ch)
+// v1.9.1: record the path record and the last-key addresses FUN_0048D760 reads
+static void SlotRecord(KeyHint* h, const int* rec)
+{
+    h->rec = rec;
+    h->last[0] = rec[0] ? (const char*)rec[1] + rec[0] * 0x50 - 0x50 : 0;
+    h->last[1] = rec[2] ? (const char*)rec[3] + rec[2] * 0x50 - 0x50 : 0;
+    h->last[2] = rec[4] ? (const char*)rec[5] + rec[4] * 0x50 - 0x50 : 0;
+    h->last[3] = rec[6] ? (const char*)rec[7] + rec[6] * 0x0C - 0x0C : 0;
+    h->last[4] = rec[8] ? (const char*)rec[9] + rec[8] * 0x14 - 0x14 : 0;
+    h->last[5] = rec[10] ? (const char*)rec[11] + rec[10] * 0x0C - 0x0C : 0;
+}
+static int __cdecl KeySearchC(int n, const int* a, int t, int ch, const int* rec)
 {
     g_ksCalls++;
     KeyHint* h = g_hintCur;
-    if (!h || !g_keyHint) { g_ksNoSlot++; return OrigKeySearch(n, a, t); }
+    if (!h || !g_keyFast) { g_ksNoSlot++; return OrigKeySearch(n, a, t); }
+    if (h->rec != rec) SlotRecord(h, rec);                           // v1.9.1
     int r = -1;
-    if (h->arr[ch] == a) {
+    if (g_keyHint && h->arr[ch] == a) {
         int i = h->idx[ch];
         if (KeyFits(a, n, i, t)) { r = i; g_ksHitSame++; }
         else if (KeyFits(a, n, i + 1, t)) { r = i + 1; g_ksHitNext++; }
@@ -714,19 +749,37 @@ static int __cdecl KeySearchC(int n, const int* a, int t, int ch)
     h->arr[ch] = a; h->idx[ch] = r;
     return r;
 }
+// At all three call sites EAX holds ScenePose's path record (v1.9.1: passed on as 'rec').
 #define KEY_STUB(CH) __declspec(naked) static void KeyStub##CH(void) { __asm { \
-    __asm mov eax, [esp + 4] \
+    __asm mov edx, [esp + 4] \
+    __asm push eax \
     __asm push CH \
     __asm push edi \
-    __asm push eax \
+    __asm push edx \
     __asm push ecx \
     __asm call KeySearchC \
-    __asm add esp, 16 \
+    __asm add esp, 20 \
     __asm ret } }
 KEY_STUB(0)
 KEY_STUB(1)
 KEY_STUB(2)
 static void* const KEY_STUBS[3] = { (void*)&KeyStub0, (void*)&KeyStub1, (void*)&KeyStub2 };
+static inline void PrefetchKeys(const KeyHint* h)
+{
+    if (!h->rec) return;
+    const char* r = (const char*)h->rec;
+    _mm_prefetch(r, _MM_HINT_T0);
+    _mm_prefetch(r + 0x57, _MM_HINT_T0);                             // record may span 2 lines
+    for (int ch = 0; ch < 3; ch++) {
+        if (!h->arr[ch]) continue;
+        const char* k = (const char*)h->arr[ch] + h->idx[ch] * 0x50;   // keys i and i+1: 160 bytes
+        _mm_prefetch(k, _MM_HINT_T0);
+        _mm_prefetch(k + 0x40, _MM_HINT_T0);
+        _mm_prefetch(k + 0x80, _MM_HINT_T0);
+        _mm_prefetch(k + 0x9F, _MM_HINT_T0);
+    }
+    for (int j = 0; j < 6; j++) if (h->last[j]) _mm_prefetch(h->last[j], _MM_HINT_T0);
+}
 static bool BytesMatch(DWORD addr, const BYTE* sig, size_t n);
 static bool KeySiteMatches(DWORD site)
 {
@@ -762,10 +815,17 @@ static bool CachedRoot(DWORD node)
     const RootRec& r = g_croots[g_cRootIdx++];
     const DWORD* c = &g_cache[0];
     const bool pf = g_hasSSE;                                   // prefetch is an SSE instruction
+    const bool pk = pf && g_keyOk && g_keyFast && g_keyPrefetch && g_hints.size() >= r.e;   // v1.9.1
     if (pf)                                                     // v1.7.6: warm the first few nodes
-        for (DWORD k = r.b; k < r.e && k < r.b + 6; k++) PrefetchNode(c[k]);
+        for (DWORD k = r.b; k < r.e && k < r.b + 6; k++) {
+            PrefetchNode(c[k]);
+            if (pk) PrefetchKeys(&g_hints[k]);                  // v1.9.1
+        }
     for (DWORD i = r.b; i < r.e; i++) {
-        if (pf && i + 6 < r.e) PrefetchNode(c[i + 6]);          // v1.7.6: all lines the work uses
+        if (pf && i + 6 < r.e) {
+            PrefetchNode(c[i + 6]);                             // v1.7.6: all lines the work uses
+            if (pk) PrefetchKeys(&g_hints[i + 6]);              // v1.9.1: and its key data
+        }
         DWORD n = c[i];
         g_visits++;
         if (!IsActive(n)) continue;
@@ -1721,7 +1781,8 @@ static void FlushWindow(ULONGLONG now)
         g_cenParentMismatches,                                                           // v1.7.1
         g_cfFrames, g_cfFrames ? g_cfMsSum / g_cfFrames : 0.0, g_fullFrames ? g_fullMsSum / g_fullFrames : 0.0,   // v1.7.5
         g_cfRootFallbacks, g_cfResumes, g_safetyChecks, g_safetyFails, (int)g_cacheBroken,
-        g_keyOk ? g_keyHint : -1, g_keyCompare, g_ksCalls, g_ksNoSlot, g_ksHitSame, g_ksHitNext, g_ksMiss, g_ksCmp, g_ksCmpBad);   // v1.9
+        g_keyOk ? g_keyFast * (1 + 2 * g_keyHint + 4 * g_keyPrefetch) : -1, g_keyCompare,   // v1.9.1: 0 Original, 1+2 hint+4 prefetch
+        g_ksCalls, g_ksNoSlot, g_ksHitSame, g_ksHitNext, g_ksMiss, g_ksCmp, g_ksCmpBad);   // v1.9
     g_totKsCalls += g_ksCalls; g_totKsHit += g_ksHitSame + g_ksHitNext; g_totKsMiss += g_ksMiss;
     g_totKsCmp += g_ksCmp; g_totKsCmpBad += g_ksCmpBad;
     g_ksCalls = g_ksNoSlot = g_ksHitSame = g_ksHitNext = g_ksMiss = g_ksCmp = g_ksCmpBad = 0;
@@ -1766,7 +1827,7 @@ static void UpdateTitle(void)
     else _snprintf_s(math, sizeof(math), _TRUNCATE, "%s", MP_NAMES[g_mathPath]);
     _snprintf_s(t, sizeof(t), _TRUNCATE, "%s [X3Perf: Walk %s | Math %s%s | Keys %s%s]", g_baseTitle,
                 MODE_NAMES[g_mode], math, g_mathCompareActive ? " (compare)" : "",
-                !g_keyOk ? "off" : g_keyHint ? "Hint" : "Original", g_keyOk && g_keyCompare ? " (compare)" : "");   // v1.9
+                !g_keyOk ? "off" : g_keyFast ? "Fast" : "Original", g_keyOk && g_keyCompare ? " (compare)" : "");   // v1.9
     SetWindowTextA(g_gameWnd, t);
 }
 
@@ -1815,10 +1876,10 @@ static void PollHotkey(ULONGLONG now)
         bool down6 = mods && (GetAsyncKeyState(VK_F6) & 0x8000);
         if (down6 && !down6prev) {
             FlushWindow(now);
-            g_keyHint = !g_keyHint;
-            Log(g_log, "# %.1f s: key search %s\n", (now - g_startTick) / 1000.0, g_keyHint ? "HINT" : "ORIGINAL");
+            g_keyFast = !g_keyFast;                              // v1.9.1
+            Log(g_log, "# %.1f s: key search %s\n", (now - g_startTick) / 1000.0, g_keyFast ? "FAST" : "ORIGINAL");
             UpdateTitle();
-            Announce(g_keyHint ? "Keys: Hint" : "Keys: Original", 11);
+            Announce(g_keyFast ? "Keys: Fast" : "Keys: Original", 11);
         }
         down6prev = down6;
         bool down5 = mods && (GetAsyncKeyState(VK_F5) & 0x8000);
@@ -1860,10 +1921,10 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 9 ready. Walk: %s. %s.%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 9 point 1 ready. Walk: %s. %s.%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
-                    !g_keyOk ? " Keys: off." : g_keyHint ? (g_keyCompare ? " Keys: Hint, compare on." : " Keys: Hint.")
+                    !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : " Keys: Fast.")
                                                          : (g_keyCompare ? " Keys: Original, compare on." : " Keys: Original."));   // v1.9
         Announce(say, g_mode);
     }
@@ -2072,7 +2133,9 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_allowCache      = GetPrivateProfileIntA("X3Perf", "AllowCache", 0, ini);                 // v1.7.5
     g_safetyEvery     = GetPrivateProfileIntA("X3Perf", "SafetyEvery", 120, ini);              // v1.7.5
     g_profile         = GetPrivateProfileIntA("X3Perf", "Profile", 1, ini);                    // v1.8
+    g_keyFast         = GetPrivateProfileIntA("X3Perf", "KeyFast", 1, ini);                    // v1.9.1
     g_keyHint         = GetPrivateProfileIntA("X3Perf", "KeyHint", 1, ini);                    // v1.9
+    g_keyPrefetch     = GetPrivateProfileIntA("X3Perf", "KeyPrefetch", 1, ini);                // v1.9.1
     g_keyCompare      = GetPrivateProfileIntA("X3Perf", "KeyCompare", 0, ini);                 // v1.9
     g_mode = ParseMode(modeStr);
     if (g_mode == MODE_REPLACEMENT && !g_allowReplacement) g_mode = MODE_ORIGINAL;
@@ -2090,12 +2153,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.9 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.9.1 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.9 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.9.1 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.9 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.9.1 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -2117,8 +2180,9 @@ static DWORD WINAPI InstallThread(LPVOID)
     // v1.9: keyframe search call sites (all three or none)
     g_keyOk = BytesMatch(ADDR_KEYSEARCH, SIG_KEYSEARCH, sizeof(SIG_KEYSEARCH));
     for (int k = 0; k < 3 && g_keyOk; k++) g_keyOk = KeySiteMatches(KEY_SITES[k]);
-    Log(g_log, "# key search: %s; hints %s, compare %s\n", g_keyOk ? "call sites redirected" : "bytes differ - not hooked",
-        g_keyHint ? "on" : "off", g_keyCompare ? "on" : "off");
+    Log(g_log, "# key search: %s; start %s; Fast = hint %s + prefetch %s; compare %s\n",
+        g_keyOk ? "call sites redirected" : "bytes differ - not hooked", g_keyFast ? "FAST" : "ORIGINAL",
+        g_keyHint ? "on" : "off", g_keyPrefetch ? "on" : "off", g_keyCompare ? "on" : "off");   // v1.9.1
 
     // v1.6: change hooks, all-or-nothing (a partial set would report false "unexplained" changes)
     g_chgOk = g_census != 0;
@@ -2147,7 +2211,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.9 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.9.1 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
@@ -2214,7 +2278,7 @@ static DWORD WINAPI InstallThread(LPVOID)
                "cache_size_avg,active_list_avg,change_hook_calls,relevant_calls,not_relevant_calls,"
                "stack_checks,stack_mismatches,projection_frames,projection_pass_ms_avg,parent_mismatches,"
                "cached_frames,walk_ms_cached_avg,walk_ms_full_avg,cached_root_fallbacks,cached_resumes,safety_checks,safety_failures,cache_off,"
-               "key_hint,key_compare,key_calls,key_no_hint_slot,key_hit_same,key_hit_next,key_miss,key_cmp_checks,key_cmp_mismatches\n");   // v1.9
+               "key_mode,key_compare,key_calls,key_no_hint_slot,key_hit_same,key_hit_next,key_miss,key_cmp_checks,key_cmp_mismatches\n");   // v1.9
     return 0;
 }
 
