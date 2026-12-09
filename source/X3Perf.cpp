@@ -192,6 +192,14 @@
 //                    "Keys: Fast" = hint + prefetch (KeyHint / KeyPrefetch in the ini choose
 //                    which); "Keys: Original" = the game's search, no slots, no prefetch.
 //                    Ctrl+Shift+F6 Fast <-> Original. Tagged "v1.9.1".
+//   1.9.2 2026-12-09 1.9.1 result: Fast 3.46 / 3.48 / 3.41 ms vs Original 3.83 / 3.65 ms (-0.27 ms
+//                    average, -7%). Open question: does the hint still add anything with the
+//                    prefetch on? 1.9.2 adds Ctrl+Shift+F4: hint on/off inside Fast (prefetch
+//                    stays on). Also logs the engine's live scene-node count (read-only, at
+//                    flush): the node registry [[0x60464C]+0xC] (NodeCreateA 0x4875B0 registers
+//                    every node there; its insert 0x4EF570 counts at +0xC) to watch for a node
+//                    leak like the one documented for Albion Prelude (RELATED.md). Game
+//                    behaviour as 1.9.1. Tagged "v1.9.2".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -1756,6 +1764,19 @@ static void DumpHooks(double secs)
             g_chgCaller[i], RULE_NAMES[CHG[i].rule]);
 }
 
+// v1.9.2: engine's live scene-node count (registry [[0x60464C]+0xC], count at +0xC); -1 if unreadable
+static long LiveNodeCount(void)
+{
+    long r = -1;
+    __try {
+        DWORD mgr = *(volatile DWORD*)0x0060464C;
+        if (mgr) {
+            DWORD reg = *(volatile DWORD*)(mgr + 0xC);
+            if (reg) r = (long)*(volatile DWORD*)(reg + 0xC);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { r = -1; }
+    return r;
+}
 static void FlushWindow(ULONGLONG now)
 {
     if (g_frames == 0) { g_windowStart = now; return; }
@@ -1765,7 +1786,7 @@ static void FlushWindow(ULONGLONG now)
     for (int i = 0; i < NUM_CHG; i++) { chgTotal += g_chgCalls[i]; relTot += g_chgRelevant[i]; irrTot += g_chgIrrelevant[i]; }
     Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f,%s,%d,%.0f,%I64u,%I64u,%ld,%I64u,"
                "%d,%lu,%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%lu,%I64u,%I64u,%lu,%lu,%lu,%.3f,%lu,%lu,%.3f,%.3f,%lu,%lu,%lu,%lu,%d,"
-               "%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu\n",
+               "%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%ld\n",
         secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
         (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
         g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks,
@@ -1782,7 +1803,8 @@ static void FlushWindow(ULONGLONG now)
         g_cfFrames, g_cfFrames ? g_cfMsSum / g_cfFrames : 0.0, g_fullFrames ? g_fullMsSum / g_fullFrames : 0.0,   // v1.7.5
         g_cfRootFallbacks, g_cfResumes, g_safetyChecks, g_safetyFails, (int)g_cacheBroken,
         g_keyOk ? g_keyFast * (1 + 2 * g_keyHint + 4 * g_keyPrefetch) : -1, g_keyCompare,   // v1.9.1: 0 Original, 1+2 hint+4 prefetch
-        g_ksCalls, g_ksNoSlot, g_ksHitSame, g_ksHitNext, g_ksMiss, g_ksCmp, g_ksCmpBad);   // v1.9
+        g_ksCalls, g_ksNoSlot, g_ksHitSame, g_ksHitNext, g_ksMiss, g_ksCmp, g_ksCmpBad,   // v1.9
+        LiveNodeCount());                                                                  // v1.9.2
     g_totKsCalls += g_ksCalls; g_totKsHit += g_ksHitSame + g_ksHitNext; g_totKsMiss += g_ksMiss;
     g_totKsCmp += g_ksCmp; g_totKsCmpBad += g_ksCmpBad;
     g_ksCalls = g_ksNoSlot = g_ksHitSame = g_ksHitNext = g_ksMiss = g_ksCmp = g_ksCmpBad = 0;
@@ -1827,7 +1849,7 @@ static void UpdateTitle(void)
     else _snprintf_s(math, sizeof(math), _TRUNCATE, "%s", MP_NAMES[g_mathPath]);
     _snprintf_s(t, sizeof(t), _TRUNCATE, "%s [X3Perf: Walk %s | Math %s%s | Keys %s%s]", g_baseTitle,
                 MODE_NAMES[g_mode], math, g_mathCompareActive ? " (compare)" : "",
-                !g_keyOk ? "off" : g_keyFast ? "Fast" : "Original", g_keyOk && g_keyCompare ? " (compare)" : "");   // v1.9
+                !g_keyOk ? "off" : !g_keyFast ? "Original" : g_keyHint ? (g_keyPrefetch ? "Fast hint+prefetch" : "Fast hint") : (g_keyPrefetch ? "Fast prefetch" : "Fast slots"), g_keyOk && g_keyCompare ? " (compare)" : "");   // v1.9
     SetWindowTextA(g_gameWnd, t);
 }
 
@@ -1891,6 +1913,16 @@ static void PollHotkey(ULONGLONG now)
             Announce(g_keyCompare ? "Key compare on" : "Key compare off", 11);
         }
         down5prev = down5;
+        static bool down4prev;                                   // v1.9.2: hint on/off inside Fast
+        bool downF4 = mods && (GetAsyncKeyState(VK_F4) & 0x8000);
+        if (downF4 && !down4prev) {
+            FlushWindow(now);
+            g_keyHint = !g_keyHint;
+            Log(g_log, "# %.1f s: key hint %s\n", (now - g_startTick) / 1000.0, g_keyHint ? "ON" : "OFF");
+            UpdateTitle();
+            Announce(g_keyHint ? "Hint on" : "Hint off", 11);
+        }
+        down4prev = downF4;
     }
     if (!g_mathOk) return;
     bool down3 = mods && (GetAsyncKeyState(VK_F11) & 0x8000);   // v1.5: cycle math path
@@ -1921,10 +1953,10 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 9 point 1 ready. Walk: %s. %s.%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 9 point 2 ready. Walk: %s. %s.%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
-                    !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : " Keys: Fast.")
+                    !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
                                                          : (g_keyCompare ? " Keys: Original, compare on." : " Keys: Original."));   // v1.9
         Announce(say, g_mode);
     }
@@ -2153,12 +2185,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.9.1 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.9.2 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.9.1 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.9.2 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.9.1 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.9.2 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -2211,7 +2243,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.9.1 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.9.2 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
@@ -2278,7 +2310,8 @@ static DWORD WINAPI InstallThread(LPVOID)
                "cache_size_avg,active_list_avg,change_hook_calls,relevant_calls,not_relevant_calls,"
                "stack_checks,stack_mismatches,projection_frames,projection_pass_ms_avg,parent_mismatches,"
                "cached_frames,walk_ms_cached_avg,walk_ms_full_avg,cached_root_fallbacks,cached_resumes,safety_checks,safety_failures,cache_off,"
-               "key_mode,key_compare,key_calls,key_no_hint_slot,key_hit_same,key_hit_next,key_miss,key_cmp_checks,key_cmp_mismatches\n");   // v1.9
+               "key_mode,key_compare,key_calls,key_no_hint_slot,key_hit_same,key_hit_next,key_miss,key_cmp_checks,key_cmp_mismatches,"
+               "live_nodes\n");   // v1.9 / v1.9.2
     return 0;
 }
 
