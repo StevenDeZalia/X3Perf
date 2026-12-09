@@ -121,6 +121,24 @@
 //                    only cleared by these two functions). A node that starts active while not
 //                    in the scene tree is remembered with its parent chain ("pending" set), and
 //                    attach / detach / destroy of a pending node also marks dirty. Tagged "v1.7.4".
+//                    Frozen copy: C:\X3Logs\X3Perf\1.7.4\X3Perf.cpp
+//   1.7.5 2026-12-08 CACHED mode: the game can now use the cached list (walk mode CACHED,
+//                    unlocked by AllowCache=1, hotkey Ctrl+Shift+F7 toggles REPLACEMENT <->
+//                    CACHED). The cache is kept per root (the driver still calls the visit for
+//                    every root, in its own order): a root with cached nodes must be the next
+//                    expected one, otherwise the rest of the frame is a full walk; roots
+//                    without cached nodes are skipped (their nodes are idle). A hook firing
+//                    during a cached root resumes a full walk right after the current node
+//                    (stack rebuilt from the parent chain, validated in 1.7.1-1.7.4).
+//                    1.7.4's end showed relevant root nodes being detached / re-attached every
+//                    frame in other sectors (~64% usable): moving a ROOT node (parent 0) now
+//                    no longer marks dirty, because the per-root check above catches any change
+//                    of root order (pending nodes still mark dirty). Pending set is pruned at
+//                    every rebuild (nodes now in the tree) and on node destroy.
+//                    Safety net: every SafetyEvery frames (default 120) is a full walk that is
+//                    checked against the cache; any failure switches the cache off for the
+//                    session ("Cache off"). REPLACEMENT keeps simulating CACHED every frame
+//                    (CACHE-COMPARE), with the same per-root logic. Tagged "v1.7.5".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -197,8 +215,8 @@ static const int STEAL_DRIVER = 5;
 static const int STEAL_VISIT  = 8;
 
 // v1.2: modes
-enum { MODE_ORIGINAL = 0, MODE_COMPARE = 1, MODE_REPLACEMENT = 2 };
-static const char* MODE_NAMES[] = { "ORIGINAL", "COMPARE", "REPLACEMENT" };
+enum { MODE_ORIGINAL = 0, MODE_COMPARE = 1, MODE_REPLACEMENT = 2, MODE_CACHED = 3 };   // v1.7.5: CACHED
+static const char* MODE_NAMES[] = { "ORIGINAL", "COMPARE", "REPLACEMENT", "CACHED" };
 
 // ---------------------------------------------------------------------------
 // State (game main thread only, except during installation)
@@ -314,6 +332,21 @@ static std::vector<DWORD> g_actual;       // nodes that did work this frame, in 
 static std::vector<DWORD> g_cache;        // simulated cached list
 static bool  g_cacheValid;
 static FILE* g_cacheLog;                  // v1.7: declared here (used by StackCheck)
+// v1.7.5: per-root cache and the cached walk
+struct RootRec { DWORD root, b, e; bool rel; };
+static std::vector<RootRec> g_frameRoots;  // full frame: every root with work or relevant at cache time
+static std::vector<RootRec> g_croots;      // cache: roots with cached nodes, ranges into g_cache
+static bool  g_diagOn;                     // parent / stack diagnostics (CACHE-COMPARE only)
+static bool  g_frameCached;                // this frame uses the cache
+static bool  g_cfFallback;                 // cached frame switched to full walking
+static size_t g_cRootIdx;                  // next expected cached root
+static int   g_allowCache, g_safetyEvery = 120;
+static bool  g_cacheBroken;                // safety check failed: cache off for the session
+static DWORD g_cfFrames, g_cfRootFallbacks, g_cfResumes, g_cfChainFails, g_safetyChecks, g_safetyFails;
+static ULONGLONG g_totCf, g_totCfFallbacks, g_totCfResumes, g_totSafety, g_totSafetyFails;
+static double g_cfMsSum, g_fullMsSum; static DWORD g_fullFrames;
+static volatile LONG g_forceDirty;
+static bool  g_safetyPending;              // safety frame was dirty: check on the next clean full frame
 static DWORD g_curRoot;                   // v1.7: root of the current top-level visit
 static volatile LONG g_walkDirtyNew;      // v1.7: a hook said "dirty" while the walk ran
 static long  g_resumeIdx = -1;            // v1.7: actual-list index where a cached walk would resume
@@ -388,11 +421,16 @@ static inline void TreeAdd(DWORD n)
 }
 static void TreeSwap(void) { RelTable* t = g_tree; g_tree = g_treeBuild; g_treeBuild = t; g_treeValid = g_tree->valid; }
 static void InvalidateCache(void) { g_cacheValid = false; g_relValid = false; }
+static void PendPrune(void);
 static void RebuildCache(void)
 {
+    g_croots.clear();                                                  // v1.7.5
+    for (size_t i = 0; i < g_frameRoots.size(); i++)
+        if (g_frameRoots[i].e > g_frameRoots[i].b) g_croots.push_back(g_frameRoots[i]);
     g_cache.swap(g_actual); g_cacheValid = true;
     RelTable* t = g_rel; g_rel = g_relBuild; g_relBuild = t;
     g_relValid = g_rel->valid;
+    PendPrune();                                                       // v1.7.5
 }
 
 // v1.7.1: parent pointer check (R6) for every active node
@@ -437,15 +475,19 @@ static inline void Prefetch3(DWORD n)
     _mm_prefetch((const char*)(n + 0x258), _MM_HINT_T0);
 }
 
+static void WalkLoop(int sp, bool dry);
 static void Walk(DWORD root, bool dry)
 {
-    int sp = 0;
     g_stack[0].node = root;
     g_stack[0].child = RD(root + 0x0C);
-    sp = 1;
     if (dry) { g_dryVisits++; if (IsActive(root)) g_dry.push_back(root); }
     else { g_visits++; if (g_censusOn) TreeAdd(root); }          // v1.7.3
+    WalkLoop(1, dry);
+}
 
+// v1.7.5: the walker loop, also used to resume after a cached node (stack prepared by caller)
+static void WalkLoop(int sp, bool dry)
+{
     while (sp > 0) {
         Frame* f = &g_stack[sp - 1];
         DWORD c = f->child;
@@ -473,14 +515,16 @@ static void Walk(DWORD root, bool dry)
                 if (g_censusOn) {
                     g_actual.push_back(n);                // v1.6: active at the moment of its own work
                     RelAddActive(n, sp);                  // v1.7.1
-                    DWORD wp = sp >= 2 ? g_stack[sp - 2].node : 0;   // v1.7.1: parent as the walk sees it
-                    DWORD pp = RD(n + 0x18);
-                    if (pp != wp) {
-                        g_cenParentMismatches++; g_totParentMismatches++;
-                        if (g_parentDetails < 50) {
-                            g_parentDetails++;
-                            Log(g_cacheLog, "PARENT-MISMATCH frame %lu: node %08lX +18 %08lX walk parent %08lX depth %d root %08lX owner %08lX\n",
-                                g_frameNo, n, pp, wp, sp - 1, g_curRoot, RD(n + 0x1C));
+                    if (g_diagOn) {                       // v1.7.5: diagnostics only in CACHE-COMPARE
+                        DWORD wp = sp >= 2 ? g_stack[sp - 2].node : 0;   // v1.7.1: parent as the walk sees it
+                        DWORD pp = RD(n + 0x18);
+                        if (pp != wp) {
+                            g_cenParentMismatches++; g_totParentMismatches++;
+                            if (g_parentDetails < 50) {
+                                g_parentDetails++;
+                                Log(g_cacheLog, "PARENT-MISMATCH frame %lu: node %08lX +18 %08lX walk parent %08lX depth %d root %08lX owner %08lX\n",
+                                    g_frameNo, n, pp, wp, sp - 1, g_curRoot, RD(n + 0x1C));
+                            }
                         }
                     }
                 }
@@ -497,13 +541,67 @@ static void Walk(DWORD root, bool dry)
             if (did && g_censusOn) {                          // v1.7: resume point / sampled check
                 if (g_walkDirtyNew && g_resumeIdx < 0) {
                     g_resumeIdx = (long)g_actual.size();
-                    StackCheck(n, sp, "resume");
-                } else if (g_stackSampleAt && (g_active % g_stackSampleAt) == 0) {   // v1.7.1: every 1000th
+                    if (g_diagOn) StackCheck(n, sp, "resume");
+                } else if (g_diagOn && g_stackSampleAt && (g_active % g_stackSampleAt) == 0) {   // v1.7.1: every 1000th
                     StackCheck(n, sp, "sample");
                 }
             }
         }
     }
+}
+
+// v1.7.5: resume a full walk right after cached node n's own work, inside root `root`.
+// The stack is rebuilt from n's parent chain (+0x18), as validated by StackCheck.
+static bool WalkResume(DWORD n, DWORD root)
+{
+    int k = 0; DWORD x = n;
+    while (x != root) {
+        DWORD p = RD(x + 0x18);
+        if (!p || k >= MAX_DEPTH) return false;
+        g_chain[k++] = p; x = p;
+    }
+    for (int j = 0; j < k; j++) {
+        g_stack[j].node  = g_chain[k - 1 - j];
+        g_stack[j].child = (j == k - 1) ? RD(n) : g_chain[k - 2 - j];
+    }
+    WalkLoop(k, false);
+    return true;
+}
+
+// v1.7.5: one root of a cached frame. Returns false if this root must be walked in full.
+static bool CachedRoot(DWORD node)
+{
+    if (!RelLookup(node)) return true;                          // no cached nodes under it: all idle
+    if (g_cRootIdx >= g_croots.size() || g_croots[g_cRootIdx].root != node) {
+        g_cfFallback = true; g_cfRootFallbacks++; g_totCfFallbacks++;   // root order changed
+        return false;
+    }
+    const RootRec& r = g_croots[g_cRootIdx++];
+    const DWORD* c = &g_cache[0];
+    for (DWORD i = r.b; i < r.e; i++) {
+        if (g_hasSSE && i + 4 < r.e) {
+            DWORD pf = c[i + 4];
+            _mm_prefetch((const char*)(pf + 0x1F4), _MM_HINT_T0);
+            _mm_prefetch((const char*)(pf + 0x258), _MM_HINT_T0);
+        }
+        DWORD n = c[i];
+        g_visits++;
+        if (!IsActive(n)) continue;
+        g_active++;
+        unsigned __int64 t0 = __rdtsc();
+        CallSelf(n);
+        g_selfTicks += __rdtsc() - t0;
+        if (g_walkDirtyNew) {                                   // a change during the walk: resume in full
+            g_cfFallback = true; g_cfResumes++; g_totCfResumes++;
+            if (!WalkResume(n, node)) {
+                g_cfChainFails++;
+                g_cacheBroken = true;
+                Log(g_cacheLog, "CACHE OFF frame %lu: parent chain of %08lX did not reach root %08lX during a resume\n", g_frameNo, n, node);
+            }
+            return true;
+        }
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -521,9 +619,16 @@ static void __cdecl TopLevelVisit(DWORD node)
 {
     int mode = g_frameMode;
     g_inWalk = 1;
-    if (mode == MODE_REPLACEMENT) {
+    if (mode == MODE_REPLACEMENT || mode == MODE_CACHED) {      // v1.7.5: + CACHED
         g_curRoot = node;                         // v1.7
+        if (g_frameCached && !g_cfFallback && CachedRoot(node)) { g_inWalk = 0; return; }
+        size_t b = g_actual.size();
         Walk(node, false);
+        if (g_censusOn) {                         // v1.7.5: per-root record for the cache / the check
+            size_t e = g_actual.size();
+            bool rel = g_relValid && RelLookup(node) != 0;
+            if (e > b || rel) { RootRec rr = { node, (DWORD)b, (DWORD)e, rel }; g_frameRoots.push_back(rr); }
+        }
         g_inWalk = 0;
         return;
     }
@@ -600,7 +705,7 @@ static const int   STEAL_SLERP = 7;          // sub esp,4Ch + fild [esp+50h] (st
 enum { MP_X87 = 0, MP_EXACT = 1, MP_SSE2 = 2, MP_AVX = 3, MP_AUTO = 4 };
 static const char* MP_NAMES[]  = { "x87", "Exact", "SSE2", "AVX", "Auto" };
 static const char* MP_SPOKEN[] = { "x 87", "Exact", "S S E 2", "A V X", "Auto" };
-static const char* WALK_SPOKEN[] = { "Original", "Compare", "Replacement" };
+static const char* WALK_SPOKEN[] = { "Original", "Compare", "Replacement", "Cached" };
 
 static DWORD g_trampSlerp;
 static bool  g_mathOk;                       // slerp hooked
@@ -779,9 +884,9 @@ typedef void (__cdecl *DriverFn)(void);
 // game's own code runs, unchanged.
 // ===========================================================================
 #define NUM_CHG 18                             // v1.7.3: + ListSort
-enum { R_NEVER, R_ALWAYS, R_NOT_CACHED, R_RELEVANT };          // v1.7 rules
+enum { R_NEVER, R_ALWAYS, R_NOT_CACHED, R_RELEVANT, R_ROOTOP };   // v1.7 rules (+ v1.7.5 R_ROOTOP)
 enum { L_NONE, L_ESI, L_EAX, L_ECX, L_ARG1 };                   // v1.7 where the node is
-static const char* RULE_NAMES[] = { "count only / special", "always", "if not cached", "if relevant" };
+static const char* RULE_NAMES[] = { "count only / special", "always", "if not cached", "if relevant", "if relevant non-root / pending" };
 static volatile ULONG g_chgCalls[NUM_CHG];     // total calls since load
 static volatile BYTE  g_chgDirty[NUM_CHG];     // said "dirty" since the last walk start
 static volatile BYTE  g_chgCalled[NUM_CHG];    // v1.7: called at all since the last walk start
@@ -829,11 +934,11 @@ static const ChgHook CHG[NUM_CHG] = {
  {0x00488E40,8,R_ALWAYS,    L_NONE,"NodeCreateB",    ChgStub5,  {0x51,0x56,0x57,0xBE,0x70,0x02,0x00,0x00,0x56,0xE8,0xF6,0x89,0x08,0x00,0x8B,0xF8}},
  {0x00489510,8,R_ALWAYS,    L_NONE,"NodeCreateExt",  ChgStub6,  {0x53,0x56,0x57,0xBE,0x90,0x07,0x00,0x00,0x56,0xE8,0x26,0x83,0x08,0x00,0x8B,0xF8}},
  {0x0047A690,6,R_ALWAYS,    L_NONE,"NodeClone",      ChgStub7,  {0x55,0x8B,0xEC,0x83,0xE4,0xF0,0x81,0xEC,0xA4,0x02,0x00,0x00,0x53,0x56,0x8B,0x75}},
- {0x0048A640,6,R_RELEVANT,  L_EAX, "AttachToObjA",   ChgStub8,  {0x51,0x53,0x8B,0x5C,0x24,0x0C,0x56,0x57,0x8B,0xF8,0x8B,0x47,0x1C,0x85,0xC0,0x74}},
+ {0x0048A640,6,R_ROOTOP,    L_EAX, "AttachToObjA",   ChgStub8,  {0x51,0x53,0x8B,0x5C,0x24,0x0C,0x56,0x57,0x8B,0xF8,0x8B,0x47,0x1C,0x85,0xC0,0x74}},
  {0x0048A7C0,6,R_RELEVANT,  L_EAX, "AttachToParent", ChgStub9,  {0x56,0x8B,0xF0,0x8B,0x46,0x1C,0x85,0xC0,0x74,0x08,0x50,0x8B,0xCE,0xE8,0x5E,0xFF}},
- {0x0048A840,6,R_RELEVANT,  L_EAX, "AttachToObjB",   ChgStub10, {0x56,0x8B,0xF0,0x8B,0x46,0x1C,0x85,0xC0,0x74,0x05,0xE8,0x41,0x00,0x00,0x00,0x8B}},
- {0x0048A730,6,R_RELEVANT,  L_ECX, "DetachFromObj",  ChgStub11, {0x51,0x53,0x8B,0x5C,0x24,0x0C,0x56,0x8B,0xF1,0x39,0x5E,0x1C,0x57,0x75,0x72,0x83}},
- {0x0048A890,6,R_RELEVANT,  L_ESI, "DetachToLoose",  ChgStub12, {0xF6,0x40,0x18,0x01,0x74,0x35,0x8B,0x86,0x78,0x02,0x00,0x00,0x85,0xC0,0x74,0x24}},
+ {0x0048A840,6,R_ROOTOP,    L_EAX, "AttachToObjB",   ChgStub10, {0x56,0x8B,0xF0,0x8B,0x46,0x1C,0x85,0xC0,0x74,0x05,0xE8,0x41,0x00,0x00,0x00,0x8B}},
+ {0x0048A730,6,R_ROOTOP,    L_ECX, "DetachFromObj",  ChgStub11, {0x51,0x53,0x8B,0x5C,0x24,0x0C,0x56,0x8B,0xF1,0x39,0x5E,0x1C,0x57,0x75,0x72,0x83}},
+ {0x0048A890,6,R_ROOTOP,    L_ESI, "DetachToLoose",  ChgStub12, {0xF6,0x40,0x18,0x01,0x74,0x35,0x8B,0x86,0x78,0x02,0x00,0x00,0x85,0xC0,0x74,0x24}},
  {0x00488480,6,R_RELEVANT,  L_ARG1,"NodeDestroy",    ChgStub13, {0x55,0x8B,0xEC,0x83,0xE4,0xF8,0x51,0x53,0x8B,0x5D,0x08,0x8B,0x83,0xA8,0x01,0x00}},
  {0x00489680,6,R_RELEVANT,  L_EAX, "NodeDestroyExt", ChgStub14, {0x53,0x56,0x8B,0xF0,0x33,0xDB,0xF6,0x86,0xF4,0x01,0x00,0x00,0x40,0x57,0x74,0x39}},
  {0x0048A390,6,R_ALWAYS,    L_NONE,"ObjectDestroy",  ChgStub15, {0x51,0x55,0x8B,0x6C,0x24,0x0C,0x8B,0x45,0x08,0x83,0x38,0x00,0x56,0x57,0x74,0x11}},
@@ -866,10 +971,18 @@ static void StartSample(DWORD node, int hook, DWORD caller)
 static RelTable g_pend;
 static bool  g_pendAll;                        // overflow: treat every attach / detach as dirty
 static DWORD g_pendCount;
+static std::vector<DWORD> g_pendList;          // v1.7.5: started nodes behind the set (for pruning)
 static ULONGLONG g_startStopped, g_startCached, g_startNew;
+static void PendChain(DWORD n);
 static void PendAdd(DWORD n)
 {
     if (g_pendAll) return;
+    if (g_pendList.size() >= 65536) { g_pendAll = true; return; }
+    g_pendList.push_back(n);                   // v1.7.5
+    PendChain(n);
+}
+static void PendChain(DWORD n)
+{
     if (!g_pend.curGen) g_pend.curGen = 1;
     for (int d = 0; n && d < MAX_DEPTH; d++) {
         if (!RelInsert(&g_pend, n, 1)) break;
@@ -888,6 +1001,34 @@ static BYTE PendLookup(DWORD k)
         h = (h + 1) & (REL_SIZE - 1);
     }
 }
+// v1.7.5: at every rebuild, drop pending nodes that are now in the scene tree (just walked)
+// and rebuild the set (parent chains may have changed).
+static BYTE TreeBuildLookup(DWORD k)
+{
+    RelTable* t = g_treeBuild;
+    if (!t->valid) return 1;                   // unknown: keep everything
+    DWORD h = RelHash(k);
+    for (;;) {
+        if (t->gen[h] != t->curGen) return 0;
+        if (t->key[h] == k) return 1;
+        h = (h + 1) & (REL_SIZE - 1);
+    }
+}
+static void PendPrune(void)
+{
+    if (g_pendAll) return;
+    size_t w = 0;
+    for (size_t i = 0; i < g_pendList.size(); i++)
+        if (!TreeBuildLookup(g_pendList[i])) g_pendList[w++] = g_pendList[i];
+    g_pendList.resize(w);
+    g_pend.curGen++; g_pend.count = 0;
+    for (size_t i = 0; i < w; i++) PendChain(g_pendList[i]);
+}
+static void PendForget(DWORD n)                // node destroyed
+{
+    for (size_t i = 0; i < g_pendList.size(); i++)
+        if (g_pendList[i] == n) { g_pendList[i] = g_pendList.back(); g_pendList.pop_back(); break; }
+}
 static void StartSample(DWORD node, int hook, DWORD caller);
 // After the game's StartAnimA / StartAnimB returned.
 static void __cdecl StartPost(DWORD node, int i, DWORD caller)
@@ -899,7 +1040,7 @@ static void __cdecl StartPost(DWORD node, int i, DWORD caller)
     else if (!IsActive(node)) { dirty = false; g_startStopped++; }             // stopped again at once: no work
     else {
         dirty = true; g_startNew++;
-        if (!(g_treeValid && TreeLookup(node))) PendAdd(node);                 // off-tree: remember
+        PendAdd(node);                         // v1.7.5: every new active start (pruned at rebuild if in the tree)
         StartSample(node, i, caller);
     }
     if (dirty) { g_chgRelevant[i]++; g_chgDirty[i] = 1; if (g_inWalk) g_walkDirtyNew = 1; }
@@ -956,13 +1097,22 @@ static void __cdecl ChgCheck(int i, DWORD* r)
     case L_ECX:  node = r[6]; break;
     case L_ARG1: node = r[9]; break;
     }
+    if ((i == 13 || i == 14) && node) PendForget(node);                          // v1.7.5: destroyed
     bool dirty;
     if (h.rule == R_NEVER) dirty = false;
     else if (h.rule == R_ALWAYS) dirty = true;
     else if (!g_relValid || !node) dirty = true;           // no cache to protect / unknown node
     else {
         BYTE f = RelLookup(node);
-        bool hit = (h.rule == R_NOT_CACHED) ? !(f & 1) : (f != 0 || PendLookup(node));   // v1.7.4: + pending
+        bool hit;
+        if (h.rule == R_NOT_CACHED) hit = !(f & 1);
+        else if (h.rule == R_ROOTOP) {                                           // v1.7.5
+            // A root node (parent 0) moving between root lists cannot change any subtree: the
+            // cached walk checks the root order itself. DetachFromObj (11) only moves ROOT
+            // nodes (to the loose list); for a child node it just clears the owner field.
+            hit = PendLookup(node) || (i != 11 && f != 0 && RD(node + 0x18) != 0);
+        }
+        else hit = f != 0 || PendLookup(node);                                   // v1.7.4: + pending
         if (hit) g_chgRelevant[i]++; else g_chgIrrelevant[i]++;
         dirty = hit;
 
@@ -1190,7 +1340,37 @@ static void FollowStartSamples(void)            // v1.7.3: right after the walk
     g_ssN = 0;
 }
 
-static void CensusCheck(DWORD dirtyMask, DWORD calledMask)
+// v1.7.5: what the cached walk (per root) would have done this full frame with the old cache.
+// Returns the index in g_actual of the first uncovered node, or -1 if correct.
+static bool g_simFallback;                       // the cached walk would have switched to full walking
+static long SimulateCached(void)
+{
+    size_t k = 0;
+    g_simFallback = false;
+    for (size_t q = 0; q < g_frameRoots.size(); q++) {
+        const RootRec& L = g_frameRoots[q];
+        if (g_resumeIdx >= 0 && (DWORD)g_resumeIdx <= L.b) return -1;      // already resumed: full from here
+        if (!L.rel) {                                                       // root unknown to the cache
+            if (L.e > L.b) return (long)L.b;                                // ...but it did work: missed
+            continue;
+        }
+        if (k >= g_croots.size() || g_croots[k].root != L.root) { g_simFallback = true; return -1; }   // root order changed
+        const RootRec& C = g_croots[k++];
+        DWORD lim = (g_resumeIdx >= 0 && (DWORD)g_resumeIdx < L.e) ? (DWORD)g_resumeIdx : L.e;
+        DWORD j = C.b;
+        for (DWORD i = L.b; i < lim; i++) {
+            DWORD a = g_actual[i];
+            while (j < C.e && g_cache[j] != a) j++;
+            if (j == C.e) return (long)i;
+            j++;
+        }
+        if (lim < L.e) return -1;                                          // resumed inside this root
+    }
+    if (k != g_croots.size()) g_simFallback = true;                        // expected roots not seen
+    return -1;
+}
+
+static void CensusCheck(DWORD dirtyMask, DWORD calledMask, bool safety)
 {
     FollowStartSamples();                                     // v1.7.3
     g_cenFrames++; g_totFrames++;
@@ -1204,16 +1384,24 @@ static void CensusCheck(DWORD dirtyMask, DWORD calledMask)
         return;
     }
     g_cenCacheSum += g_cache.size();
-    // Cached frame (resuming as a full walk at g_resumeIdx if a hook fired during the walk).
-    size_t limit = g_resumeIdx >= 0 ? (size_t)g_resumeIdx : g_actual.size();
-    size_t i = CoveredUpTo(limit);
-    if (i == limit) {
-        if (g_resumeIdx >= 0) { g_cenResumes++; g_totResumes++; }   // the next frame is dirty
+    if (safety) { g_safetyChecks++; g_totSafety++; }
+    long i = SimulateCached();
+    if (i < 0) {
+        if (g_resumeIdx >= 0) { g_cenResumes++; g_totResumes++; }
+        else if (g_simFallback) { g_cfRootFallbacks++; g_totCfFallbacks++; }
         else { g_cenHits++; g_totHits++; }
+        if (g_simFallback) g_forceDirty = 1;      // as CACHED would: rebuild on the next frame
+        if (safety) RebuildCache();               // safety frame: refresh the cache from this full walk
         return;
     }
-    // UNCOVERED: the rules said "no change", but a node that did work is not in the cache.
+    // UNCOVERED: the rules said "no change", but a node that did work would have been missed.
     g_cenUncovered++; g_totUncovered++;
+    if (safety) {
+        g_safetyFails++; g_totSafetyFails++;
+        g_cacheBroken = true;
+        Log(g_cacheLog, "CACHE OFF frame %lu: safety check found a node the cache would have missed\n", g_frameNo);
+        Announce("Cache off. Safety check failed.", MODE_REPLACEMENT);
+    }
     if (g_cacheDetails < g_maxCacheDetails) {
         g_cacheDetails++;
         size_t n = g_cache.size();
@@ -1221,17 +1409,13 @@ static void CensusCheck(DWORD dirtyMask, DWORD calledMask)
         long pos = -1;
         for (size_t k = 0; k < n; k++) if (g_cache[k] == nd) { pos = (long)k; break; }
         char names[400]; HookNames(calledMask, names, sizeof(names));
-        Log(g_cacheLog, "UNCOVERED frame %lu: did-work #%u of %u (limit %u) not covered by cache (%u): node %08lX link %08lX flags %08lX parent %08lX owner %08lX, in cache at %ld (%s); hooks called since last walk: %s\n",
-            g_frameNo, (unsigned)i, (unsigned)g_actual.size(), (unsigned)limit, (unsigned)n,
+        Log(g_cacheLog, "UNCOVERED frame %lu%s: did-work #%ld of %u not covered by cache (%u): node %08lX link %08lX flags %08lX parent %08lX owner %08lX, in cache at %ld (%s); hooks called since last walk: %s\n",
+            g_frameNo, safety ? " (safety check)" : "", i, (unsigned)g_actual.size(), (unsigned)n,
             nd, RD(nd + 0x258), RD(nd + 0x1F4), RD(nd + 0x18), RD(nd + 0x1C), pos,
             pos < 0 ? "missing" : "out of order", names);
-        // v1.7.1: neighbours in both lists (node / parent / owner)
-        for (long k = (long)i - 3; k <= (long)i + 3; k++)
+        for (long k = i - 3; k <= i + 3; k++)
             if (k >= 0 && k < (long)g_actual.size())
                 Log(g_cacheLog, "   actual[%ld] %08lX parent %08lX owner %08lX\n", k, g_actual[k], RD(g_actual[k] + 0x18), RD(g_actual[k] + 0x1C));
-        for (long k = pos - 3; pos >= 0 && k <= pos + 3; k++)
-            if (k >= 0 && k < (long)n)
-                Log(g_cacheLog, "   cache[%ld]  %08lX\n", k, g_cache[k]);
     }
     if (i > 0) WatchSwap(g_actual[i], g_actual[i - 1]);   // v1.7.2
     RebuildCache();
@@ -1241,9 +1425,11 @@ static void DumpHooks(double secs)
 {
     if (!g_chgOk) return;
     Log(g_cacheLog, "# %.0f s: census frames %I64u, cache usable %I64u, resumed %I64u, rebuilt %I64u, UNCOVERED %I64u, "
-                    "stack checks %I64u, STACK MISMATCHES %I64u, PARENT MISMATCHES %I64u, relevant-set overflows %lu\n",
+                    "stack checks %I64u, STACK MISMATCHES %I64u, PARENT MISMATCHES %I64u, relevant-set overflows %lu (pending %u)\n",
         secs, g_totFrames, g_totHits, g_totResumes, g_totRebuilds, g_totUncovered, g_totStackChecks, g_totStackMismatches,
-        g_totParentMismatches, g_relOverflows);
+        g_totParentMismatches, g_relOverflows, (unsigned)g_pendList.size());
+    Log(g_cacheLog, "#   CACHED: frames %I64u, root-order fallbacks %I64u, resumes %I64u, safety checks %I64u, SAFETY FAILURES %I64u%s\n",
+        g_totCf, g_totCfFallbacks, g_totCfResumes, g_totSafety, g_totSafetyFails, g_cacheBroken ? " (CACHE OFF)" : "");   // v1.7.5
     Log(g_cacheLog, "#   ListSort: relevant order changed %I64u, unchanged %I64u; StartAnim: new active %I64u (in tree %I64u, not in tree %I64u), "
                     "already cached %I64u, stopped at once %I64u; pending set %lu%s\n",
         g_sortChanged, g_sortSame, g_startNew, g_startInTree, g_startOffTree, g_startCached, g_startStopped,
@@ -1263,7 +1449,7 @@ static void FlushWindow(ULONGLONG now)
     ULONG chgTotal = 0; ULONGLONG relTot = 0, irrTot = 0;                               // v1.6/v1.7
     for (int i = 0; i < NUM_CHG; i++) { chgTotal += g_chgCalls[i]; relTot += g_chgRelevant[i]; irrTot += g_chgIrrelevant[i]; }
     Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f,%s,%d,%.0f,%I64u,%I64u,%ld,%I64u,"
-               "%d,%lu,%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%lu,%I64u,%I64u,%lu,%lu,%lu,%.3f,%lu\n",
+               "%d,%lu,%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%lu,%I64u,%I64u,%lu,%lu,%lu,%.3f,%lu,%lu,%.3f,%.3f,%lu,%lu,%lu,%lu,%d\n",
         secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
         (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
         g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks,
@@ -1276,8 +1462,12 @@ static void FlushWindow(ULONGLONG now)
         chgTotal - g_chgWindowBase, relTot - g_relWindowBase, irrTot - g_irrWindowBase,
         g_cenStackChecks, g_cenStackMismatches, g_projFrames,
         (g_projFrames && g_tscPerMs > 0) ? (double)g_projTicks / g_tscPerMs / g_projFrames : 0.0,
-        g_cenParentMismatches);                                                          // v1.7.1
+        g_cenParentMismatches,                                                           // v1.7.1
+        g_cfFrames, g_cfFrames ? g_cfMsSum / g_cfFrames : 0.0, g_fullFrames ? g_fullMsSum / g_fullFrames : 0.0,   // v1.7.5
+        g_cfRootFallbacks, g_cfResumes, g_safetyChecks, g_safetyFails, (int)g_cacheBroken);
     g_cenParentMismatches = 0;
+    g_cfFrames = g_cfRootFallbacks = g_cfResumes = g_safetyChecks = g_safetyFails = 0;   // v1.7.5
+    g_cfMsSum = g_fullMsSum = 0; g_fullFrames = 0;
     g_chgWindowBase = chgTotal; g_relWindowBase = relTot; g_irrWindowBase = irrTot;
     g_frames = 0; g_msSum = 0; g_msMax = 0; g_visitsSum = g_activeSum = 0;
     g_selfTicksSum = 0;                                                                  // v1.3.1
@@ -1344,11 +1534,17 @@ static void PollHotkey(ULONGLONG now)
     bool mods = (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_SHIFT) & 0x8000);
     bool down = mods && (GetAsyncKeyState(VK_F9) & 0x8000);
     if (down && !g_hotkeyDown) {
-        int next = (g_mode + 1) % 3;
+        int next = (g_mode + 1) % 4;                                // v1.7.5: + CACHED
         if (next == MODE_REPLACEMENT && !g_allowReplacement) next = MODE_ORIGINAL;
+        if (next == MODE_CACHED && !(g_allowCache && g_allowReplacement)) next = MODE_ORIGINAL;
         SwitchMode(now, next);
     }
     g_hotkeyDown = down;
+    static bool down7prev;                                       // v1.7.5: REPLACEMENT <-> CACHED
+    bool down7 = mods && (GetAsyncKeyState(VK_F7) & 0x8000);
+    if (down7 && !down7prev && g_allowCache && g_allowReplacement)
+        SwitchMode(now, g_mode == MODE_CACHED ? MODE_REPLACEMENT : MODE_CACHED);
+    down7prev = down7;
     bool down2 = mods && (GetAsyncKeyState(VK_F10) & 0x8000);   // v1.3
     if (down2 && !g_hotkey2Down && g_allowReplacement)
         SwitchMode(now, g_mode == MODE_REPLACEMENT ? MODE_ORIGINAL : MODE_REPLACEMENT);
@@ -1382,7 +1578,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[160], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 7 point 4 ready. Walk: %s. %s.%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 7 point 5 ready. Walk: %s. %s.%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.");   // v1.7
         Announce(say, g_mode);
@@ -1400,14 +1596,21 @@ static void __cdecl Hook_Driver(void)
     // v1.7: census set-up. dirtyMask = hooks that said "dirty" since the last walk started.
     DWORD dirtyMask  = g_chgOk ? TakeMask(g_chgDirty) : 0;
     DWORD calledMask = g_chgOk ? TakeMask(g_chgCalled) : 0;
-    g_censusOn = g_census && g_chgOk && g_frameMode == MODE_REPLACEMENT;
-    g_actual.clear(); g_frameFallback = false;
+    if (g_forceDirty) { dirtyMask |= 0x80000000u; g_forceDirty = 0; }               // v1.7.5: cached frame fell back
+    bool cachedMode = g_frameMode == MODE_CACHED && !g_cacheBroken;                  // v1.7.5
+    bool safety = cachedMode && g_safetyEvery > 0 && (g_safetyPending || (g_frameNo % g_safetyEvery) == 0);
+    g_frameCached = cachedMode && g_chgOk && g_cacheValid && g_relValid && !dirtyMask && !safety;
+    g_cfFallback = false; g_cRootIdx = 0;
+    g_censusOn = g_census && g_chgOk && !g_frameCached &&
+                 (g_frameMode == MODE_REPLACEMENT || g_frameMode == MODE_CACHED);   // recording (full frames)
+    g_diagOn = g_censusOn && g_frameMode == MODE_REPLACEMENT;                         // v1.7.5
+    g_actual.clear(); g_frameRoots.clear(); g_frameFallback = false;
     g_walkDirtyNew = 0; g_resumeIdx = -1;
-    g_stackSampleAt = (g_censusOn && g_stackEvery > 0 && (g_frameNo % g_stackEvery) == 0) ? 1000 : 0;   // v1.7.1
+    g_stackSampleAt = (g_diagOn && g_stackEvery > 0 && (g_frameNo % g_stackEvery) == 0) ? 1000 : 0;   // v1.7.1
     if (g_censusOn) RelStartBuild();                                                       // v1.7.1
     if (g_censusOn) { g_treeBuild->curGen++; g_treeBuild->count = 0; g_treeBuild->valid = true; }   // v1.7.3
     bool proj = false;
-    if (g_censusOn && g_cacheValid && !dirtyMask && g_projectEvery > 0 && (g_frameNo % g_projectEvery) == 0) {
+    if (g_diagOn && g_cacheValid && !dirtyMask && g_projectEvery > 0 && (g_frameNo % g_projectEvery) == 0) {
         ProjectPass();                            // before the walk, so memory is as cold as the walk sees it
         proj = true;                              // this frame's walk is not timed (the pass warmed the cache)
     }
@@ -1421,8 +1624,14 @@ static void __cdecl Hook_Driver(void)
     QueryPerformanceCounter(&t1);
 
     for (int i = 0; i < NUM_CHG; i++) g_chgDuringWalk[i] += g_chgCalls[i] - before[i];   // v1.6
-    if (g_censusOn) { CensusCheck(dirtyMask, calledMask); if (!g_frameFallback) TreeSwap(); else g_treeValid = false; }   // v1.7 / v1.7.3
-    else InvalidateCache();                       // not recording: start fresh when census resumes
+    if (g_frameCached) {                                                          // v1.7.5
+        g_cfFrames++; g_totCf++;
+        if (g_cfFallback || g_cRootIdx != g_croots.size()) g_forceDirty = 1;      // rebuild next frame
+    } else if (g_censusOn) {
+        CensusCheck(dirtyMask, calledMask, safety);
+        g_safetyPending = safety && (dirtyMask != 0 || !g_cacheValid);            // retry until a clean frame
+        if (!g_frameFallback) TreeSwap(); else g_treeValid = false;               // v1.7.3
+    } else InvalidateCache();                     // not recording: start fresh when census resumes
     g_censusOn = false;
 
     double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)g_qpf.QuadPart;
@@ -1432,6 +1641,7 @@ static void __cdecl Hook_Driver(void)
         g_visitsSum += g_visits; g_activeSum += g_active;
         g_selfTicksSum += g_selfTicks;                // v1.3.1
         if (g_frameMode == MODE_COMPARE) g_cmpFrames++;
+        if (g_frameCached) g_cfMsSum += ms; else { g_fullMsSum += ms; g_fullFrames++; }   // v1.7.5
     }
     if (now - g_windowStart >= 1000) FlushWindow(now);
     if (now - g_lastHookDump >= 60000) { g_lastHookDump = now; DumpHooks((now - g_startTick) / 1000.0); }   // v1.6
@@ -1545,6 +1755,7 @@ static void PathNextToDll(char* out, size_t n, const char* name)
 
 static int ParseMode(const char* s)                // v1.2
 {
+    if (!_stricmp(s, "CACHED")) return MODE_CACHED;   // v1.7.5
     if (!_stricmp(s, "COMPARE")) return MODE_COMPARE;
     if (!_stricmp(s, "REPLACEMENT")) return MODE_REPLACEMENT;
     return MODE_ORIGINAL;
@@ -1571,8 +1782,11 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_maxCacheDetails = GetPrivateProfileIntA("X3Perf", "MaxCacheDetails", 200, ini);          // v1.6
     g_stackEvery      = GetPrivateProfileIntA("X3Perf", "StackCheckEvery", 50, ini);           // v1.7
     g_writerTrace     = GetPrivateProfileIntA("X3Perf", "WriterTrace", 1, ini);                // v1.7.2
+    g_allowCache      = GetPrivateProfileIntA("X3Perf", "AllowCache", 0, ini);                 // v1.7.5
+    g_safetyEvery     = GetPrivateProfileIntA("X3Perf", "SafetyEvery", 120, ini);              // v1.7.5
     g_mode = ParseMode(modeStr);
     if (g_mode == MODE_REPLACEMENT && !g_allowReplacement) g_mode = MODE_ORIGINAL;
+    if (g_mode == MODE_CACHED && !(g_allowCache && g_allowReplacement)) g_mode = MODE_ORIGINAL;   // v1.7.5
     g_frameMode = g_mode;
 
     GetPrivateProfileStringA("X3Perf", "LogFile", "X3Perf.log", name, sizeof(name), ini);
@@ -1586,12 +1800,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.7.4 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.7.5 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.7.4 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.7.5 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.7.4 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.7.5 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -1687,7 +1901,8 @@ static DWORD WINAPI InstallThread(LPVOID)
                "math_path,math_compare,rotation_calls_per_frame,math_cmp_calls,math_cmp_diff_values,math_cmp_max_diff,math_cmp_diffs_over_1,"
                "census,census_frames,cache_usable_frames,rebuild_frames,resume_frames,uncovered_frames,census_skipped,"
                "cache_size_avg,active_list_avg,change_hook_calls,relevant_calls,not_relevant_calls,"
-               "stack_checks,stack_mismatches,projection_frames,projection_pass_ms_avg,parent_mismatches\n");
+               "stack_checks,stack_mismatches,projection_frames,projection_pass_ms_avg,parent_mismatches,"
+               "cached_frames,walk_ms_cached_avg,walk_ms_full_avg,cached_root_fallbacks,cached_resumes,safety_checks,safety_failures,cache_off\n");
     return 0;
 }
 

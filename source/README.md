@@ -1,19 +1,32 @@
-# X3Perf 1.7.4: CACHE-COMPARE with smarter animation-start rule (game unchanged)
+# X3Perf 1.7.5: CACHED mode (the game uses the cached node list)
 
-1.7.3 (X01, docking, 3 min): the ListSort hook worked (0 UNCOVERED; the sort changed the
-order of relevant nodes in only 18 of 7,884 calls). After the first minute ~99% of frames
-could have used the cache. In the first minute after loading, though, script commands
-(caller 0x495E01) started ~19,000 animations whose nodes are stopped again immediately
-(flags 0x211 right after: they never do any work), so only ~50% of those frames were usable.
+Built on 1.7.4 (0 UNCOVERED over 36,645 frames; 1.7.3: 0 over 80,914).
+History and details: top of X3Perf.cpp, ..\CHANGES.md, ..\1.7\DESIGN.md.
 
-Changes from 1.7.3 (tagged "v1.7.4" in X3Perf.cpp):
-- StartAnimA / StartAnimB are wrapped: the check runs after the game's own start. Only a
-  node that is then active and not yet cached marks the cache dirty. (The "stopped" flag
-  0x200 is cleared only by these two functions, checked in the disassembly.)
-- A node that starts active while not in the scene tree is remembered with its parent chain
-  (the "pending" set). Attaching / detaching / destroying such a node also marks dirty, so a
-  model prepared off-screen and attached later is still caught.
-- The 60-second summary shows: new active starts, already cached, stopped at once, pending.
+## What is new
+- Walk mode CACHED: on clean frames the game's per-node work runs only for the cached
+  nodes, root by root, instead of walking ~54,000 nodes. Any change (hooks) = full walk.
+  A root whose order changed = full walk from there. A change during the walk = full walk
+  from the current node on (exact original order).
+- Root nodes moving between root lists no longer force a rebuild (the cached walk checks
+  root order itself). 1.7.4 lost many frames to this outside the home sector.
+- Safety net: in CACHED, every 120th frame is a full walk checked against the cache. Any
+  failure: "Cache off. Safety check failed." and the session continues with full walks.
+- REPLACEMENT still simulates CACHED every frame (CACHE-COMPARE) with the same logic.
 
-Build: `build.bat`. On load: "X 3 Perf 1 point 7 point 4 ready".
-Must stay 0: uncovered_frames, stack_mismatches, parent_mismatches.
+## Hotkeys (Fn Lock on)
+Ctrl+Shift+F7: REPLACEMENT <-> CACHED ("Walk: Cached" / "Walk: Replacement").
+Others as before (F10 ORIGINAL <-> REPLACEMENT, F11 math path, F8 math compare).
+
+## Test plan
+1. X01, starts in REPLACEMENT (CACHE-COMPARE). 2 minutes in the home sector:
+   `uncovered_frames` must stay 0 with the new root rule.
+2. Ctrl+Shift+F7 -> "Walk: Cached". Home sector A/B: about 60 s Cached, 60 s Replacement,
+   a few times, same spot. Compare `walk_ms_avg` and frames per second.
+3. Stay in Cached: dock, undock, a gate jump and back. Listen for "Cache off" (should not
+   happen). `safety_failures` must stay 0.
+
+## New log columns
+`cached_frames`, `walk_ms_cached_avg`, `walk_ms_full_avg`, `cached_root_fallbacks`,
+`cached_resumes`, `safety_checks`, `safety_failures`, `cache_off`.
+Note: walk_ms_full_avg in CACHED includes the bookkeeping that rebuilds the cache.
