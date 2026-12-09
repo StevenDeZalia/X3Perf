@@ -1,19 +1,15 @@
-# X3Perf 1.9.2 - SHA-256 of the files in C:\X3Logs\X3Perf\1.9.2\ (written by build.bat Wed 12/09/2026 13:14:58.21)
-# Check with: ..\verify.bat 1.9.2
-dd80192f174dfefd193031b0c5cbebc3fcf705c21e44011b0389eb4ab60b2932  build.bat
-6df5400043b3870c47c4399da3c241e6ffa22cc80e59da0b995efb5737e0b363  README.md
+# X3Perf 1.9.3 - SHA-256 of the files in C:\X3Logs\X3Perf\1.9.3\ (written by build.bat Wed 12/09/2026 13:47:04.62)
+# Check with: ..\verify.bat 1.9.3
+b17e2573fff6abd408adcc13bc77b3ffba0a25ac28b98cae9bbed389464b16b9  build.bat
+1c926a302b8e65d0ad41bafa540d0f72d8f7d966d1df364a32915eebd3d7bf30  README.md
 0ffa43f0ee9bc03cddef451b9e4b6a685715717aab28e8f3194646675ba883ea  Slerp.h
 fc3f9bde43010bea3a6b18bf7f82c7bc46a9ffca831bab8b1b65cdfd40747a4e  SlerpAVX.cpp
 f12dd54647ed77b05804b4dfb89029b284d165b1e6c84118d76a15af60a179a7  SlerpFast.inl
 db76e878fd80c605d4b80d4e80456bc951f9b1643ed4f45fb56ee393e02816aa  SlerpPort.cpp
 05f61341c4ff7b91c774dbc9fa48b141bf34d71e829c18e001ec0978c304eef1  SlerpSSE2.cpp
-67fb4de0d45b7ce0c9b8421f5474ab7ba53a683488f30835dd857b59faa9eb30  X3Perf.cpp
-a9dfcee20b90a243fc5d23cc528445bf991b4515cbb8f6c80a8f702c716fdb05  X3Perf.dll
-a4f27ca6bc89c464db23873764c46025e0c885271260c64ead599373547636f5  X3Perf.ini
+b56680c4472ddd3d39bac07b00293162e5cbca91a40f6cf9c6e288beb011a5a3  X3Perf.cpp
+6f22fa3552cd72784f06349fbc896612700bd2cd964c33f169a0a0014a1c95fa  X3Perf.dll
+7987eb2758860f110decb996e2e8ec3ef34852d62dbe82b355c4c1715e7df136  X3Perf.ini
 d6a487777d9ba4c0dc345750b92a5c976bdee9c7cc85ed7eea41b483a47a2457  X3PerfInject.cpp
-77cf51142938fe21b655660f4885483e0aebbec36e1ce7f33924afd0b53c6b02  X3PerfInject.exe
-# Sealed 2026-12-09 after testing: final logs added below.
-1cba71455fd482364cfd020882d09d939a12a08d67d33ce7d0d1d21b44d2d538  X3Perf-cache.log
-b4014bc78c397d302e14077e3787db80d2eb7382a79e27ae30e6d3c78412d153  X3Perf-compare.log
-fe47d62f02fbc0a4f7a1e1d0f3b227d6758154f4825acd42f4e38dd2d783879d  X3Perf-profile.log
-a01b2622d6ee67a4b3823e06927eaa69c06f295a7858e6d00dfb6ad8fc231048  X3Perf.log
+28425a6390439989e1e05ba8f841175ce9a2bd8b9898be6795f3521ef80d3a6a  X3PerfInject.exe
+# Sealed 2026-12-09: built, not run (1.9.4 was run instead).
