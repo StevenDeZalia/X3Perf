@@ -139,6 +139,15 @@
 //                    checked against the cache; any failure switches the cache off for the
 //                    session ("Cache off"). REPLACEMENT keeps simulating CACHED every frame
 //                    (CACHE-COMPARE), with the same per-root logic. Tagged "v1.7.5".
+//                    Frozen copy: C:\X3Logs\X3Perf\1.7.5\X3Perf.cpp
+//   1.7.6 2026-12-08 1.7.5 A/B (X01 home sector, standing still): ORIGINAL walk 4.69 ms /
+//                    82.9 fps, CACHED 4.96 ms / 82.7 fps: correct (0 safety failures) but not
+//                    faster. In the tree walk each active node's memory is already in the CPU
+//                    cache when its work runs; the cached walk jumps straight to the node and
+//                    prefetched only 2 of the ~7 cache lines the per-node work and pose code use
+//                    (Ghidra: +0x00, +0x40, +0x100, +0x140, +0x1C0, +0x200, +0x240). 1.7.6
+//                    prefetches all 7 lines 6 nodes ahead and drops the per-node timer in
+//                    cached frames. Default ini: Mode=CACHED. Tagged "v1.7.6".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -568,6 +577,19 @@ static bool WalkResume(DWORD n, DWORD root)
     return true;
 }
 
+// v1.7.6: the cache lines of a node that the per-node work and the pose code use (Ghidra).
+static inline void PrefetchNode(DWORD n)
+{
+    const char* p = (const char*)n;
+    _mm_prefetch(p + 0x000, _MM_HINT_T0);
+    _mm_prefetch(p + 0x040, _MM_HINT_T0);
+    _mm_prefetch(p + 0x100, _MM_HINT_T0);
+    _mm_prefetch(p + 0x140, _MM_HINT_T0);
+    _mm_prefetch(p + 0x1C0, _MM_HINT_T0);
+    _mm_prefetch(p + 0x200, _MM_HINT_T0);
+    _mm_prefetch(p + 0x240, _MM_HINT_T0);
+}
+
 // v1.7.5: one root of a cached frame. Returns false if this root must be walked in full.
 static bool CachedRoot(DWORD node)
 {
@@ -578,19 +600,16 @@ static bool CachedRoot(DWORD node)
     }
     const RootRec& r = g_croots[g_cRootIdx++];
     const DWORD* c = &g_cache[0];
+    const bool pf = g_hasSSE;                                   // prefetch is an SSE instruction
+    if (pf)                                                     // v1.7.6: warm the first few nodes
+        for (DWORD k = r.b; k < r.e && k < r.b + 6; k++) PrefetchNode(c[k]);
     for (DWORD i = r.b; i < r.e; i++) {
-        if (g_hasSSE && i + 4 < r.e) {
-            DWORD pf = c[i + 4];
-            _mm_prefetch((const char*)(pf + 0x1F4), _MM_HINT_T0);
-            _mm_prefetch((const char*)(pf + 0x258), _MM_HINT_T0);
-        }
+        if (pf && i + 6 < r.e) PrefetchNode(c[i + 6]);          // v1.7.6: all lines the work uses
         DWORD n = c[i];
         g_visits++;
         if (!IsActive(n)) continue;
         g_active++;
-        unsigned __int64 t0 = __rdtsc();
-        CallSelf(n);
-        g_selfTicks += __rdtsc() - t0;
+        CallSelf(n);                                            // v1.7.6: no per-node timer here
         if (g_walkDirtyNew) {                                   // a change during the walk: resume in full
             g_cfFallback = true; g_cfResumes++; g_totCfResumes++;
             if (!WalkResume(n, node)) {
@@ -1578,7 +1597,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[160], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 7 point 5 ready. Walk: %s. %s.%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 7 point 6 ready. Walk: %s. %s.%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.");   // v1.7
         Announce(say, g_mode);
@@ -1800,12 +1819,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.7.5 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.7.6 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.7.5 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.7.6 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.7.5 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.7.6 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
