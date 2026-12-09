@@ -235,6 +235,17 @@
 //                    off. Code as 1.9.5; the ini switches the 1.8 profiler back on (Profile=1)
 //                    to see where the remaining ~3.3 ms of per-node work goes now that the key
 //                    search is gone and the key data is prefetched. Tagged "v1.9.6".
+//   1.9.7 2026-12-09 1.9.6 profile (CACHED, 16,816 walk samples at 240 s; walk = 14.5% of all
+//                    samples vs 21.6% in 1.8): X3Perf's cached loop 30% (of which ~11% sit on the
+//                    prefetch instructions themselves and ~5.5% on the active check of the node
+//                    = node not loaded yet), key prefetch function 9% (mostly on its prefetches),
+//                    slerp 15.7%, SceneVisit self 12.9% (cut hash lookup), root filter 4.7%.
+//                    Samples on prefetch instructions mean the CPU's queue of outstanding
+//                    memory requests is full: up to ~25 lines are requested per node. 1.9.7
+//                    makes the prefetch distance (nodes ahead, fixed at 6 since 1.7.6) a setting
+//                    and adds Ctrl+Shift+F2 to cycle it: 6 -> 10 -> 16 -> 3 -> 6 (spoken,
+//                    logged as pf_dist). Profiler back off. Results unchanged at any distance
+//                    (prefetch only loads memory early). Tagged "v1.9.7".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -695,6 +706,7 @@ static bool WalkResume(DWORD n, DWORD root)
 }
 
 // v1.7.6: the cache lines of a node that the per-node work and the pose code use (Ghidra).
+static DWORD g_pfDist = 6;                 // v1.9.7: prefetch distance in nodes (1.7.6-1.9.6: 6)
 static inline void PrefetchNode(DWORD n)
 {
     const char* p = (const char*)n;
@@ -955,14 +967,14 @@ static bool CachedRoot(DWORD node)
     const bool pf = g_hasSSE;                                   // prefetch is an SSE instruction
     const bool pk = pf && g_keyOk && g_keyFast && g_keyPrefetch && g_hints.size() >= r.e;   // v1.9.1
     if (pf)                                                     // v1.7.6: warm the first few nodes
-        for (DWORD k = r.b; k < r.e && k < r.b + 6; k++) {
+        for (DWORD k = r.b; k < r.e && k < r.b + g_pfDist; k++) {   // v1.9.7: distance setting
             PrefetchNode(c[k]);
             if (pk) PrefetchKeys(&g_hints[k]);                  // v1.9.1
         }
     for (DWORD i = r.b; i < r.e; i++) {
-        if (pf && i + 6 < r.e) {
-            PrefetchNode(c[i + 6]);                             // v1.7.6: all lines the work uses
-            if (pk) PrefetchKeys(&g_hints[i + 6]);              // v1.9.1: and its key data
+        if (pf && i + g_pfDist < r.e) {                         // v1.9.7: distance setting
+            PrefetchNode(c[i + g_pfDist]);                      // v1.7.6: all lines the work uses
+            if (pk) PrefetchKeys(&g_hints[i + g_pfDist]);       // v1.9.1: and its key data
         }
         DWORD n = c[i];
         g_visits++;
@@ -1917,7 +1929,7 @@ static void FlushWindow(ULONGLONG now)
     for (int i = 0; i < NUM_CHG; i++) { chgTotal += g_chgCalls[i]; relTot += g_chgRelevant[i]; irrTot += g_chgIrrelevant[i]; }
     Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f,%s,%d,%.0f,%I64u,%I64u,%ld,%I64u,"
                "%d,%lu,%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%lu,%I64u,%I64u,%lu,%lu,%lu,%.3f,%lu,%lu,%.3f,%.3f,%lu,%lu,%lu,%lu,%d,"
-               "%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%ld,%d,%lu,%lu,%lu,%.3f\n",
+               "%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%ld,%d,%lu,%lu,%lu,%.3f,%lu\n",
         secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
         (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
         g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks,
@@ -1938,7 +1950,8 @@ static void FlushWindow(ULONGLONG now)
         LiveNodeCount(),                                                                   // v1.9.2
         g_msOk ? g_msFast : -1, g_msSteps, g_msSkipped,                                    // v1.9.4
         g_tfCalls, (g_tfCalls && g_tscPerMs > 0)
-            ? (double)(((ULONGLONG)g_tfSumHi << 32) | g_tfSumLo) / g_tscPerMs / g_tfCalls : 0.0);   // v1.9.5
+            ? (double)(((ULONGLONG)g_tfSumHi << 32) | g_tfSumLo) / g_tscPerMs / g_tfCalls : 0.0,   // v1.9.5
+        g_pfDist);                                                                         // v1.9.7
     g_tfCalls = 0; g_tfSumLo = g_tfSumHi = 0;
     g_totMsSteps += g_msSteps; g_totMsSkipped += g_msSkipped; g_msSteps = g_msSkipped = 0;
     g_totKsCalls += g_ksCalls; g_totKsHit += g_ksHitSame + g_ksHitNext; g_totKsMiss += g_ksMiss;
@@ -2060,6 +2073,18 @@ static void PollHotkey(ULONGLONG now)
         }
         down4prev = downF4;
     }
+    {                                                            // v1.9.7: prefetch distance
+        static bool down2prev;
+        bool downF2 = mods && (GetAsyncKeyState(VK_F2) & 0x8000);
+        if (downF2 && !down2prev) {
+            FlushWindow(now);
+            g_pfDist = g_pfDist == 6 ? 10 : g_pfDist == 10 ? 16 : g_pfDist == 16 ? 3 : 6;
+            Log(g_log, "# %.1f s: prefetch distance %lu\n", (now - g_startTick) / 1000.0, g_pfDist);
+            char say[48]; _snprintf_s(say, sizeof(say), _TRUNCATE, "Distance %lu", g_pfDist);
+            Announce(say, 11);
+        }
+        down2prev = downF2;
+    }
     if (g_msOk) {                                                // v1.9.4: ms event loop
         static bool down3prev;
         bool downF3 = mods && (GetAsyncKeyState(VK_F3) & 0x8000);
@@ -2101,7 +2126,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 9 point 6 ready. Walk: %s. %s.%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 9 point 7 ready. Walk: %s. %s.%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
@@ -2320,6 +2345,8 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_keyHint         = GetPrivateProfileIntA("X3Perf", "KeyHint", 1, ini);                    // v1.9
     g_keyPrefetch     = GetPrivateProfileIntA("X3Perf", "KeyPrefetch", 1, ini);                // v1.9.1
     g_msFast          = GetPrivateProfileIntA("X3Perf", "MsLoopFast", 1, ini);                 // v1.9.4
+    g_pfDist          = GetPrivateProfileIntA("X3Perf", "PrefetchDistance", 6, ini);           // v1.9.7
+    if (g_pfDist < 1 || g_pfDist > 64) g_pfDist = 6;
     g_keyCompare      = GetPrivateProfileIntA("X3Perf", "KeyCompare", 0, ini);                 // v1.9
     g_mode = ParseMode(modeStr);
     if (g_mode == MODE_REPLACEMENT && !g_allowReplacement) g_mode = MODE_ORIGINAL;
@@ -2337,12 +2364,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.9.6 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.9.7 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.9.6 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.9.7 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.9.6 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.9.7 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -2401,7 +2428,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.9.6 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.9.7 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
@@ -2472,7 +2499,7 @@ static DWORD WINAPI InstallThread(LPVOID)
                "stack_checks,stack_mismatches,projection_frames,projection_pass_ms_avg,parent_mismatches,"
                "cached_frames,walk_ms_cached_avg,walk_ms_full_avg,cached_root_fallbacks,cached_resumes,safety_checks,safety_failures,cache_off,"
                "key_mode,key_compare,key_calls,key_no_hint_slot,key_hit_same,key_hit_next,key_miss,key_cmp_checks,key_cmp_mismatches,"
-               "live_nodes,ms_loop,ms_steps,ms_skipped,tf_calls,tf_ms_avg\n");   // v1.9 / v1.9.2 / v1.9.4 / v1.9.5
+               "live_nodes,ms_loop,ms_steps,ms_skipped,tf_calls,tf_ms_avg,pf_dist\n");   // v1.9 / v1.9.2 / v1.9.4 / v1.9.5 / v1.9.7
     return 0;
 }
 
