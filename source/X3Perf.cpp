@@ -148,6 +148,15 @@
 //                    (Ghidra: +0x00, +0x40, +0x100, +0x140, +0x1C0, +0x200, +0x240). 1.7.6
 //                    prefetches all 7 lines 6 nodes ahead and drops the per-node timer in
 //                    cached frames. Default ini: Mode=CACHED. Tagged "v1.7.6".
+//                    Frozen copy: C:\X3Logs\X3Perf\1.7.6\X3Perf.cpp
+//   1.8  2026-12-09  PROFILING build (game behaviour as 1.7.6). A sampler thread stops the
+//                    game thread ~1,000 times a second for a few microseconds, records where it
+//                    is (instruction address and two return addresses from the EBP chain, read
+//                    only while the thread is stopped, no memory allocation while it is stopped)
+//                    and whether the walk was running. X3Perf-profile.log, every 60 s: the most
+//                    frequent addresses (whole frame and walk only). Purpose: find where the
+//                    remaining per-node work (~3.4 ms, mostly pose code 0x48E4C0) goes.
+//                    Profile=0 in the ini switches it off. Tagged "v1.8".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -184,6 +193,9 @@
 #pragma comment(lib, "ole32.lib")   // v1.5
 #pragma comment(lib, "sapi.lib")    // v1.5: CLSID_SpVoice / IID_ISpVoice
 #pragma comment(lib, "user32.lib")   // v1.2 build fix: GetAsyncKeyState (hotkey)
+#pragma comment(lib, "winmm.lib")    // v1.8: timeBeginPeriod (1 ms sleep resolution for the sampler)
+#include <mmsystem.h>                // v1.8
+#include <algorithm>                 // v1.8
 // v1.2: C4733 warns that VisitSelf writes FS:[0]. That is intended: it rebuilds the
 // game's own SEH frame, and the handler (0x5304D0) lives in X3TC.exe, which is what
 // Windows checks it against, not this DLL.
@@ -1359,6 +1371,75 @@ static void FollowStartSamples(void)            // v1.7.3: right after the walk
     g_ssN = 0;
 }
 
+// ===========================================================================
+// v1.8: sampling profiler (helper thread). While the game thread is suspended the sampler
+// only reads its registers and stack words; counting happens after it has been resumed.
+// ===========================================================================
+static int  g_profile = 1;
+static FILE* g_profLog;
+#define PROF_BITS 16
+#define PROF_SIZE (1u << PROF_BITS)
+struct ProfTab { DWORD key[PROF_SIZE]; DWORD all[PROF_SIZE]; DWORD walk[PROF_SIZE]; DWORD used; };
+static ProfTab g_pEip, g_pRet1, g_pRet2;
+static volatile LONG g_profSamples, g_profWalk, g_profFails;
+static void ProfAdd(ProfTab& t, DWORD k, bool inWalk)
+{
+    if (!k) return;
+    DWORD h = ((k >> 2) * 2654435761u) >> (32 - PROF_BITS);
+    for (DWORD probes = 0; probes < PROF_SIZE; probes++) {
+        if (t.key[h] == k) { t.all[h]++; if (inWalk) t.walk[h]++; return; }
+        if (t.key[h] == 0) {
+            if (t.used > PROF_SIZE * 3 / 4) return;            // full: drop (rare addresses)
+            t.key[h] = k; t.all[h] = 1; t.walk[h] = inWalk ? 1 : 0; t.used++; return;
+        }
+        h = (h + 1) & (PROF_SIZE - 1);
+    }
+}
+static void ProfDump(const char* name, ProfTab& t, double secs)
+{
+    std::vector<DWORD> idx;
+    for (DWORD i = 0; i < PROF_SIZE; i++) if (t.key[i]) idx.push_back(i);
+    std::sort(idx.begin(), idx.end(), [&t](DWORD a, DWORD b) { return t.walk[a] + t.all[a] > t.walk[b] + t.all[b]; });
+    fprintf(g_profLog, "# %.0f s %s: %u distinct addresses\n", secs, name, (unsigned)idx.size());
+    for (size_t i = 0; i < idx.size() && i < 600; i++)
+        fprintf(g_profLog, "%s,%08lX,%lu,%lu\n", name, t.key[idx[i]], t.all[idx[i]], t.walk[idx[i]]);
+    fflush(g_profLog);
+}
+static DWORD WINAPI ProfThread(LPVOID)
+{
+    timeBeginPeriod(1);
+    ULONGLONG lastDump = GetTickCount64();
+    for (;;) {
+        Sleep(1);
+        if (!g_mainThread) continue;
+        bool inWalk = g_inWalk != 0;
+        DWORD eip = 0, r1 = 0, r2 = 0;
+        if (SuspendThread(g_mainThread) == (DWORD)-1) { g_profFails++; continue; }
+        CONTEXT c; c.ContextFlags = CONTEXT_CONTROL;
+        if (GetThreadContext(g_mainThread, &c)) {
+            eip = c.Eip;
+            __try {                                             // EBP chain: two return addresses
+                const DWORD* fp = (const DWORD*)c.Ebp;
+                if (fp) { r1 = fp[1]; const DWORD* fp2 = (const DWORD*)fp[0]; if (fp2) r2 = fp2[1]; }
+            } __except (EXCEPTION_EXECUTE_HANDLER) { r1 = r2 = 0; }
+        }
+        inWalk = inWalk && g_inWalk != 0;
+        ResumeThread(g_mainThread);
+        if (!eip) { g_profFails++; continue; }
+        g_profSamples++; if (inWalk) g_profWalk++;
+        ProfAdd(g_pEip, eip, inWalk); ProfAdd(g_pRet1, r1, inWalk); ProfAdd(g_pRet2, r2, inWalk);
+        ULONGLONG now = GetTickCount64();
+        if (now - lastDump >= 60000 && g_profLog) {
+            lastDump = now;
+            double secs = (now - g_startTick) / 1000.0;
+            fprintf(g_profLog, "# %.0f s: samples %ld, in walk %ld, failed %ld, walk mode %s\n",
+                    secs, g_profSamples, g_profWalk, g_profFails, MODE_NAMES[g_frameMode]);
+            ProfDump("eip", g_pEip, secs); ProfDump("ret1", g_pRet1, secs); ProfDump("ret2", g_pRet2, secs);
+        }
+    }
+    return 0;                                               // not reached (build fix: C4716)
+}
+
 // v1.7.5: what the cached walk (per root) would have done this full frame with the old cache.
 // Returns the index in g_actual of the first uncovered node, or -1 if correct.
 static bool g_simFallback;                       // the cached walk would have switched to full walking
@@ -1597,13 +1678,13 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[160], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 7 point 6 ready. Walk: %s. %s.%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 8 ready. Walk: %s. %s.%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.");   // v1.7
         Announce(say, g_mode);
     }
     PollHotkey(now);
-    if (!g_mainTid && g_writerTrace) {                                          // v1.7.2
+    if (!g_mainTid && (g_writerTrace || g_profile)) {                           // v1.7.2 / v1.8
         g_mainTid = GetCurrentThreadId();
         g_mainThread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT, FALSE, g_mainTid);
     }
@@ -1803,6 +1884,7 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_writerTrace     = GetPrivateProfileIntA("X3Perf", "WriterTrace", 1, ini);                // v1.7.2
     g_allowCache      = GetPrivateProfileIntA("X3Perf", "AllowCache", 0, ini);                 // v1.7.5
     g_safetyEvery     = GetPrivateProfileIntA("X3Perf", "SafetyEvery", 120, ini);              // v1.7.5
+    g_profile         = GetPrivateProfileIntA("X3Perf", "Profile", 1, ini);                    // v1.8
     g_mode = ParseMode(modeStr);
     if (g_mode == MODE_REPLACEMENT && !g_allowReplacement) g_mode = MODE_ORIGINAL;
     if (g_mode == MODE_CACHED && !(g_allowCache && g_allowReplacement)) g_mode = MODE_ORIGINAL;   // v1.7.5
@@ -1819,12 +1901,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.7.6 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.8 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.7.6 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.8 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.7.6 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.8 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -1863,6 +1945,19 @@ static DWORD WINAPI InstallThread(LPVOID)
         HANDLE th = (g_veh && g_dbgEvent) ? CreateThread(NULL, 0, DbgThread, NULL, 0, NULL) : NULL;
         if (th) CloseHandle(th); else { g_writerTrace = 0; Log(g_log, "# writer trace unavailable\n"); }
     } else g_writerTrace = 0;
+
+    // v1.8: sampling profiler
+    if (g_profile) {
+        GetPrivateProfileStringA("X3Perf", "ProfileFile", "X3Perf-profile.log", name, sizeof(name), ini);
+        PathNextToDll(path, sizeof(path), name);
+        g_profLog = _fsopen(path, "a", _SH_DENYWR);
+        if (g_profLog) {
+            fprintf(g_profLog, "# X3Perf 1.8 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+                    st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+            HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
+            if (ph) CloseHandle(ph); else g_profile = 0;
+        } else g_profile = 0;
+    }
 
     // v1.5: speech thread (falls back to beeps if speech is unavailable)
     if (g_voice) {

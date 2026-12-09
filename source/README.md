@@ -1,18 +1,19 @@
-# X3Perf 1.7.6: CACHED with full-node prefetch
+# X3Perf 1.8: profiling build (find where the per-node work goes)
 
-1.7.5 A/B (X01 home sector, standing still): ORIGINAL 4.69 ms walk / 82.9 fps,
-CACHED 4.96 ms / 82.7 fps. The cache was correct (0 safety failures) but not faster:
-the per-node work waits for memory, because the cached walk jumps straight to each node
-and only 2 of its ~7 used cache lines were prefetched (the tree walk touches them on the
-way). 1.7.6 prefetches all 7 lines (offsets from Ghidra) 6 nodes ahead. Nothing else
-changes. Default ini now starts in CACHED (Ctrl+Shift+F7 -> Replacement,
-Ctrl+Shift+F10 from Replacement -> Original).
+Game behaviour as 1.7.6 (starts in CACHED). New: a sampling profiler. About 1,000 times a
+second a helper thread briefly stops the game thread, notes the instruction it is at and
+two return addresses (EBP chain), and whether the walk is running. Nothing is changed in
+the game; the cost is a few microseconds per sample.
 
-Build: `build.bat`. On load: "X 3 Perf 1 point 7 point 6 ready. Walk: Cached ...".
+X3Perf-profile.log, every 60 s (cumulative): the 600 most frequent addresses for
+instruction (eip), caller (ret1) and caller's caller (ret2), with samples for the whole
+frame and for the walk only. These are mapped to game functions with the Ghidra output.
 
-## A/B (same spot, standing still, no SETA)
-Cached 60 s -> F7 (Replacement) + F10 (Original) 60 s -> F10 + F7 (Cached) 60 s ...
-Compare walk_ms_avg and frames per second of the CACHED and ORIGINAL blocks.
+Build: `build.bat` (writes SHA256SUMS.txt). On load: "X 3 Perf 1 point 8 ready. Walk: Cached".
 
-## Overnight
-Leave it in Cached, home sector, SETA on, laptop plugged in. safety_failures must stay 0.
+## Test
+X01 home sector, standing still, no SETA:
+1. 5 minutes in Cached (the case we want to speed up).
+2. Optional: 3 minutes in Original (Ctrl+Shift+F7, then Ctrl+Shift+F10) for comparison.
+Then quit; I'll read the profile.
+Profile=0 in the ini switches the sampler off.
