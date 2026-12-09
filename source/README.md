@@ -1,21 +1,31 @@
-# X3Perf 1.8.1: cheaper root check in the cached walk
+# X3Perf 1.9: keyframe search hints
 
-Game behaviour as 1.8 / 1.7.6 (starts in CACHED, profiler on).
+Game behaviour as 1.8.1 (starts in CACHED, profiler on), plus a faster keyframe search.
 
-The 1.8 profile showed 17.8% of the cached walk was X3Perf's own lookup of every root the
-game visits in the 2.3 MB relevant-node table (most roots are idle, and almost every lookup
-missed the CPU cache). 1.8.1:
-- the next expected cached root is recognised by a direct compare, with no lookup;
-- any other root is checked first in a 128 KB bit filter (fits in L2); only a filter hit
-  does the full lookup.
-The answers are identical to 1.8, so nothing the game sees changes. The cache log has a new
-line "root check (v1.8.1)" with the counts (filter skips, hits, false hits).
+ScenePose (the per-node animation code) calls the game's keyframe search (0x497390) three
+times per animated node per frame. It binary-searches the node's key list for the key just
+before the current time; each step touches a different 80-byte key, so each step tends to
+miss the CPU cache. In the 1.8 profile this was 15.8% of the cached walk.
 
-Build: `build.bat` (writes SHA256SUMS.txt). On load: "X 3 Perf 1 point 8 point 1 ready. Walk: Cached".
+1.9 redirects those three calls. In CACHED frames each cached node has a small hint slot
+(kept in the same order as the cached list) holding last frame's key index for each
+channel. The hint, or the next key, is used only if it passes the test that defines the
+correct answer (key time <= now < next key time); otherwise the game's own search runs.
+Non-cached frames always use the game's search.
 
-## Test (same as the 1.7.6 / 1.8 A/B)
-X01 home sector, standing still, no SETA:
-1. 5 minutes in Cached.
-2. 3 minutes in Original (Ctrl+Shift+F7, then Ctrl+Shift+F10).
-3. Back to Cached (Ctrl+Shift+F7) for 3 minutes.
-Then quit. Compare: 1.8 Cached walk ~3.8 ms (1.7.6: 3.77-3.96 ms).
+The game's keys should always be in time order; if they are, the answer is identical.
+KeyCompare checks that by running both searches and counting any difference
+(KEY-MISMATCH lines in X3Perf-cache.log; the game gets its own answer while compare is on).
+
+Hotkeys (Fn Lock on): Ctrl+Shift+F6 key search Hint <-> Original,
+Ctrl+Shift+F5 key compare on/off. Other keys as before.
+
+Build: `build.bat` (writes SHA256SUMS.txt).
+On load: "X 3 Perf 1 point 9 ready. Walk: Cached. ... Keys: Hint, compare on."
+
+## Test (X01 home sector, standing still, no SETA)
+1. 4 minutes as loaded (Hint + compare): correctness check.
+2. Ctrl+Shift+F5 ("Key compare off"): 5 minutes Hint.
+3. Ctrl+Shift+F6 ("Keys: Original"): 5 minutes.
+4. Ctrl+Shift+F6 ("Keys: Hint"): 5 minutes.
+Then quit. Walk stays Cached throughout.

@@ -165,6 +165,20 @@
 //                    "certainly not relevant" for almost all idle roots; only filter hits do
 //                    the full lookup. Same answers as 1.8, so same game behaviour. Profiler
 //                    stays on to measure the change. Tagged "v1.8.1".
+//   1.9  2026-12-09  Keyframe search (0x497390, 15.8% of the cached walk in the 1.8 profile).
+//                    ScenePose calls it 3 times per node (channels: position 0x48E5D4, rotation
+//                    0x48E798, third channel 0x48E9A0) to find the key i with key[i].time <= t <
+//                    key[i+1].time by binary search over 0x50-byte keys (a cache miss per probe).
+//                    1.9 redirects those 3 calls. In CACHED frames each cached node has a hint
+//                    slot (parallel to the cache list, so it is read in order) holding the key
+//                    array and index found last time per channel. The hint i (or i+1, as time
+//                    moves on) is used only if it passes the bracket test that defines the
+//                    answer: key[i].time < t < key[i+1].time, or i = last and t >= key[i].time.
+//                    Otherwise, and in every non-cached frame, the game's own search runs.
+//                    Exact as long as key times never decrease (checked by KeyCompare).
+//                    Ctrl+Shift+F6: key search Hint <-> Original; Ctrl+Shift+F5: key compare
+//                    (runs both, counts differences, the game gets the original answer).
+//                    Tagged "v1.9".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -365,6 +379,8 @@ static FILE* g_cacheLog;                  // v1.7: declared here (used by StackC
 struct RootRec { DWORD root, b, e; bool rel; };
 static std::vector<RootRec> g_frameRoots;  // full frame: every root with work or relevant at cache time
 static std::vector<RootRec> g_croots;      // cache: roots with cached nodes, ranges into g_cache
+struct KeyHint { const int* arr[3]; int idx[3]; int pad[2]; };    // v1.9: 32 bytes, one per cached node
+static std::vector<KeyHint> g_hints;       // v1.9: parallel to g_cache
 static bool  g_diagOn;                     // parent / stack diagnostics (CACHE-COMPARE only)
 static bool  g_frameCached;                // this frame uses the cache
 static bool  g_cfFallback;                 // cached frame switched to full walking
@@ -475,6 +491,7 @@ static void RebuildCache(void)
     for (size_t i = 0; i < g_frameRoots.size(); i++)
         if (g_frameRoots[i].e > g_frameRoots[i].b) g_croots.push_back(g_frameRoots[i]);
     g_cache.swap(g_actual); g_cacheValid = true;
+    if (g_hints.size() < g_cache.size()) g_hints.resize(g_cache.size() + 1024);   // v1.9 (old slots: checked before use)
     RelTable* t = g_rel; g_rel = g_relBuild; g_relBuild = t;
     DWORD* f = g_filt; g_filt = g_filtBuild; g_filtBuild = f;          // v1.8.1
     g_relValid = g_rel->valid;
@@ -630,6 +647,103 @@ static inline void PrefetchNode(DWORD n)
 }
 
 // v1.7.5: one root of a cached frame. Returns false if this root must be walked in full.
+// ---------------------------------------------------------------------------
+// v1.9: keyframe search hints
+// ---------------------------------------------------------------------------
+static const DWORD ADDR_KEYSEARCH = 0x00497390;
+static const DWORD KEY_SITES[3] = { 0x0048E5D4, 0x0048E798, 0x0048E9A0 };   // call 0x497390
+static const BYTE SIG_KEYSEARCH[] = { 0x83,0xC1,0xFF,0x53,0x8B,0x5C,0x24,0x08,0x8D,0x04,0x89,0x56,0xC1,0xE0,0x04,0x33,0xF6 };
+static KeyHint* g_hintCur;                 // slot of the node being worked on (cached frames only)
+static bool  g_keyOk;                      // call sites redirected
+static int   g_keyHint = 1;                // 1 = use hints, 0 = game's search only
+static int   g_keyCompare;                 // 1 = run both, count differences, return the game's
+static DWORD g_ksCalls, g_ksNoSlot, g_ksHitSame, g_ksHitNext, g_ksMiss, g_ksCmp, g_ksCmpBad;   // per window
+static ULONGLONG g_totKsCalls, g_totKsHit, g_totKsMiss, g_totKsCmp, g_totKsCmpBad;
+static int   g_ksDetails;
+
+// The game's own search, called exactly as the game calls it (ECX = count, EDI = time, array on stack).
+__declspec(naked) static int __cdecl OrigKeySearch(int /*n*/, const int* /*keys*/, int /*t*/)
+{
+    __asm {
+        push edi
+        mov  ecx, [esp + 8]
+        mov  eax, [esp + 12]
+        mov  edi, [esp + 16]
+        push eax
+        mov  eax, ADDR_KEYSEARCH
+        call eax
+        add  esp, 4
+        pop  edi
+        ret
+    }
+}
+#define KT(a, i) ((a)[(i) * 20])           // key i's time (keys are 0x50 bytes)
+// Accept index i only if it is the answer by definition (see header). Under non-decreasing key
+// times this is the index the binary search returns.
+static inline bool KeyFits(const int* a, int n, int i, int t)
+{
+    if (i < 0 || i > n - 1) return false;
+    if (i == n - 1) return t >= KT(a, i);
+    return KT(a, i) < t && t < KT(a, i + 1);
+}
+static int __cdecl KeySearchC(int n, const int* a, int t, int ch)
+{
+    g_ksCalls++;
+    KeyHint* h = g_hintCur;
+    if (!h || !g_keyHint) { g_ksNoSlot++; return OrigKeySearch(n, a, t); }
+    int r = -1;
+    if (h->arr[ch] == a) {
+        int i = h->idx[ch];
+        if (KeyFits(a, n, i, t)) { r = i; g_ksHitSame++; }
+        else if (KeyFits(a, n, i + 1, t)) { r = i + 1; g_ksHitNext++; }
+    }
+    if (r < 0) { g_ksMiss++; r = OrigKeySearch(n, a, t); }
+    else if (g_keyCompare) {
+        int o = OrigKeySearch(n, a, t);
+        g_ksCmp++;
+        if (o != r) {
+            g_ksCmpBad++;
+            if (g_ksDetails < 100) {
+                g_ksDetails++;
+                Log(g_cacheLog, "KEY-MISMATCH frame %lu channel %d keys %08lX n %d t %d: hint %d, game %d\n",
+                    g_frameNo, ch, (DWORD)a, n, t, r, o);
+            }
+            r = o;                                                  // the game's answer wins
+        }
+    }
+    h->arr[ch] = a; h->idx[ch] = r;
+    return r;
+}
+#define KEY_STUB(CH) __declspec(naked) static void KeyStub##CH(void) { __asm { \
+    __asm mov eax, [esp + 4] \
+    __asm push CH \
+    __asm push edi \
+    __asm push eax \
+    __asm push ecx \
+    __asm call KeySearchC \
+    __asm add esp, 16 \
+    __asm ret } }
+KEY_STUB(0)
+KEY_STUB(1)
+KEY_STUB(2)
+static void* const KEY_STUBS[3] = { (void*)&KeyStub0, (void*)&KeyStub1, (void*)&KeyStub2 };
+static bool BytesMatch(DWORD addr, const BYTE* sig, size_t n);
+static bool KeySiteMatches(DWORD site)
+{
+    BYTE sig[5]; sig[0] = 0xE8; *(DWORD*)(sig + 1) = ADDR_KEYSEARCH - (site + 5);
+    return BytesMatch(site, sig, 5);
+}
+static bool WriteCall(DWORD site, DWORD target)
+{
+    DWORD old;
+    if (!VirtualProtect((void*)site, 5, PAGE_EXECUTE_READWRITE, &old)) return false;
+    BYTE* p = (BYTE*)site;
+    *(DWORD*)(p + 1) = target - (site + 5);                        // the call opcode stays
+    VirtualProtect((void*)site, 5, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), (void*)site, 5);
+    return true;
+}
+
 static bool CachedRoot(DWORD node)
 {
     // v1.8.1: the next expected cached root is always in the relevant set (its cached nodes
@@ -656,7 +770,9 @@ static bool CachedRoot(DWORD node)
         g_visits++;
         if (!IsActive(n)) continue;
         g_active++;
+        g_hintCur = (i < g_hints.size()) ? &g_hints[i] : 0;     // v1.9
         CallSelf(n);                                            // v1.7.6: no per-node timer here
+        g_hintCur = 0;                                          // v1.9
         if (g_walkDirtyNew) {                                   // a change during the walk: resume in full
             g_cfFallback = true; g_cfResumes++; g_totCfResumes++;
             if (!WalkResume(n, node)) {
@@ -1567,6 +1683,8 @@ static void DumpHooks(double secs)
         g_totCf, g_totCfFallbacks, g_totCfResumes, g_totSafety, g_totSafetyFails, g_cacheBroken ? " (CACHE OFF)" : "");   // v1.7.5
     Log(g_cacheLog, "#   root check (v1.8.1): expected root %I64u, filter says idle %I64u, filter hit %I64u (false hits %I64u)\n",
         g_totRootDirect, g_totFiltSkip, g_totFiltPass, g_totFiltFalse);
+    Log(g_cacheLog, "#   key search (v1.9): calls %I64u, hint used %I64u, searched %I64u, compare checks %I64u, KEY MISMATCHES %I64u\n",
+        g_totKsCalls, g_totKsHit, g_totKsMiss, g_totKsCmp, g_totKsCmpBad);
     Log(g_cacheLog, "#   ListSort: relevant order changed %I64u, unchanged %I64u; StartAnim: new active %I64u (in tree %I64u, not in tree %I64u), "
                     "already cached %I64u, stopped at once %I64u; pending set %lu%s\n",
         g_sortChanged, g_sortSame, g_startNew, g_startInTree, g_startOffTree, g_startCached, g_startStopped,
@@ -1586,7 +1704,8 @@ static void FlushWindow(ULONGLONG now)
     ULONG chgTotal = 0; ULONGLONG relTot = 0, irrTot = 0;                               // v1.6/v1.7
     for (int i = 0; i < NUM_CHG; i++) { chgTotal += g_chgCalls[i]; relTot += g_chgRelevant[i]; irrTot += g_chgIrrelevant[i]; }
     Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f,%s,%d,%.0f,%I64u,%I64u,%ld,%I64u,"
-               "%d,%lu,%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%lu,%I64u,%I64u,%lu,%lu,%lu,%.3f,%lu,%lu,%.3f,%.3f,%lu,%lu,%lu,%lu,%d\n",
+               "%d,%lu,%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%lu,%I64u,%I64u,%lu,%lu,%lu,%.3f,%lu,%lu,%.3f,%.3f,%lu,%lu,%lu,%lu,%d,"
+               "%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu\n",
         secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
         (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
         g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks,
@@ -1601,7 +1720,11 @@ static void FlushWindow(ULONGLONG now)
         (g_projFrames && g_tscPerMs > 0) ? (double)g_projTicks / g_tscPerMs / g_projFrames : 0.0,
         g_cenParentMismatches,                                                           // v1.7.1
         g_cfFrames, g_cfFrames ? g_cfMsSum / g_cfFrames : 0.0, g_fullFrames ? g_fullMsSum / g_fullFrames : 0.0,   // v1.7.5
-        g_cfRootFallbacks, g_cfResumes, g_safetyChecks, g_safetyFails, (int)g_cacheBroken);
+        g_cfRootFallbacks, g_cfResumes, g_safetyChecks, g_safetyFails, (int)g_cacheBroken,
+        g_keyOk ? g_keyHint : -1, g_keyCompare, g_ksCalls, g_ksNoSlot, g_ksHitSame, g_ksHitNext, g_ksMiss, g_ksCmp, g_ksCmpBad);   // v1.9
+    g_totKsCalls += g_ksCalls; g_totKsHit += g_ksHitSame + g_ksHitNext; g_totKsMiss += g_ksMiss;
+    g_totKsCmp += g_ksCmp; g_totKsCmpBad += g_ksCmpBad;
+    g_ksCalls = g_ksNoSlot = g_ksHitSame = g_ksHitNext = g_ksMiss = g_ksCmp = g_ksCmpBad = 0;
     g_cenParentMismatches = 0;
     g_cfFrames = g_cfRootFallbacks = g_cfResumes = g_safetyChecks = g_safetyFails = 0;   // v1.7.5
     g_cfMsSum = g_fullMsSum = 0; g_fullFrames = 0;
@@ -1641,8 +1764,9 @@ static void UpdateTitle(void)
     char t[400], math[40];
     if (g_mathPath == MP_AUTO) _snprintf_s(math, sizeof(math), _TRUNCATE, "AUTO-%s", MP_NAMES[g_mathActive]);
     else _snprintf_s(math, sizeof(math), _TRUNCATE, "%s", MP_NAMES[g_mathPath]);
-    _snprintf_s(t, sizeof(t), _TRUNCATE, "%s [X3Perf: Walk %s | Math %s%s]", g_baseTitle,
-                MODE_NAMES[g_mode], math, g_mathCompareActive ? " (compare)" : "");
+    _snprintf_s(t, sizeof(t), _TRUNCATE, "%s [X3Perf: Walk %s | Math %s%s | Keys %s%s]", g_baseTitle,
+                MODE_NAMES[g_mode], math, g_mathCompareActive ? " (compare)" : "",
+                !g_keyOk ? "off" : g_keyHint ? "Hint" : "Original", g_keyOk && g_keyCompare ? " (compare)" : "");   // v1.9
     SetWindowTextA(g_gameWnd, t);
 }
 
@@ -1686,6 +1810,27 @@ static void PollHotkey(ULONGLONG now)
     if (down2 && !g_hotkey2Down && g_allowReplacement)
         SwitchMode(now, g_mode == MODE_REPLACEMENT ? MODE_ORIGINAL : MODE_REPLACEMENT);
     g_hotkey2Down = down2;
+    if (g_keyOk) {                                               // v1.9: key search
+        static bool down6prev, down5prev;
+        bool down6 = mods && (GetAsyncKeyState(VK_F6) & 0x8000);
+        if (down6 && !down6prev) {
+            FlushWindow(now);
+            g_keyHint = !g_keyHint;
+            Log(g_log, "# %.1f s: key search %s\n", (now - g_startTick) / 1000.0, g_keyHint ? "HINT" : "ORIGINAL");
+            UpdateTitle();
+            Announce(g_keyHint ? "Keys: Hint" : "Keys: Original", 11);
+        }
+        down6prev = down6;
+        bool down5 = mods && (GetAsyncKeyState(VK_F5) & 0x8000);
+        if (down5 && !down5prev) {
+            FlushWindow(now);
+            g_keyCompare = !g_keyCompare;
+            Log(g_log, "# %.1f s: key compare %s\n", (now - g_startTick) / 1000.0, g_keyCompare ? "ON" : "OFF");
+            UpdateTitle();
+            Announce(g_keyCompare ? "Key compare on" : "Key compare off", 11);
+        }
+        down5prev = down5;
+    }
     if (!g_mathOk) return;
     bool down3 = mods && (GetAsyncKeyState(VK_F11) & 0x8000);   // v1.5: cycle math path
     if (down3 && !g_hotkey3Down) {
@@ -1713,11 +1858,13 @@ static void __cdecl Hook_Driver(void)
     if (!labelled) {
         labelled = true;
         UpdateTitle();
-        char say[160], math[64];
+        char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 8 point 1 ready. Walk: %s. %s.%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 9 ready. Walk: %s. %s.%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
-                    (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.");   // v1.7
+                    (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
+                    !g_keyOk ? " Keys: off." : g_keyHint ? (g_keyCompare ? " Keys: Hint, compare on." : " Keys: Hint.")
+                                                         : (g_keyCompare ? " Keys: Original, compare on." : " Keys: Original."));   // v1.9
         Announce(say, g_mode);
     }
     PollHotkey(now);
@@ -1866,6 +2013,9 @@ static bool SuspendOthersSafely(void)
                 if (InRange(c.Eip, ADDR_DRIVER, STEAL_DRIVER) ||
                     InRange(c.Eip, ADDR_VISIT, STEAL_VISIT) ||
                     InRange(c.Eip, ADDR_SLERP, STEAL_SLERP)) { ok = false; break; }   // v1.4/v1.5
+                if (g_keyOk)                                                              // v1.9
+                    for (int k = 0; k < 3 && ok; k++)
+                        if (InRange(c.Eip, KEY_SITES[k], 5)) ok = false;
                 if (g_chgOk)                                                              // v1.6
                     for (int k = 0; k < NUM_CHG && ok; k++)
                         if (InRange(c.Eip, CHG[k].addr, CHG[k].steal)) ok = false;
@@ -1922,6 +2072,8 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_allowCache      = GetPrivateProfileIntA("X3Perf", "AllowCache", 0, ini);                 // v1.7.5
     g_safetyEvery     = GetPrivateProfileIntA("X3Perf", "SafetyEvery", 120, ini);              // v1.7.5
     g_profile         = GetPrivateProfileIntA("X3Perf", "Profile", 1, ini);                    // v1.8
+    g_keyHint         = GetPrivateProfileIntA("X3Perf", "KeyHint", 1, ini);                    // v1.9
+    g_keyCompare      = GetPrivateProfileIntA("X3Perf", "KeyCompare", 0, ini);                 // v1.9
     g_mode = ParseMode(modeStr);
     if (g_mode == MODE_REPLACEMENT && !g_allowReplacement) g_mode = MODE_ORIGINAL;
     if (g_mode == MODE_CACHED && !(g_allowCache && g_allowReplacement)) g_mode = MODE_ORIGINAL;   // v1.7.5
@@ -1938,12 +2090,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.8.1 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.9 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.8.1 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.9 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.8.1 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.9 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -1961,6 +2113,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     if (!g_mathOk) { g_mathActive = MP_X87; Log(g_log, "# math path disabled: bytes at 0x4F2240 differ - slerp not hooked\n"); }
     Log(g_log, "# math path available: x87=1 Exact=1 SSE2=%d AVX=%d; requested %s, running %s\n",
         PathAvailable(MP_SSE2), PathAvailable(MP_AVX), MP_NAMES[g_mathPath], MP_NAMES[g_mathActive]);
+
+    // v1.9: keyframe search call sites (all three or none)
+    g_keyOk = BytesMatch(ADDR_KEYSEARCH, SIG_KEYSEARCH, sizeof(SIG_KEYSEARCH));
+    for (int k = 0; k < 3 && g_keyOk; k++) g_keyOk = KeySiteMatches(KEY_SITES[k]);
+    Log(g_log, "# key search: %s; hints %s, compare %s\n", g_keyOk ? "call sites redirected" : "bytes differ - not hooked",
+        g_keyHint ? "on" : "off", g_keyCompare ? "on" : "off");
 
     // v1.6: change hooks, all-or-nothing (a partial set would report false "unexplained" changes)
     g_chgOk = g_census != 0;
@@ -1989,7 +2147,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.8.1 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.9 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
@@ -2041,6 +2199,8 @@ static DWORD WINAPI InstallThread(LPVOID)
     }
     for (int i = 0; ok && g_chgOk && i < NUM_CHG; i++)                         // v1.6
         ok = WriteJump(CHG[i].addr, CHG[i].steal, (DWORD)CHG[i].stub);
+    for (int k = 0; ok && g_keyOk && k < 3; k++)                               // v1.9
+        ok = WriteCall(KEY_SITES[k], (DWORD)KEY_STUBS[k]);
     ResumeAll();
 
     if (!ok) { Log(g_log, "# ERROR: patch write failed\n"); return 0; }
@@ -2053,7 +2213,8 @@ static DWORD WINAPI InstallThread(LPVOID)
                "census,census_frames,cache_usable_frames,rebuild_frames,resume_frames,uncovered_frames,census_skipped,"
                "cache_size_avg,active_list_avg,change_hook_calls,relevant_calls,not_relevant_calls,"
                "stack_checks,stack_mismatches,projection_frames,projection_pass_ms_avg,parent_mismatches,"
-               "cached_frames,walk_ms_cached_avg,walk_ms_full_avg,cached_root_fallbacks,cached_resumes,safety_checks,safety_failures,cache_off\n");
+               "cached_frames,walk_ms_cached_avg,walk_ms_full_avg,cached_root_fallbacks,cached_resumes,safety_checks,safety_failures,cache_off,"
+               "key_hint,key_compare,key_calls,key_no_hint_slot,key_hit_same,key_hit_next,key_miss,key_cmp_checks,key_cmp_mismatches\n");   // v1.9
     return 0;
 }
 
