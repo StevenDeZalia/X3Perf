@@ -206,6 +206,18 @@
 //                    defaults change: the profiler is off (Profile=0 in the ini; the 1.8 sampler
 //                    thread no longer runs) and the default for a missing Profile key is 0.
 //                    All A/B hotkeys and the safety net stay. Tagged "v1.9.3".
+//   1.9.4 2026-12-09 Millisecond event loop. For an animated node whose track has notes
+//                    ([rec+0x44] count, [rec+0x48] array), the per-node work steps i through
+//                    every game millisecond of the frame (0x48FC60-0x48FD51) only to act when
+//                    i % 33 == 1 (script CutEvent("frame", i/33+1) if [node+0x1F0] is set).
+//                    1.9.4 replaces the loop's increment (add ebx,1 / cmp ebx,[esp+10h] / jl,
+//                    13 bytes at 0x48FD45) with a jump to the next i where i % 33 == 1: the
+//                    same calls, in the same order, with the same values (checked offline
+//                    against the loop for every start in [-200,400) and length up to 300).
+//                    Ctrl+Shift+F3: loop Fast <-> Original (Original = the same increment as
+//                    the game). Log columns ms_loop, ms_steps, ms_skipped. The loop is listed
+//                    as unbuilt lever in the x3-mod notes (AP); confirmed in TC by our own
+//                    disassembly (RELATED.md). Tagged "v1.9.4".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -778,6 +790,61 @@ KEY_STUB(0)
 KEY_STUB(1)
 KEY_STUB(2)
 static void* const KEY_STUBS[3] = { (void*)&KeyStub0, (void*)&KeyStub1, (void*)&KeyStub2 };
+
+// v1.9.4: millisecond event loop increment (see header)
+static const DWORD ADDR_MSINC = 0x0048FD45;
+static const int   STEAL_MSINC = 13;
+static const BYTE  SIG_MSINC[13] = { 0x83,0xC3,0x01, 0x3B,0x5C,0x24,0x10, 0x0F,0x8C,0x0E,0xFF,0xFF,0xFF };
+static DWORD g_msLoopTop = 0x0048FC60, g_msLoopExit = 0x0048FD52;
+static bool  g_msOk;
+static int   g_msFast = 1;
+static DWORD g_msSteps, g_msSkipped;      // per window: increments taken, milliseconds skipped
+static ULONGLONG g_totMsSteps, g_totMsSkipped;
+__declspec(naked) static void Hook_MsInc(void)
+{
+    __asm {
+        cmp  g_msFast, 0
+        je   orig
+        lea  eax, [ebx + 1]                 // j = i + 1
+        cmp  eax, 1
+        jg   calc
+        mov  eax, 1                         // no i <= 0 has i % 33 == 1: next is 1
+        jmp  have
+    calc:
+        push ecx
+        push eax
+        dec  eax                            // j - 1 > 0
+        xor  edx, edx
+        mov  ecx, 33
+        div  ecx                            // edx = (j - 1) % 33
+        pop  eax
+        pop  ecx
+        test edx, edx
+        jz   have
+        add  eax, 33
+        sub  eax, edx                       // next j with j % 33 == 1
+    have:
+        mov  edx, eax
+        sub  edx, ebx
+        dec  edx
+        add  g_msSkipped, edx
+        inc  g_msSteps
+        cmp  eax, [esp + 0x10]              // the loop's end, read as the game reads it
+        jge  done
+        mov  ebx, eax
+        jmp  dword ptr [g_msLoopTop]
+    done:
+        jmp  dword ptr [g_msLoopExit]       // 0x48FD52 reloads EBX and EDI
+    orig:
+        inc  g_msSteps
+        add  ebx, 1
+        cmp  ebx, [esp + 0x10]
+        jl   top
+        jmp  dword ptr [g_msLoopExit]
+    top:
+        jmp  dword ptr [g_msLoopTop]
+    }
+}
 static inline void PrefetchKeys(const KeyHint* h)
 {
     if (!h->rec) return;
@@ -1759,6 +1826,7 @@ static void DumpHooks(double secs)
         g_totRootDirect, g_totFiltSkip, g_totFiltPass, g_totFiltFalse);
     Log(g_cacheLog, "#   key search (v1.9): calls %I64u, hint used %I64u, searched %I64u, compare checks %I64u, KEY MISMATCHES %I64u\n",
         g_totKsCalls, g_totKsHit, g_totKsMiss, g_totKsCmp, g_totKsCmpBad);
+    Log(g_cacheLog, "#   ms event loop (v1.9.4): increments %I64u, milliseconds skipped %I64u\n", g_totMsSteps, g_totMsSkipped);
     Log(g_cacheLog, "#   ListSort: relevant order changed %I64u, unchanged %I64u; StartAnim: new active %I64u (in tree %I64u, not in tree %I64u), "
                     "already cached %I64u, stopped at once %I64u; pending set %lu%s\n",
         g_sortChanged, g_sortSame, g_startNew, g_startInTree, g_startOffTree, g_startCached, g_startStopped,
@@ -1792,7 +1860,7 @@ static void FlushWindow(ULONGLONG now)
     for (int i = 0; i < NUM_CHG; i++) { chgTotal += g_chgCalls[i]; relTot += g_chgRelevant[i]; irrTot += g_chgIrrelevant[i]; }
     Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f,%s,%d,%.0f,%I64u,%I64u,%ld,%I64u,"
                "%d,%lu,%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%lu,%I64u,%I64u,%lu,%lu,%lu,%.3f,%lu,%lu,%.3f,%.3f,%lu,%lu,%lu,%lu,%d,"
-               "%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%ld\n",
+               "%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%ld,%d,%lu,%lu\n",
         secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
         (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
         g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks,
@@ -1810,7 +1878,9 @@ static void FlushWindow(ULONGLONG now)
         g_cfRootFallbacks, g_cfResumes, g_safetyChecks, g_safetyFails, (int)g_cacheBroken,
         g_keyOk ? g_keyFast * (1 + 2 * g_keyHint + 4 * g_keyPrefetch) : -1, g_keyCompare,   // v1.9.1: 0 Original, 1+2 hint+4 prefetch
         g_ksCalls, g_ksNoSlot, g_ksHitSame, g_ksHitNext, g_ksMiss, g_ksCmp, g_ksCmpBad,   // v1.9
-        LiveNodeCount());                                                                  // v1.9.2
+        LiveNodeCount(),                                                                   // v1.9.2
+        g_msOk ? g_msFast : -1, g_msSteps, g_msSkipped);                                   // v1.9.4
+    g_totMsSteps += g_msSteps; g_totMsSkipped += g_msSkipped; g_msSteps = g_msSkipped = 0;
     g_totKsCalls += g_ksCalls; g_totKsHit += g_ksHitSame + g_ksHitNext; g_totKsMiss += g_ksMiss;
     g_totKsCmp += g_ksCmp; g_totKsCmpBad += g_ksCmpBad;
     g_ksCalls = g_ksNoSlot = g_ksHitSame = g_ksHitNext = g_ksMiss = g_ksCmp = g_ksCmpBad = 0;
@@ -1930,6 +2000,18 @@ static void PollHotkey(ULONGLONG now)
         }
         down4prev = downF4;
     }
+    if (g_msOk) {                                                // v1.9.4: ms event loop
+        static bool down3prev;
+        bool downF3 = mods && (GetAsyncKeyState(VK_F3) & 0x8000);
+        if (downF3 && !down3prev) {
+            FlushWindow(now);
+            g_msFast = !g_msFast;
+            Log(g_log, "# %.1f s: ms loop %s\n", (now - g_startTick) / 1000.0, g_msFast ? "FAST" : "ORIGINAL");
+            UpdateTitle();
+            Announce(g_msFast ? "Loop: Fast" : "Loop: Original", 11);
+        }
+        down3prev = downF3;
+    }
     if (!g_mathOk) return;
     bool down3 = mods && (GetAsyncKeyState(VK_F11) & 0x8000);   // v1.5: cycle math path
     if (down3 && !g_hotkey3Down) {
@@ -1959,11 +2041,12 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 9 point 3 ready. Walk: %s. %s.%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 9 point 4 ready. Walk: %s. %s.%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
-                                                         : (g_keyCompare ? " Keys: Original, compare on." : " Keys: Original."));   // v1.9
+                                                         : (g_keyCompare ? " Keys: Original, compare on." : " Keys: Original."),   // v1.9
+                    !g_msOk ? " Loop: off." : g_msFast ? " Loop: Fast." : " Loop: Original.");   // v1.9.4
         Announce(say, g_mode);
     }
     PollHotkey(now);
@@ -2115,6 +2198,7 @@ static bool SuspendOthersSafely(void)
                 if (g_keyOk)                                                              // v1.9
                     for (int k = 0; k < 3 && ok; k++)
                         if (InRange(c.Eip, KEY_SITES[k], 5)) ok = false;
+                if (g_msOk && InRange(c.Eip, ADDR_MSINC, STEAL_MSINC)) ok = false;        // v1.9.4
                 if (g_chgOk)                                                              // v1.6
                     for (int k = 0; k < NUM_CHG && ok; k++)
                         if (InRange(c.Eip, CHG[k].addr, CHG[k].steal)) ok = false;
@@ -2174,6 +2258,7 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_keyFast         = GetPrivateProfileIntA("X3Perf", "KeyFast", 1, ini);                    // v1.9.1
     g_keyHint         = GetPrivateProfileIntA("X3Perf", "KeyHint", 1, ini);                    // v1.9
     g_keyPrefetch     = GetPrivateProfileIntA("X3Perf", "KeyPrefetch", 1, ini);                // v1.9.1
+    g_msFast          = GetPrivateProfileIntA("X3Perf", "MsLoopFast", 1, ini);                 // v1.9.4
     g_keyCompare      = GetPrivateProfileIntA("X3Perf", "KeyCompare", 0, ini);                 // v1.9
     g_mode = ParseMode(modeStr);
     if (g_mode == MODE_REPLACEMENT && !g_allowReplacement) g_mode = MODE_ORIGINAL;
@@ -2191,12 +2276,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.9.3 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.9.4 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.9.3 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.9.4 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.9.3 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.9.4 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -2221,6 +2306,10 @@ static DWORD WINAPI InstallThread(LPVOID)
     Log(g_log, "# key search: %s; start %s; Fast = hint %s + prefetch %s; compare %s\n",
         g_keyOk ? "call sites redirected" : "bytes differ - not hooked", g_keyFast ? "FAST" : "ORIGINAL",
         g_keyHint ? "on" : "off", g_keyPrefetch ? "on" : "off", g_keyCompare ? "on" : "off");   // v1.9.1
+
+    g_msOk = BytesMatch(ADDR_MSINC, SIG_MSINC, sizeof(SIG_MSINC));                         // v1.9.4
+    Log(g_log, "# ms event loop: %s; start %s\n", g_msOk ? "increment hooked" : "bytes differ - not hooked",
+        g_msFast ? "FAST" : "ORIGINAL");
 
     // v1.6: change hooks, all-or-nothing (a partial set would report false "unexplained" changes)
     g_chgOk = g_census != 0;
@@ -2249,7 +2338,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.9.3 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.9.4 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
@@ -2303,6 +2392,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         ok = WriteJump(CHG[i].addr, CHG[i].steal, (DWORD)CHG[i].stub);
     for (int k = 0; ok && g_keyOk && k < 3; k++)                               // v1.9
         ok = WriteCall(KEY_SITES[k], (DWORD)KEY_STUBS[k]);
+    if (ok && g_msOk) ok = WriteJump(ADDR_MSINC, STEAL_MSINC, (DWORD)&Hook_MsInc);   // v1.9.4
     ResumeAll();
 
     if (!ok) { Log(g_log, "# ERROR: patch write failed\n"); return 0; }
@@ -2317,7 +2407,7 @@ static DWORD WINAPI InstallThread(LPVOID)
                "stack_checks,stack_mismatches,projection_frames,projection_pass_ms_avg,parent_mismatches,"
                "cached_frames,walk_ms_cached_avg,walk_ms_full_avg,cached_root_fallbacks,cached_resumes,safety_checks,safety_failures,cache_off,"
                "key_mode,key_compare,key_calls,key_no_hint_slot,key_hit_same,key_hit_next,key_miss,key_cmp_checks,key_cmp_mismatches,"
-               "live_nodes\n");   // v1.9 / v1.9.2
+               "live_nodes,ms_loop,ms_steps,ms_skipped\n");   // v1.9 / v1.9.2 / v1.9.4
     return 0;
 }
 

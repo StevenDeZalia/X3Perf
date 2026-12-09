@@ -1,23 +1,23 @@
-# X3Perf 1.9.3: consolidated build (normal play and long runs)
+# X3Perf 1.9.4: millisecond event loop shortcut
 
-Same code as 1.9.2; defaults for everyday use:
-- Walk: Cached (the cached node list with the safety net: every 120th frame a checked
-  full walk; any failure switches the cache off for the session and says "Cache off").
-- Keys: Fast = key hint + key data prefetch (1.9.1 / 1.9.2: about -0.45 ms together).
-- Rotation maths: Auto (AVX on this CPU).
-- Profiler: off (Profile=0).
+1.9.3 (Cached walk, Keys: Fast) plus one exact change in the game's per-node work.
 
-Results so far (X01 home sector, standing still): walk 4.95 ms unmodified -> ~3.4 ms;
-about 85 -> 96 fps.
+For an animated node whose animation track carries notes, the game loops over every game
+millisecond since the node's last update, only to act on every 33rd one (i % 33 == 1: a
+script "CutEvent" frame call if the node has a script object). At ~95 fps that is ~11 steps
+per such node per frame; under SETA (10x) about 110. 1.9.4 jumps straight to the next
+millisecond the game acts on. Same calls, same order, same values (checked offline against
+the game's loop for every start from -200 to 399 and every length up to 300: identical).
 
-Hotkeys (Fn Lock on), all as before:
-- Ctrl+Shift+F7 Cached <-> Replacement; Ctrl+Shift+F10 Original <-> Replacement; F9 cycles.
-- Ctrl+Shift+F6 Keys Fast <-> Original; Ctrl+Shift+F4 hint on/off; Ctrl+Shift+F5 key compare.
-- Ctrl+Shift+F11 maths path; Ctrl+Shift+F8 maths compare.
+Hotkey (Fn Lock on): Ctrl+Shift+F3 "Loop: Fast" <-> "Loop: Original" (Original = the game's own
+increment). Other hotkeys as 1.9.3. Log: last three columns ms_loop (1 Fast, 0 Original),
+ms_steps (loop increments taken per second), ms_skipped (milliseconds skipped per second).
 
 Build: `build.bat` (writes SHA256SUMS.txt).
-On load: "X 3 Perf 1 point 9 point 3 ready. Walk: Cached. ... Keys: Fast. Hint on."
+On load: "X 3 Perf 1 point 9 point 4 ready. Walk: Cached. ... Keys: Fast. Hint on. Loop: Fast."
 
-## Overnight run
-X01, home sector, SETA on, as the 1.7.6 overnight. The log's last column (live_nodes) shows
-whether the engine's node count creeps up over hours.
+## Test (X01 home sector; walk Cached, keys Fast throughout)
+1. 5 minutes standing still, no SETA (Loop: Fast).
+2. Ctrl+Shift+F3 ("Loop: Original"): 5 minutes.
+3. SETA on: 3 minutes, then Ctrl+Shift+F3 ("Loop: Fast"): 3 minutes.
+4. SETA off. Then this build can stay running overnight (SETA on, as before).

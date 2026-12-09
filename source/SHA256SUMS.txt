@@ -1,15 +1,18 @@
-# X3Perf 1.9.3 - SHA-256 of the files in C:\X3Logs\X3Perf\1.9.3\ (written by build.bat Wed 12/09/2026 13:47:04.62)
-# Check with: ..\verify.bat 1.9.3
-b17e2573fff6abd408adcc13bc77b3ffba0a25ac28b98cae9bbed389464b16b9  build.bat
-1c926a302b8e65d0ad41bafa540d0f72d8f7d966d1df364a32915eebd3d7bf30  README.md
+# X3Perf 1.9.4 - SHA-256 of the files in C:\X3Logs\X3Perf\1.9.4\ (written by build.bat Wed 12/09/2026 13:50:41.07)
+# Check with: ..\verify.bat 1.9.4
+168a5c76e62b2b05bdbe518b2dd7026cfb321a0a74aef2dc37cab6bcb742e490  build.bat
+dbe268bc2838ab1d194c5a3862e274647e6294ae1fc7f1416c5506239638f32a  README.md
 0ffa43f0ee9bc03cddef451b9e4b6a685715717aab28e8f3194646675ba883ea  Slerp.h
 fc3f9bde43010bea3a6b18bf7f82c7bc46a9ffca831bab8b1b65cdfd40747a4e  SlerpAVX.cpp
 f12dd54647ed77b05804b4dfb89029b284d165b1e6c84118d76a15af60a179a7  SlerpFast.inl
 db76e878fd80c605d4b80d4e80456bc951f9b1643ed4f45fb56ee393e02816aa  SlerpPort.cpp
 05f61341c4ff7b91c774dbc9fa48b141bf34d71e829c18e001ec0978c304eef1  SlerpSSE2.cpp
-b56680c4472ddd3d39bac07b00293162e5cbca91a40f6cf9c6e288beb011a5a3  X3Perf.cpp
-6f22fa3552cd72784f06349fbc896612700bd2cd964c33f169a0a0014a1c95fa  X3Perf.dll
-7987eb2758860f110decb996e2e8ec3ef34852d62dbe82b355c4c1715e7df136  X3Perf.ini
+cb29c79653ce8dc4fe3c09d82f0dbd79d6a5eb64240365fcd22e448d9d3d92d8  X3Perf.cpp
+4a368455ab8aa474ce70bb383c8486f7e9511fa2c154b2bde8082e910865b938  X3Perf.dll
+bc78865859a2a9545396b7f82c49b6918a3583efb178fa3dbec69133ea2df274  X3Perf.ini
 d6a487777d9ba4c0dc345750b92a5c976bdee9c7cc85ed7eea41b483a47a2457  X3PerfInject.cpp
-28425a6390439989e1e05ba8f841175ce9a2bd8b9898be6795f3521ef80d3a6a  X3PerfInject.exe
-# Sealed 2026-12-09: built, not run (1.9.4 was run instead).
+15be1c5b56bec5373dbcd3e4a389047fe261eab8065e402dbdd36ede724de23c  X3PerfInject.exe
+# Sealed 2026-12-09 after testing: final logs added below.
+ed61aa35ee9e6450a691931d9759c6848301f7430c681672175c1aa523d19ebd  X3Perf-cache.log
+628443856d3a582de28d5be21b8f0e6339f0ff2149120d89581180d92abcd292  X3Perf-compare.log
+8618f8d8d6c0f24a13df5760950216bfddb4a4e64a0a66305e2342bb8f968936  X3Perf.log
