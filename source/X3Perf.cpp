@@ -157,6 +157,14 @@
 //                    frequent addresses (whole frame and walk only). Purpose: find where the
 //                    remaining per-node work (~3.4 ms, mostly pose code 0x48E4C0) goes.
 //                    Profile=0 in the ini switches it off. Tagged "v1.8".
+//   1.8.1 2026-12-09 1.8 profile (CACHED, 99,219 walk samples): 17.8% of walk time was our
+//                    own relevant-set lookup for every root the driver visits (most roots are
+//                    idle; each lookup misses the CPU cache in the 2.3 MB table). 1.8.1: (a) if
+//                    the root is the next expected cached root, no lookup at all (it is always
+//                    in the set); (b) otherwise a 128 KB bit filter, built with the set, answers
+//                    "certainly not relevant" for almost all idle roots; only filter hits do
+//                    the full lookup. Same answers as 1.8, so same game behaviour. Profiler
+//                    stays on to measure the change. Tagged "v1.8.1".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -407,16 +415,34 @@ static bool RelInsert(RelTable* t, DWORD k, BYTE f)     // true if new
         h = (h + 1) & (REL_SIZE - 1);
     }
 }
-static void RelStartBuild(void) { g_relBuild->curGen++; g_relBuild->count = 0; g_relBuild->valid = true; }
+// v1.8.1: bit filter over the relevant set (one bit per key, 2^20 bits = 128 KB, fits the L2
+// cache). Bit clear = key certainly not in the set; bit set = maybe, do the real lookup.
+// Double-buffered and swapped together with g_rel / g_relBuild.
+#define FILT_BITS 20
+#define FILT_WORDS (1u << (FILT_BITS - 5))
+static DWORD g_filtA[FILT_WORDS], g_filtB[FILT_WORDS];
+static DWORD* g_filt = g_filtA;            // matches g_rel
+static DWORD* g_filtBuild = g_filtB;       // matches g_relBuild
+static ULONGLONG g_totFiltSkip, g_totFiltPass, g_totFiltFalse, g_totRootDirect;   // v1.8.1 counters
+static inline DWORD FiltHash(DWORD k) { return ((k >> 3) * 0x85EBCA6Bu) >> (32 - FILT_BITS); }
+static inline void FiltSet(DWORD* f, DWORD k) { DWORD h = FiltHash(k); f[h >> 5] |= 1u << (h & 31); }
+static inline bool FiltMaybe(DWORD k) { DWORD h = FiltHash(k); return ((g_filt[h >> 5] >> (h & 31)) & 1) != 0; }
+static void RelStartBuild(void)
+{
+    g_relBuild->curGen++; g_relBuild->count = 0; g_relBuild->valid = true;
+    memset(g_filtBuild, 0, sizeof(g_filtA));                          // v1.8.1
+}
 // Called by the walker for an active node n whose frame is g_stack[sp-1]: n and every node
 // below it on the stack (its ancestors) become relevant.
 static void RelAddActive(DWORD n, int sp)
 {
     RelTable* t = g_relBuild;
     if (!t->valid) return;
-    RelInsert(t, n, 1);
-    for (int j = sp - 2; j >= 0; j--)
+    RelInsert(t, n, 1); FiltSet(g_filtBuild, n);                       // v1.8.1: filter too
+    for (int j = sp - 2; j >= 0; j--) {
         if (!RelInsert(t, g_stack[j].node, 2)) break;   // already there: so are its ancestors
+        FiltSet(g_filtBuild, g_stack[j].node);
+    }
     if (t->count > REL_SIZE / 2) { t->valid = false; g_relOverflows++; }
 }
 // v1.7.3: "tree" set = every node the last full walk visited (double-buffered like above)
@@ -450,6 +476,7 @@ static void RebuildCache(void)
         if (g_frameRoots[i].e > g_frameRoots[i].b) g_croots.push_back(g_frameRoots[i]);
     g_cache.swap(g_actual); g_cacheValid = true;
     RelTable* t = g_rel; g_rel = g_relBuild; g_relBuild = t;
+    DWORD* f = g_filt; g_filt = g_filtBuild; g_filtBuild = f;          // v1.8.1
     g_relValid = g_rel->valid;
     PendPrune();                                                       // v1.7.5
 }
@@ -605,7 +632,15 @@ static inline void PrefetchNode(DWORD n)
 // v1.7.5: one root of a cached frame. Returns false if this root must be walked in full.
 static bool CachedRoot(DWORD node)
 {
-    if (!RelLookup(node)) return true;                          // no cached nodes under it: all idle
+    // v1.8.1: the next expected cached root is always in the relevant set (its cached nodes
+    // and their ancestors were added by the same walk), so it needs no lookup. Any other root:
+    // filter first, real lookup only on a filter hit. Same result as 1.8's RelLookup(node).
+    if (g_cRootIdx < g_croots.size() && g_croots[g_cRootIdx].root == node) g_totRootDirect++;
+    else {
+        if (!FiltMaybe(node)) { g_totFiltSkip++; return true; }     // certainly not relevant: all idle
+        g_totFiltPass++;
+        if (!RelLookup(node)) { g_totFiltFalse++; return true; }    // filter false positive
+    }
     if (g_cRootIdx >= g_croots.size() || g_croots[g_cRootIdx].root != node) {
         g_cfFallback = true; g_cfRootFallbacks++; g_totCfFallbacks++;   // root order changed
         return false;
@@ -1530,6 +1565,8 @@ static void DumpHooks(double secs)
         g_totParentMismatches, g_relOverflows, (unsigned)g_pendList.size());
     Log(g_cacheLog, "#   CACHED: frames %I64u, root-order fallbacks %I64u, resumes %I64u, safety checks %I64u, SAFETY FAILURES %I64u%s\n",
         g_totCf, g_totCfFallbacks, g_totCfResumes, g_totSafety, g_totSafetyFails, g_cacheBroken ? " (CACHE OFF)" : "");   // v1.7.5
+    Log(g_cacheLog, "#   root check (v1.8.1): expected root %I64u, filter says idle %I64u, filter hit %I64u (false hits %I64u)\n",
+        g_totRootDirect, g_totFiltSkip, g_totFiltPass, g_totFiltFalse);
     Log(g_cacheLog, "#   ListSort: relevant order changed %I64u, unchanged %I64u; StartAnim: new active %I64u (in tree %I64u, not in tree %I64u), "
                     "already cached %I64u, stopped at once %I64u; pending set %lu%s\n",
         g_sortChanged, g_sortSame, g_startNew, g_startInTree, g_startOffTree, g_startCached, g_startStopped,
@@ -1678,7 +1715,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[160], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 8 ready. Walk: %s. %s.%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 8 point 1 ready. Walk: %s. %s.%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.");   // v1.7
         Announce(say, g_mode);
@@ -1901,12 +1938,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.8 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.8.1 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.8 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.8.1 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.8 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.8.1 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -1952,7 +1989,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.8 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.8.1 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;

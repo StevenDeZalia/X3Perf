@@ -1,19 +1,19 @@
-# X3Perf 1.8 - SHA-256 of the files in C:\X3Logs\X3Perf\1.8\ (written by build.bat Wed 12/09/2026  9:55:19.95)
-# Check with: ..\verify.bat 1.8
-fd5eb97d59ac4d1090ad9155e7229fa1e1ff99e59b5d515a6394b11767ab1174  build.bat
-37c17e3ee9f317b667b98c8b8efbbbafa7ec6accc8ab272df34a1ed0338a2265  README.md
+# X3Perf 1.8.1 - SHA-256 of the files in C:\X3Logs\X3Perf\1.8.1\ (written by build.bat Wed 12/09/2026 10:41:40.50)
+# Check with: ..\verify.bat 1.8.1
+cec650ee06bd861ef23fb55544bf489b6b3194740556f125766bbb71b94e823d  build.bat
+36aa5e5a7f43240dd0354f74ee78f2c2cdb65ac6426493ae4cd83b5077629595  README.md
 0ffa43f0ee9bc03cddef451b9e4b6a685715717aab28e8f3194646675ba883ea  Slerp.h
 fc3f9bde43010bea3a6b18bf7f82c7bc46a9ffca831bab8b1b65cdfd40747a4e  SlerpAVX.cpp
 f12dd54647ed77b05804b4dfb89029b284d165b1e6c84118d76a15af60a179a7  SlerpFast.inl
 db76e878fd80c605d4b80d4e80456bc951f9b1643ed4f45fb56ee393e02816aa  SlerpPort.cpp
 05f61341c4ff7b91c774dbc9fa48b141bf34d71e829c18e001ec0978c304eef1  SlerpSSE2.cpp
-0ea674d8451bc2b9761f335e88099693a2b02e7e810c8656d822d8ede4f786e8  X3Perf.cpp
-08600ec80348ec7ad5abc3c1790045e94cfb70ef09b3789b521aaafc7adeebb0  X3Perf.dll
+887282ecb724bb4642c0642ad75991b774170253056d1d604fae92d2ce2665d0  X3Perf.cpp
+6b92299d51c040b7faf93cc4264e9ece336eb6486e809ca2fff0b132c8a3c439  X3Perf.dll
 5053baa367219994f15cd7d5e7674600f9f3f94e19b4d418a3d4fda5680c208b  X3Perf.ini
 d6a487777d9ba4c0dc345750b92a5c976bdee9c7cc85ed7eea41b483a47a2457  X3PerfInject.cpp
-078b163a05414e131628e75523062f9fa2f4affd0c81c59794fa9f0dbe90f351  X3PerfInject.exe
+99d4c2ecfcbf99ec5c57211f50d4cc4a6ad7b29a446a248aba8af69d3aebb929  X3PerfInject.exe
 # Sealed 2026-12-09 after testing: final logs added below.
-1aad7f8654232a39ec133b70d50109bd667c2ef8880eeee7caaeb0aa8e0dfd1e  X3Perf-cache.log
-a503accc42d450a203a5a2a5707227f8e8fdf17516e40d9f8d92ba041b167ac9  X3Perf-compare.log
-93ddd5987b2574305cdea17ae194cd40312fe827577cf1133094fa2e9f361b32  X3Perf-profile.log
-653379a7807ed4d4e1b20e7b24b05b64e9937a82b408e55fc0a3580d7d923ea8  X3Perf.log
+da1bf1ac9a0f0a50cfab3688fb7e4bfc1aec0c6370c0ee7c270b8fd9a51a290b  X3Perf-cache.log
+7503d97d0cbcffc2f354fba97d3fc555664f00a37e9c4414f4d9e20da7de128c  X3Perf-compare.log
+1010eecd9dd2065a19341b8d5210b953dffebc12a28d53c767cddf5ddb262291  X3Perf-profile.log
+49b7cc0f737290a622373c0bde9b1a00be41290b5e0a0471d1ed2bdd457f2657  X3Perf.log
