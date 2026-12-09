@@ -218,6 +218,17 @@
 //                    the game). Log columns ms_loop, ms_steps, ms_skipped. The loop is listed
 //                    as unbuilt lever in the x3-mod notes (AP); confirmed in TC by our own
 //                    disassembly (RELATED.md). Tagged "v1.9.4".
+//   1.9.5 2026-12-09 Measurement only (game behaviour as 1.9.4). 1.9.4 result: the ms event loop
+//                    runs ~135 increments / ~2,600 ms skipped per second in X01: exact but
+//                    negligible. 1.9.5 times the engine's second per-frame pass over the scene
+//                    nodes: in the frame routine, after the lens-flare setup (0x471E30, string
+//                    "Lensflare Scene"), the loop 0x4729B9-0x4729EC calls 0x47C000 (ECX = node)
+//                    for every root node of every scene ([mgr+0x18] list, roots at scene+8,
+//                    except scene [mgr+0x64]); 0x47C000 recurses post-order over all children
+//                    ([node+0xC]) and does work only where [node+0x12C] & 0x800. Two 5-byte
+//                    timestamps: at 0x4729B9 (mov eax,[0x60464C]) and 0x4729EC (mov edx,[eax+18h]
+//                    / cmp [edx],ebx; the flags of that cmp are kept for the je at 0x4729F1).
+//                    Log columns tf_calls, tf_ms_avg. Tagged "v1.9.5".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -800,6 +811,46 @@ static bool  g_msOk;
 static int   g_msFast = 1;
 static DWORD g_msSteps, g_msSkipped;      // per window: increments taken, milliseconds skipped
 static ULONGLONG g_totMsSteps, g_totMsSkipped;
+
+// v1.9.5: timestamps around the transform pass (see header)
+static const DWORD ADDR_TF0 = 0x004729B9, ADDR_TF1 = 0x004729EC;
+static const BYTE  SIG_TF0[5] = { 0xA1,0x4C,0x46,0x60,0x00 };      // mov eax,[0x60464C]
+static const BYTE  SIG_TF1[5] = { 0x8B,0x50,0x18,0x39,0x1A };      // mov edx,[eax+18h] / cmp [edx],ebx
+static DWORD g_tfBack0 = 0x004729BE, g_tfBack1 = 0x004729F1;
+static bool  g_tfOk;
+static DWORD g_tfT0Lo, g_tfT0Hi, g_tfSumLo, g_tfSumHi, g_tfCalls;
+__declspec(naked) static void Hook_Tf0(void)
+{
+    __asm {
+        push edx
+        push eax
+        rdtsc
+        mov  g_tfT0Lo, eax
+        mov  g_tfT0Hi, edx
+        pop  eax
+        pop  edx
+        mov  eax, dword ptr ds:[0x0060464C]   // displaced instruction
+        jmp  dword ptr [g_tfBack0]
+    }
+}
+__declspec(naked) static void Hook_Tf1(void)
+{
+    __asm {
+        push edx
+        push eax
+        rdtsc
+        sub  eax, g_tfT0Lo
+        sbb  edx, g_tfT0Hi
+        add  g_tfSumLo, eax
+        adc  g_tfSumHi, edx
+        inc  g_tfCalls
+        pop  eax
+        pop  edx
+        mov  edx, [eax + 0x18]                 // displaced instructions
+        cmp  [edx], ebx
+        jmp  dword ptr [g_tfBack1]             // flags of the cmp go to the je at 0x4729F1
+    }
+}
 __declspec(naked) static void Hook_MsInc(void)
 {
     __asm {
@@ -1860,7 +1911,7 @@ static void FlushWindow(ULONGLONG now)
     for (int i = 0; i < NUM_CHG; i++) { chgTotal += g_chgCalls[i]; relTot += g_chgRelevant[i]; irrTot += g_chgIrrelevant[i]; }
     Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f,%s,%d,%.0f,%I64u,%I64u,%ld,%I64u,"
                "%d,%lu,%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%lu,%I64u,%I64u,%lu,%lu,%lu,%.3f,%lu,%lu,%.3f,%.3f,%lu,%lu,%lu,%lu,%d,"
-               "%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%ld,%d,%lu,%lu\n",
+               "%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%ld,%d,%lu,%lu,%lu,%.3f\n",
         secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
         (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
         g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks,
@@ -1879,7 +1930,10 @@ static void FlushWindow(ULONGLONG now)
         g_keyOk ? g_keyFast * (1 + 2 * g_keyHint + 4 * g_keyPrefetch) : -1, g_keyCompare,   // v1.9.1: 0 Original, 1+2 hint+4 prefetch
         g_ksCalls, g_ksNoSlot, g_ksHitSame, g_ksHitNext, g_ksMiss, g_ksCmp, g_ksCmpBad,   // v1.9
         LiveNodeCount(),                                                                   // v1.9.2
-        g_msOk ? g_msFast : -1, g_msSteps, g_msSkipped);                                   // v1.9.4
+        g_msOk ? g_msFast : -1, g_msSteps, g_msSkipped,                                    // v1.9.4
+        g_tfCalls, (g_tfCalls && g_tscPerMs > 0)
+            ? (double)(((ULONGLONG)g_tfSumHi << 32) | g_tfSumLo) / g_tscPerMs / g_tfCalls : 0.0);   // v1.9.5
+    g_tfCalls = 0; g_tfSumLo = g_tfSumHi = 0;
     g_totMsSteps += g_msSteps; g_totMsSkipped += g_msSkipped; g_msSteps = g_msSkipped = 0;
     g_totKsCalls += g_ksCalls; g_totKsHit += g_ksHitSame + g_ksHitNext; g_totKsMiss += g_ksMiss;
     g_totKsCmp += g_ksCmp; g_totKsCmpBad += g_ksCmpBad;
@@ -2041,7 +2095,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 9 point 4 ready. Walk: %s. %s.%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 9 point 5 ready. Walk: %s. %s.%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
@@ -2199,6 +2253,7 @@ static bool SuspendOthersSafely(void)
                     for (int k = 0; k < 3 && ok; k++)
                         if (InRange(c.Eip, KEY_SITES[k], 5)) ok = false;
                 if (g_msOk && InRange(c.Eip, ADDR_MSINC, STEAL_MSINC)) ok = false;        // v1.9.4
+                if (g_tfOk && (InRange(c.Eip, ADDR_TF0, 5) || InRange(c.Eip, ADDR_TF1, 5))) ok = false;   // v1.9.5
                 if (g_chgOk)                                                              // v1.6
                     for (int k = 0; k < NUM_CHG && ok; k++)
                         if (InRange(c.Eip, CHG[k].addr, CHG[k].steal)) ok = false;
@@ -2276,12 +2331,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.9.4 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.9.5 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.9.4 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.9.5 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.9.4 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.9.5 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -2308,6 +2363,8 @@ static DWORD WINAPI InstallThread(LPVOID)
         g_keyHint ? "on" : "off", g_keyPrefetch ? "on" : "off", g_keyCompare ? "on" : "off");   // v1.9.1
 
     g_msOk = BytesMatch(ADDR_MSINC, SIG_MSINC, sizeof(SIG_MSINC));                         // v1.9.4
+    g_tfOk = BytesMatch(ADDR_TF0, SIG_TF0, 5) && BytesMatch(ADDR_TF1, SIG_TF1, 5);          // v1.9.5
+    Log(g_log, "# transform pass timing: %s\n", g_tfOk ? "on" : "bytes differ - off");
     Log(g_log, "# ms event loop: %s; start %s\n", g_msOk ? "increment hooked" : "bytes differ - not hooked",
         g_msFast ? "FAST" : "ORIGINAL");
 
@@ -2338,7 +2395,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.9.4 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.9.5 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
@@ -2393,6 +2450,8 @@ static DWORD WINAPI InstallThread(LPVOID)
     for (int k = 0; ok && g_keyOk && k < 3; k++)                               // v1.9
         ok = WriteCall(KEY_SITES[k], (DWORD)KEY_STUBS[k]);
     if (ok && g_msOk) ok = WriteJump(ADDR_MSINC, STEAL_MSINC, (DWORD)&Hook_MsInc);   // v1.9.4
+    if (ok && g_tfOk) ok = WriteJump(ADDR_TF1, 5, (DWORD)&Hook_Tf1);                 // v1.9.5 (end first)
+    if (ok && g_tfOk) ok = WriteJump(ADDR_TF0, 5, (DWORD)&Hook_Tf0);
     ResumeAll();
 
     if (!ok) { Log(g_log, "# ERROR: patch write failed\n"); return 0; }
@@ -2407,7 +2466,7 @@ static DWORD WINAPI InstallThread(LPVOID)
                "stack_checks,stack_mismatches,projection_frames,projection_pass_ms_avg,parent_mismatches,"
                "cached_frames,walk_ms_cached_avg,walk_ms_full_avg,cached_root_fallbacks,cached_resumes,safety_checks,safety_failures,cache_off,"
                "key_mode,key_compare,key_calls,key_no_hint_slot,key_hit_same,key_hit_next,key_miss,key_cmp_checks,key_cmp_mismatches,"
-               "live_nodes,ms_loop,ms_steps,ms_skipped\n");   // v1.9 / v1.9.2 / v1.9.4
+               "live_nodes,ms_loop,ms_steps,ms_skipped,tf_calls,tf_ms_avg\n");   // v1.9 / v1.9.2 / v1.9.4 / v1.9.5
     return 0;
 }
 
