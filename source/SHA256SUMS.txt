@@ -1,18 +1,18 @@
-# X3Perf 1.9.7 - SHA-256 of the files in C:\X3Logs\X3Perf\1.9.7\ (written by build.bat Wed 12/09/2026 14:21:39.22)
-# Check with: ..\verify.bat 1.9.7
-d1a736168e5e8653271fab97cc6d8edee1f89fa4d167d625263b4b4385b077e0  build.bat
-2e9ec3329fd93e36b4d9e8f260d440c164874130ce0e94cf024e6cbf86a83278  README.md
+# X3Perf 1.9.8 - SHA-256 of the files in C:\X3Logs\X3Perf\1.9.8\ (written by build.bat Wed 12/09/2026 14:53:33.16)
+# Check with: ..\verify.bat 1.9.8
+029043e57f47233b61a0179eb11ec7717fc1fd3092d6cef4b1073e94e62578b5  build.bat
+47efab103f0f5717050d6811666288270b59cf052a4382502d2cdd4fb6658427  README.md
 0ffa43f0ee9bc03cddef451b9e4b6a685715717aab28e8f3194646675ba883ea  Slerp.h
 fc3f9bde43010bea3a6b18bf7f82c7bc46a9ffca831bab8b1b65cdfd40747a4e  SlerpAVX.cpp
 f12dd54647ed77b05804b4dfb89029b284d165b1e6c84118d76a15af60a179a7  SlerpFast.inl
 db76e878fd80c605d4b80d4e80456bc951f9b1643ed4f45fb56ee393e02816aa  SlerpPort.cpp
 05f61341c4ff7b91c774dbc9fa48b141bf34d71e829c18e001ec0978c304eef1  SlerpSSE2.cpp
-801ffd1b29191d883ad0d950f8a291ac5aedf906848908a98604db8c7745b0bc  X3Perf.cpp
-42866c92e569d20c99f39c08075dbd6c876514f425aa377a8359b4a518575b0c  X3Perf.dll
-79d4ceea148daf1614afa391cca97f3928b9f85f75fdcb66a6a835b46f92a54b  X3Perf.ini
+764340aad59c02afbf6f97c57a2382be3c5c74fa58a63bf538876186a5e8d284  X3Perf.cpp
+e97ef4ebe56b92a4cbcdd0ff7a2343984df82b365fd8a325c2eaff3c6e4b1981  X3Perf.dll
+fe6acb775e46a1150fc6dc9bb60479c4502197192c5275fb37dacdbfb9bcf49c  X3Perf.ini
 d6a487777d9ba4c0dc345750b92a5c976bdee9c7cc85ed7eea41b483a47a2457  X3PerfInject.cpp
-7e6cee43ea6690b1458d932130d5c5f1582ad5dcda312973931b9a5563377946  X3PerfInject.exe
-# Sealed 2026-12-09 after testing: final logs added below.
-3b1b217c51acb56ca126b5636f9dc8f2c7b4e5eea2ff66b51b9bdfc84730b3fa  X3Perf-cache.log
-5242cf6b93a0f4d1b736f2158501175668fdca79289fe74f759431dd756a541f  X3Perf-compare.log
-b99eff7543e29c2fcff8ba004c6f357b0bac4f92b8a17ed86bcd33ad339442d7  X3Perf.log
+53f76785f6a73c312df91c18f6b62e8e6f99f64b3e12b639e6cc24be7429c157  X3PerfInject.exe
+# Sealed 2026-12-10 after the A/B test and the 16.95 h overnight run; re-sealed 2026-12-10 after a real-play session (08:20-09:18: gates, SETA, two fights, ship destroyed) was added to the logs. Final logs below.
+37f32e3178f7402d918ffb297e19d2a7d110e1e376e4fc25209598d7c33de673  X3Perf-cache.log
+4640e0d4928ddd287bc82eedd4b571fba2ea4ec922e1cbe68daa746852a448bc  X3Perf-compare.log
+d52927f98d4238e8cf101f5b3f7fe7253cec484b9bfb4435f545dbef592178b0  X3Perf.log

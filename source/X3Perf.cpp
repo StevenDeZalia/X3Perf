@@ -246,6 +246,25 @@
 //                    and adds Ctrl+Shift+F2 to cycle it: 6 -> 10 -> 16 -> 3 -> 6 (spoken,
 //                    logged as pf_dist). Profiler back off. Results unchanged at any distance
 //                    (prefetch only loads memory early). Tagged "v1.9.7".
+//   1.9.8 2026-12-09 1.9.7 result: prefetch distance 3 / 6 / 10 / 16 made no difference (6 and 3 both
+//                    3.16-3.20 ms at the end; 6 / 10 / 16 3.35-3.37 ms earlier; the drop came with
+//                    the scene, not the distance). Distance stays 6, Ctrl+Shift+F2 reassigned.
+//                    New finding in the 1.9.6 profile: the walk driver's own loop over the loose-
+//                    node list (manager +0x28: nodes in no scene; driver 0x48FE07-0x48FE12) held
+//                    15,190 samples, outside the "in walk" count (that flag is set per visit),
+//                    against 18,103 for all visits: it reads each loose node's next pointer (a
+//                    cache miss per node) only to call the visit, which in a cached frame finds
+//                    almost all of them idle. 1.9.8 replaces that loop (0x48FE05: short jmp to
+//                    0x48FE07; 0x48FE07: jmp to our loop; 0x48FE0E onward unchanged, so a visit
+//                    in flight while patching returns into a valid loop). Full frames: the same
+//                    loop in C (every node, in list order), and each recorded root notes whether
+//                    it came from the loose list. Cached frames (Loose: Skip): only the cached
+//                    roots marked loose are visited, in order; idle loose nodes are not touched.
+//                    If a visit falls back to full walking, the list walk resumes in full after
+//                    that node. Same visits with work as before; the change hooks already make
+//                    any frame where the loose list or its nodes change a full frame.
+//                    Ctrl+Shift+F2: Loose Skip <-> Walk. Log: loose_skip, loose_visits.
+//                    Tagged "v1.9.8".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -443,7 +462,8 @@ static std::vector<DWORD> g_cache;        // simulated cached list
 static bool  g_cacheValid;
 static FILE* g_cacheLog;                  // v1.7: declared here (used by StackCheck)
 // v1.7.5: per-root cache and the cached walk
-struct RootRec { DWORD root, b, e; bool rel; };
+struct RootRec { DWORD root, b, e; bool rel; bool loose; };   // v1.9.8: + loose (root from the loose-node list)
+static volatile LONG g_inLoose;            // v1.9.8: the driver's loose-list loop is running (our C loop)
 static std::vector<RootRec> g_frameRoots;  // full frame: every root with work or relevant at cache time
 static std::vector<RootRec> g_croots;      // cache: roots with cached nodes, ranges into g_cache
 struct KeyHint {                            // v1.9 / v1.9.1: 64 bytes, one per cached node
@@ -1019,7 +1039,7 @@ static void __cdecl TopLevelVisit(DWORD node)
         if (g_censusOn) {                         // v1.7.5: per-root record for the cache / the check
             size_t e = g_actual.size();
             bool rel = g_relValid && RelLookup(node) != 0;
-            if (e > b || rel) { RootRec rr = { node, (DWORD)b, (DWORD)e, rel }; g_frameRoots.push_back(rr); }
+            if (e > b || rel) { RootRec rr = { node, (DWORD)b, (DWORD)e, rel, g_inLoose != 0 }; g_frameRoots.push_back(rr); }
         }
         g_inWalk = 0;
         return;
@@ -1059,6 +1079,62 @@ static void __cdecl TopLevelVisit(DWORD node)
     }
 }
 
+// v1.9.8: call the visit at 0x48FB50 exactly as the driver does (ECX = node, no stack arguments)
+__declspec(naked) static void __cdecl CallVisitTop(DWORD /*node*/)
+{
+    __asm {
+        push ebx
+        push esi
+        push edi
+        push ebp
+        mov  ecx, [esp + 20]
+        mov  eax, 0x0048FB50
+        call eax
+        pop  ebp
+        pop  edi
+        pop  esi
+        pop  ebx
+        ret
+    }
+}
+static const DWORD ADDR_LOOSE = 0x0048FE05;
+static const BYTE  SIG_LOOSE[15] = { 0x74,0x13, 0x8B,0xCE, 0xE8,0x42,0xFD,0xFF,0xFF, 0x8B,0x36, 0x39,0x1E, 0x75,0xF3 };
+static DWORD g_looseExit = 0x0048FE14;
+static bool  g_looseOk;
+static int   g_looseSkip = 1;
+static DWORD g_looseVisits;               // per window: loose-list visits made (both paths)
+static ULONGLONG g_totLooseVisits;
+static void __cdecl LooseLoopC(DWORD x)   // x: node to start at (the list ends at the node whose next is 0)
+{
+    if (g_looseSkip && g_frameCached && !g_cfFallback) {
+        while (g_cRootIdx < g_croots.size() && g_croots[g_cRootIdx].loose) {
+            DWORD n = g_croots[g_cRootIdx].root;
+            g_looseVisits++;
+            CallVisitTop(n);                                   // -> TopLevelVisit -> CachedRoot
+            if (g_cfFallback) {                                // full walking from here: resume the list after n
+                g_inLoose = 1;
+                for (DWORD y = *(volatile DWORD*)n; *(volatile DWORD*)y; y = *(volatile DWORD*)y) { g_looseVisits++; CallVisitTop(y); }
+                g_inLoose = 0;
+                return;
+            }
+        }
+        return;
+    }
+    g_inLoose = 1;
+    for (; *(volatile DWORD*)x; x = *(volatile DWORD*)x) { g_looseVisits++; CallVisitTop(x); }
+    g_inLoose = 0;
+}
+__declspec(naked) static void Hook_Loose(void)   // at 0x48FE07; ESI = node to visit next
+{
+    __asm {
+        pushad
+        push esi
+        call LooseLoopC
+        add  esp, 4
+        popad
+        jmp  dword ptr [g_looseExit]   // 0x48FE14: mov ebx,[0x604708] and the scene lists
+    }
+}
 __declspec(naked) static void Hook_Visit(void)
 {
     __asm {
@@ -1929,7 +2005,7 @@ static void FlushWindow(ULONGLONG now)
     for (int i = 0; i < NUM_CHG; i++) { chgTotal += g_chgCalls[i]; relTot += g_chgRelevant[i]; irrTot += g_chgIrrelevant[i]; }
     Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f,%s,%d,%.0f,%I64u,%I64u,%ld,%I64u,"
                "%d,%lu,%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%lu,%I64u,%I64u,%lu,%lu,%lu,%.3f,%lu,%lu,%.3f,%.3f,%lu,%lu,%lu,%lu,%d,"
-               "%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%ld,%d,%lu,%lu,%lu,%.3f,%lu\n",
+               "%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%ld,%d,%lu,%lu,%lu,%.3f,%lu,%d,%lu\n",
         secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
         (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
         g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks,
@@ -1951,7 +2027,9 @@ static void FlushWindow(ULONGLONG now)
         g_msOk ? g_msFast : -1, g_msSteps, g_msSkipped,                                    // v1.9.4
         g_tfCalls, (g_tfCalls && g_tscPerMs > 0)
             ? (double)(((ULONGLONG)g_tfSumHi << 32) | g_tfSumLo) / g_tscPerMs / g_tfCalls : 0.0,   // v1.9.5
-        g_pfDist);                                                                         // v1.9.7
+        g_pfDist,                                                                          // v1.9.7
+        g_looseOk ? g_looseSkip : -1, g_looseVisits);                                      // v1.9.8
+    g_totLooseVisits += g_looseVisits; g_looseVisits = 0;
     g_tfCalls = 0; g_tfSumLo = g_tfSumHi = 0;
     g_totMsSteps += g_msSteps; g_totMsSkipped += g_msSkipped; g_msSteps = g_msSkipped = 0;
     g_totKsCalls += g_ksCalls; g_totKsHit += g_ksHitSame + g_ksHitNext; g_totKsMiss += g_ksMiss;
@@ -2073,15 +2151,14 @@ static void PollHotkey(ULONGLONG now)
         }
         down4prev = downF4;
     }
-    {                                                            // v1.9.7: prefetch distance
+    if (g_looseOk) {                                             // v1.9.8: loose list Skip <-> Walk (F2 was distance in 1.9.7)
         static bool down2prev;
         bool downF2 = mods && (GetAsyncKeyState(VK_F2) & 0x8000);
         if (downF2 && !down2prev) {
             FlushWindow(now);
-            g_pfDist = g_pfDist == 6 ? 10 : g_pfDist == 10 ? 16 : g_pfDist == 16 ? 3 : 6;
-            Log(g_log, "# %.1f s: prefetch distance %lu\n", (now - g_startTick) / 1000.0, g_pfDist);
-            char say[48]; _snprintf_s(say, sizeof(say), _TRUNCATE, "Distance %lu", g_pfDist);
-            Announce(say, 11);
+            g_looseSkip = !g_looseSkip;
+            Log(g_log, "# %.1f s: loose list %s\n", (now - g_startTick) / 1000.0, g_looseSkip ? "SKIP" : "WALK");
+            Announce(g_looseSkip ? "Loose: Skip" : "Loose: Walk", 11);
         }
         down2prev = downF2;
     }
@@ -2126,12 +2203,13 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 9 point 7 ready. Walk: %s. %s.%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 9 point 8 ready. Walk: %s. %s.%s%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
                                                          : (g_keyCompare ? " Keys: Original, compare on." : " Keys: Original."),   // v1.9
-                    !g_msOk ? " Loop: off." : g_msFast ? " Loop: Fast." : " Loop: Original.");   // v1.9.4
+                    !g_msOk ? " Loop: off." : g_msFast ? " Loop: Fast." : " Loop: Original.",   // v1.9.4
+                    !g_looseOk ? " Loose: off." : g_looseSkip ? " Loose: Skip." : " Loose: Walk.");   // v1.9.8
         Announce(say, g_mode);
     }
     PollHotkey(now);
@@ -2285,6 +2363,7 @@ static bool SuspendOthersSafely(void)
                         if (InRange(c.Eip, KEY_SITES[k], 5)) ok = false;
                 if (g_msOk && InRange(c.Eip, ADDR_MSINC, STEAL_MSINC)) ok = false;        // v1.9.4
                 if (g_tfOk && (InRange(c.Eip, ADDR_TF0, 5) || InRange(c.Eip, ADDR_TF1, 5))) ok = false;   // v1.9.5
+                if (g_looseOk && InRange(c.Eip, ADDR_LOOSE, 15)) ok = false;                    // v1.9.8
                 if (g_chgOk)                                                              // v1.6
                     for (int k = 0; k < NUM_CHG && ok; k++)
                         if (InRange(c.Eip, CHG[k].addr, CHG[k].steal)) ok = false;
@@ -2346,6 +2425,7 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_keyPrefetch     = GetPrivateProfileIntA("X3Perf", "KeyPrefetch", 1, ini);                // v1.9.1
     g_msFast          = GetPrivateProfileIntA("X3Perf", "MsLoopFast", 1, ini);                 // v1.9.4
     g_pfDist          = GetPrivateProfileIntA("X3Perf", "PrefetchDistance", 6, ini);           // v1.9.7
+    g_looseSkip       = GetPrivateProfileIntA("X3Perf", "LooseSkip", 1, ini);                  // v1.9.8
     if (g_pfDist < 1 || g_pfDist > 64) g_pfDist = 6;
     g_keyCompare      = GetPrivateProfileIntA("X3Perf", "KeyCompare", 0, ini);                 // v1.9
     g_mode = ParseMode(modeStr);
@@ -2364,12 +2444,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.9.7 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.9.8 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.9.7 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.9.8 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.9.7 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.9.8 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -2397,6 +2477,9 @@ static DWORD WINAPI InstallThread(LPVOID)
 
     g_msOk = BytesMatch(ADDR_MSINC, SIG_MSINC, sizeof(SIG_MSINC));                         // v1.9.4
     g_tfOk = BytesMatch(ADDR_TF0, SIG_TF0, 5) && BytesMatch(ADDR_TF1, SIG_TF1, 5);          // v1.9.5
+    g_looseOk = BytesMatch(ADDR_LOOSE, SIG_LOOSE, sizeof(SIG_LOOSE));                       // v1.9.8
+    Log(g_log, "# loose-list loop: %s; start %s\n", g_looseOk ? "replaced" : "bytes differ - not hooked",
+        g_looseSkip ? "SKIP" : "WALK");
     Log(g_log, "# transform pass timing: %s\n", g_tfOk ? "on" : "bytes differ - off");
     Log(g_log, "# ms event loop: %s; start %s\n", g_msOk ? "increment hooked" : "bytes differ - not hooked",
         g_msFast ? "FAST" : "ORIGINAL");
@@ -2428,7 +2511,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.9.7 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.9.8 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
@@ -2485,6 +2568,16 @@ static DWORD WINAPI InstallThread(LPVOID)
     if (ok && g_msOk) ok = WriteJump(ADDR_MSINC, STEAL_MSINC, (DWORD)&Hook_MsInc);   // v1.9.4
     if (ok && g_tfOk) ok = WriteJump(ADDR_TF1, 5, (DWORD)&Hook_Tf1);                 // v1.9.5 (end first)
     if (ok && g_tfOk) ok = WriteJump(ADDR_TF0, 5, (DWORD)&Hook_Tf0);
+    if (ok && g_looseOk) {                                                     // v1.9.8
+        ok = WriteJump(ADDR_LOOSE + 2, 7, (DWORD)&Hook_Loose);                 // 0x48FE07: jmp ours + 2 nop
+        if (ok) {
+            static const BYTE shortJmp[2] = { 0xEB, 0x00 };                     // 0x48FE05: jmp short 0x48FE07
+            DWORD old;
+            ok = VirtualProtect((void*)ADDR_LOOSE, 2, PAGE_EXECUTE_READWRITE, &old) != 0;
+            if (ok) { memcpy((void*)ADDR_LOOSE, shortJmp, 2); VirtualProtect((void*)ADDR_LOOSE, 2, old, &old);
+                      FlushInstructionCache(GetCurrentProcess(), (void*)ADDR_LOOSE, 2); }
+        }
+    }
     ResumeAll();
 
     if (!ok) { Log(g_log, "# ERROR: patch write failed\n"); return 0; }
@@ -2499,7 +2592,7 @@ static DWORD WINAPI InstallThread(LPVOID)
                "stack_checks,stack_mismatches,projection_frames,projection_pass_ms_avg,parent_mismatches,"
                "cached_frames,walk_ms_cached_avg,walk_ms_full_avg,cached_root_fallbacks,cached_resumes,safety_checks,safety_failures,cache_off,"
                "key_mode,key_compare,key_calls,key_no_hint_slot,key_hit_same,key_hit_next,key_miss,key_cmp_checks,key_cmp_mismatches,"
-               "live_nodes,ms_loop,ms_steps,ms_skipped,tf_calls,tf_ms_avg,pf_dist\n");   // v1.9 / v1.9.2 / v1.9.4 / v1.9.5 / v1.9.7
+               "live_nodes,ms_loop,ms_steps,ms_skipped,tf_calls,tf_ms_avg,pf_dist,loose_skip,loose_visits\n");   // v1.9 / v1.9.2 / v1.9.4 / v1.9.5 / v1.9.7
     return 0;
 }
 
