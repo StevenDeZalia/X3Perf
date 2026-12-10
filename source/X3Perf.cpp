@@ -327,6 +327,26 @@
 //                    1.11.2 = 1.11.1 with up to ProfileTop (default 5000) addresses per table and
 //                    window, and the first window's start time fixed (was printed as an unsigned
 //                    underflow). For a second battle profile before 1.12. Tagged "v1.11.2".
+//   1.12 2026-12-10  1.11.2 confirmed (second battle, ~all samples listed): at the battle peak the
+//                    1.7.3 "tree" set cost 2.2 ms per frame (every one of ~58,000 visited nodes
+//                    inserted into a 2 MB table on every full walk). Its only working use is
+//                    PendPrune: drop pending nodes (animation started while not in the scene)
+//                    that this walk found in the scene. 1.12 checks only the pending nodes: at
+//                    the start of each full walk a small exact table of them (plus a 64 Kbit
+//                    filter, 8 KB) is built; each visited node costs one filter bit test, and a
+//                    pending node that is visited is marked "seen". PendPrune drops exactly the
+//                    seen ones. Conservative differences: a node made pending during the walk
+//                    itself is kept (old: dropped if visited later in the same walk); keeping
+//                    more pending nodes can only mark more frames dirty, never fewer.
+//                    Latent 1.7.5 bug fixed in the new path: an overflowed tree table answered
+//                    "in tree" for every node (dropping all pending nodes; never happened: needs
+//                    >131,072 visits). PendMode: 1 new (default), 2 check (old decides, new
+//                    compared: pend_unsafe = new would drop a node old keeps, must stay 0;
+//                    pend_extra_kept = new keeps a node old drops), 0 old. Ctrl+Shift+F1 cycles
+//                    new -> check -> old. The 1.7.3 in-tree / off-tree start counts are not
+//                    collected in modes 1. Also logs the loaded modules (X3Perf.log at start,
+//                    X3Perf-profile.log at the first window) to name the system DLLs in the
+//                    profile. Profiler stays on. Tagged "v1.12".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -641,6 +661,57 @@ static inline void TreeAdd(DWORD n)
 static void TreeSwap(void) { RelTable* t = g_tree; g_tree = g_treeBuild; g_treeBuild = t; g_treeValid = g_tree->valid; }
 static void InvalidateCache(void) { g_cacheValid = false; g_relValid = false; }
 static void PendPrune(void);
+
+// v1.12: pending-node "seen in this walk" check (replaces the per-node tree set in PendMode 1/2)
+static int   g_pendMode = 1;                    // 0 old tree set, 1 new, 2 check (old decides)
+static int   g_pendModeFrame = 1;               // mode used by the current full walk
+#define PSEEN_FILT_BITS 16
+static DWORD g_pseenFilt[1u << (PSEEN_FILT_BITS - 5)];
+static std::vector<DWORD> g_pseenKey;           // open addressing, power of two, 0 = empty
+static std::vector<BYTE>  g_pseenSeen;
+static DWORD g_pseenMask;
+static bool  g_pseenOn;                         // built for this walk
+static DWORD g_pendPrunedWin, g_pendUnsafeWin, g_pendExtraWin, g_pendCountLast;
+static ULONGLONG g_totPendUnsafe, g_totPendExtra, g_totPendPruned;
+static inline DWORD PseenHash(DWORD k) { return (k >> 3) * 2654435761u; }
+static inline DWORD PseenFiltHash(DWORD k) { return ((k >> 3) * 0x85EBCA6Bu) >> (32 - PSEEN_FILT_BITS); }
+static void PseenBuild(const std::vector<DWORD>& list)
+{
+    memset(g_pseenFilt, 0, sizeof(g_pseenFilt));
+    DWORD cap = 64; while (cap < list.size() * 2 + 2) cap <<= 1;
+    g_pseenKey.assign(cap, 0); g_pseenSeen.assign(cap, 0); g_pseenMask = cap - 1;
+    for (size_t i = 0; i < list.size(); i++) {
+        DWORD k = list[i]; if (!k) continue;
+        DWORD h = PseenHash(k) & g_pseenMask;
+        while (g_pseenKey[h] && g_pseenKey[h] != k) h = (h + 1) & g_pseenMask;
+        g_pseenKey[h] = k;
+        DWORD f = PseenFiltHash(k); g_pseenFilt[f >> 5] |= 1u << (f & 31);
+    }
+    g_pseenOn = true;
+}
+static inline void PseenVisit(DWORD n)          // every visited node: one bit test
+{
+    DWORD f = PseenFiltHash(n);
+    if (!((g_pseenFilt[f >> 5] >> (f & 31)) & 1)) return;
+    DWORD h = PseenHash(n) & g_pseenMask;
+    for (;;) {
+        DWORD k = g_pseenKey[h];
+        if (!k) return;
+        if (k == n) { g_pseenSeen[h] = 1; return; }
+        h = (h + 1) & g_pseenMask;
+    }
+}
+static bool PseenWasSeen(DWORD n)               // false = not seen or unknown (keep)
+{
+    if (!g_pseenOn || g_pseenKey.empty()) return false;
+    DWORD h = PseenHash(n) & g_pseenMask;
+    for (;;) {
+        DWORD k = g_pseenKey[h];
+        if (!k) return false;
+        if (k == n) return g_pseenSeen[h] != 0;
+        h = (h + 1) & g_pseenMask;
+    }
+}
 static void RebuildCache(void)
 {
     g_croots.clear();                                                  // v1.7.5
@@ -702,7 +773,7 @@ static void Walk(DWORD root, bool dry)
     g_stack[0].node = root;
     g_stack[0].child = RD(root + 0x0C);
     if (dry) { g_dryVisits++; if (IsActive(root)) g_dry.push_back(root); }
-    else { g_visits++; if (g_censusOn) TreeAdd(root); }          // v1.7.3
+    else { g_visits++; if (g_censusOn) { if (g_pendModeFrame != 1) TreeAdd(root); if (g_pseenOn) PseenVisit(root); } }   // v1.7.3; v1.12
     WalkLoop(1, dry);
 }
 
@@ -727,7 +798,7 @@ static void WalkLoop(int sp, bool dry)
             g_stack[sp].child = RD(c + 0x0C);
             sp++;
             if (dry) { g_dryVisits++; if (IsActive(c)) g_dry.push_back(c); }
-            else { g_visits++; if (g_censusOn) TreeAdd(c); }         // v1.7.3
+            else { g_visits++; if (g_censusOn) { if (g_pendModeFrame != 1) TreeAdd(c); if (g_pseenOn) PseenVisit(c); } }   // v1.7.3; v1.12
         } else {                                  // all children done: this node's own work
             DWORD n = f->node;
             bool did = false;                                 // v1.7
@@ -1548,8 +1619,8 @@ struct StartSampleRec { DWORD node, hook, caller, frame, inTree; };
 static StartSampleRec g_ss[8]; static int g_ssN, g_ssLogged;
 static void StartSample(DWORD node, int hook, DWORD caller)
 {
-    bool inTree = g_treeValid && TreeLookup(node);
-    if (inTree) g_startInTree++; else g_startOffTree++;
+    bool inTree = g_pendModeFrame != 1 && g_treeValid && TreeLookup(node);   // v1.12: not known in PendMode 1
+    if (g_pendModeFrame != 1) { if (inTree) g_startInTree++; else g_startOffTree++; }
     if (g_ssLogged < 60 && g_ssN < 8) {
         StartSampleRec& s = g_ss[g_ssN++];
         s.node = node; s.hook = hook; s.caller = caller; s.frame = g_frameNo; s.inTree = inTree;
@@ -1608,8 +1679,20 @@ static void PendPrune(void)
 {
     if (g_pendAll) return;
     size_t w = 0;
-    for (size_t i = 0; i < g_pendList.size(); i++)
-        if (!TreeBuildLookup(g_pendList[i])) g_pendList[w++] = g_pendList[i];
+    for (size_t i = 0; i < g_pendList.size(); i++) {
+        DWORD n = g_pendList[i];
+        bool keep;
+        if (g_pendModeFrame == 1) keep = !PseenWasSeen(n);                    // v1.12
+        else {
+            keep = !TreeBuildLookup(n);                                       // 1.7.5 rule (modes 0, 2)
+            if (g_pendModeFrame == 2) {
+                bool newKeep = !PseenWasSeen(n);
+                if (keep && !newKeep) { g_pendUnsafeWin++; g_totPendUnsafe++; }
+                if (!keep && newKeep) { g_pendExtraWin++; g_totPendExtra++; }
+            }
+        }
+        if (keep) g_pendList[w++] = n; else { g_pendPrunedWin++; g_totPendPruned++; }
+    }
     g_pendList.resize(w);
     g_pend.curGen++; g_pend.count = 0;
     for (size_t i = 0; i < w; i++) PendChain(g_pendList[i]);
@@ -2017,6 +2100,7 @@ static int  g_profile = 1;
 static int  g_profTop = 5000;                     // v1.11.2: addresses written per table and window
 static int  g_profEvery = 30;                    // v1.11.1: seconds per profile window (then reset)
 static FILE* g_profLog;
+static void LogModules(FILE* f);               // v1.12
 #define PROF_BITS 16
 #define PROF_SIZE (1u << PROF_BITS)
 struct ProfTab { DWORD key[PROF_SIZE]; DWORD all[PROF_SIZE]; DWORD walk[PROF_SIZE]; DWORD used; };
@@ -2076,6 +2160,7 @@ static DWORD WINAPI ProfThread(LPVOID)
             fprintf(g_profLog, "# window %.1f-%.1f s: samples %ld, in walk %ld, failed %ld, walk mode %s\n",
                     from, secs, g_profSamples, g_profWalk, g_profFails, MODE_NAMES[g_frameMode]);
             ProfDump("eip", g_pEip, secs); ProfDump("ret1", g_pRet1, secs); ProfDump("ret2", g_pRet2, secs);
+            static bool modsLogged; if (!modsLogged) { modsLogged = true; LogModules(g_profLog); }   // v1.12
             memset(&g_pEip, 0, sizeof(g_pEip)); memset(&g_pRet1, 0, sizeof(g_pRet1)); memset(&g_pRet2, 0, sizeof(g_pRet2));
             g_profSamples = g_profWalk = g_profFails = 0;
         }
@@ -2247,6 +2332,19 @@ static void CpuNow(ULONG64* cyc, ULONGLONG* thr, ULONGLONG* proc)   // main thre
     *proc = GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u) ? FtTo100ns(k) + FtTo100ns(u) : 0;
 }
 
+// v1.12: loaded modules (to name addresses in the profile)
+static void LogModules(FILE* f)
+{
+    if (!f) return;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, GetCurrentProcessId());
+    if (snap == INVALID_HANDLE_VALUE) { fprintf(f, "# modules: snapshot failed\n"); return; }
+    MODULEENTRY32 me; me.dwSize = sizeof(me);
+    for (BOOL ok = Module32First(snap, &me); ok; ok = Module32Next(snap, &me))
+        fprintf(f, "# module %08lX-%08lX %s\n", (DWORD)me.modBaseAddr, (DWORD)me.modBaseAddr + me.modBaseSize, me.szModule);
+    CloseHandle(snap);
+    fflush(f);
+}
+
 static void __cdecl Hook_Present(void)
 {
     LARGE_INTEGER t0, t1;
@@ -2330,7 +2428,7 @@ static void FlushWindow(ULONGLONG now)
     Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f,%s,%d,%.0f,%I64u,%I64u,%ld,%I64u,"
                "%d,%lu,%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%lu,%I64u,%I64u,%lu,%lu,%lu,%.3f,%lu,%lu,%.3f,%.3f,%lu,%lu,%lu,%lu,%d,"
                "%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%ld,%d,%lu,%lu,%lu,%.3f,%lu,%d,%lu,%lu,%d,%lu,%lu,%lu,%lu,%lu,%lu,"
-               "%d,%lu,%.3f,%.3f,%.3f,%.3f,%.1f,%.1f,%.1f,%.1f,%lu,%d,%lu\n",
+               "%d,%lu,%.3f,%.3f,%.3f,%.3f,%.1f,%.1f,%.1f,%.1f,%lu,%d,%lu,%d,%lu,%lu,%lu,%lu\n",
         secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
         (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
         g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks,
@@ -2358,7 +2456,9 @@ static void FlushWindow(ULONGLONG now)
         g_presOk && g_frameTiming ? 1 : 0, g_presWin,                                        // v1.11
         g_frameIntervals ? g_frameMsSum / g_frameIntervals : 0.0, g_frameMsMax,
         g_presWin ? g_presMsSum / g_presWin : 0.0, g_presMsMax,
-        ftWin, ftCyc, ftThr, ftProc, g_ecoreWin, (int)g_hybrid, g_presOther);
+        ftWin, ftCyc, ftThr, ftProc, g_ecoreWin, (int)g_hybrid, g_presOther,
+        g_pendMode, g_pendCountLast, g_pendPrunedWin, g_pendUnsafeWin, g_pendExtraWin);      // v1.12
+    g_pendPrunedWin = g_pendUnsafeWin = g_pendExtraWin = 0;
     FrameTimingBase();                                                                   // v1.11
     g_newWin = g_newActiveWin = g_createOnlyWin = g_shadowOkWin = g_shadowBadWin = g_shadowFbWin = 0;
     g_totLooseVisits += g_looseVisits; g_looseVisits = 0;
@@ -2483,6 +2583,16 @@ static void PollHotkey(ULONGLONG now)
             Announce(g_partialCreate == 2 ? "Create: on" : g_partialCreate == 1 ? "Create: shadow" : "Create: off", 11);
         }
         down4prev = downF4;
+        static bool down1prev;                                   // v1.12: pending check mode
+        bool downF1 = mods && (GetAsyncKeyState(VK_F1) & 0x8000);
+        if (downF1 && !down1prev) {
+            FlushWindow(now);
+            g_pendMode = g_pendMode == 1 ? 2 : g_pendMode == 2 ? 0 : 1;
+            Log(g_log, "# %.1f s: pending check %s\n", (now - g_startTick) / 1000.0,
+                g_pendMode == 1 ? "NEW" : g_pendMode == 2 ? "CHECK" : "OLD");
+            Announce(g_pendMode == 1 ? "Pending: new" : g_pendMode == 2 ? "Pending: check" : "Pending: old", 11);
+        }
+        down1prev = downF1;
     }
     if (g_looseOk) {                                             // v1.9.8: loose list Skip <-> Walk (F2 was distance in 1.9.7)
         static bool down2prev;
@@ -2538,7 +2648,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 11 point 2 ready. Walk: %s. %s.%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 12 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
@@ -2546,7 +2656,8 @@ static void __cdecl Hook_Driver(void)
                     !g_msOk ? " Loop: off." : g_msFast ? " Loop: Fast." : " Loop: Original.",   // v1.9.4
                     !g_looseOk ? " Skip: unavailable." : g_looseSkip == 2 ? " Skip: all." : g_looseSkip == 1 ? " Skip: loose." : " Skip: off.",   // v1.9.9
                     !g_newOk ? " Create: unavailable." : g_partialCreate == 2 ? " Create: on." : g_partialCreate == 1 ? " Create: shadow." : " Create: off.",   // v1.10
-                    g_presOk && g_frameTiming ? " Frame timing on." : " Frame timing off.");   // v1.11
+                    g_presOk && g_frameTiming ? " Frame timing on." : " Frame timing off.",   // v1.11
+                    g_pendMode == 1 ? " Pending: new." : g_pendMode == 2 ? " Pending: check." : " Pending: old.");   // v1.12
         Announce(say, g_mode);
     }
     PollHotkey(now);
@@ -2590,7 +2701,11 @@ static void __cdecl Hook_Driver(void)
     g_walkDirtyNew = 0; g_resumeIdx = -1;
     g_stackSampleAt = (g_diagOn && g_stackEvery > 0 && (g_frameNo % g_stackEvery) == 0) ? 1000 : 0;   // v1.7.1
     if (g_censusOn) RelStartBuild();                                                       // v1.7.1
-    if (g_censusOn) { g_treeBuild->curGen++; g_treeBuild->count = 0; g_treeBuild->valid = true; }   // v1.7.3
+    g_pendModeFrame = g_pendMode;                                                          // v1.12
+    g_pseenOn = false;
+    if (g_censusOn && g_pendModeFrame != 1) { g_treeBuild->curGen++; g_treeBuild->count = 0; g_treeBuild->valid = true; }   // v1.7.3
+    if (g_censusOn && g_pendModeFrame != 0) PseenBuild(g_pendList);                       // v1.12
+    g_pendCountLast = (DWORD)g_pendList.size();
     bool proj = false;
     if (g_diagOn && g_cacheValid && !dirtyMask && g_projectEvery > 0 && (g_frameNo % g_projectEvery) == 0) {
         ProjectPass();                            // before the walk, so memory is as cold as the walk sees it
@@ -2612,7 +2727,8 @@ static void __cdecl Hook_Driver(void)
     } else if (g_censusOn) {
         CensusCheck(dirtyMask, calledMask, safety);
         g_safetyPending = safety && (dirtyMask != 0 || !g_cacheValid);            // retry until a clean frame
-        if (!g_frameFallback) TreeSwap(); else g_treeValid = false;               // v1.7.3
+        if (g_pendModeFrame != 1) { if (!g_frameFallback) TreeSwap(); else g_treeValid = false; }   // v1.7.3 (v1.12: modes 0/2)
+        else g_treeValid = false;
     } else InvalidateCache();                     // not recording: start fresh when census resumes
     g_censusOn = false;
 
@@ -2789,6 +2905,8 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_partialCreate   = GetPrivateProfileIntA("X3Perf", "PartialCreate", 2, ini);              // v1.10 (v1.11: default 2 on)
     if (g_partialCreate < 0 || g_partialCreate > 2) g_partialCreate = 2;
     g_frameTiming     = GetPrivateProfileIntA("X3Perf", "FrameTiming", 1, ini);                // v1.11
+    g_pendMode        = GetPrivateProfileIntA("X3Perf", "PendMode", 1, ini);                   // v1.12
+    if (g_pendMode < 0 || g_pendMode > 2) g_pendMode = 1;
     if (g_looseSkip < 0 || g_looseSkip > 2) g_looseSkip = 2;
     if (g_pfDist < 1 || g_pfDist > 64) g_pfDist = 6;
     g_keyCompare      = GetPrivateProfileIntA("X3Perf", "KeyCompare", 0, ini);                 // v1.9
@@ -2808,12 +2926,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.11.2 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.12 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.11.2 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.12 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.11.2 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.12 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -2851,6 +2969,7 @@ static DWORD WINAPI InstallThread(LPVOID)
     {
         char cores[300]; ReadCoreClasses(cores, sizeof(cores));
         Log(g_log, "# frame timing: %s; CPU: %s\n", !g_frameTiming ? "off (ini)" : g_presOk ? "Present wrapper 0x4DA500 timed" : "bytes at 0x4DA500 differ - off", cores);
+        LogModules(g_log);                                                     // v1.12
     }
     Log(g_log, "# scene-list loops: %s\n", g_scenesOk ? "replaced" : "bytes differ - not hooked");
     Log(g_log, "# loose-list loop: %s; start %s\n", g_looseOk ? "replaced" : "bytes differ - not hooked",
@@ -2886,7 +3005,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.11.2 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.12 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
@@ -2978,7 +3097,8 @@ static DWORD WINAPI InstallThread(LPVOID)
                "live_nodes,ms_loop,ms_steps,ms_skipped,tf_calls,tf_ms_avg,pf_dist,skip_mode,loose_visits,scene_visits,"
                "create_mode,new_nodes,new_active_frames,create_only_frames,shadow_ok,shadow_bad,shadow_fallback,"
                "frame_timing,presents,frame_ms_avg,frame_ms_max,present_ms_avg,present_ms_max,"
-               "window_ms,main_cpu_ms,main_cpu_ms_coarse,process_cpu_ms,ecore_frames,hybrid,presents_other_thread\n");   // v1.11   // v1.10   // v1.9 / v1.9.2 / v1.9.4 / v1.9.5 / v1.9.7
+               "window_ms,main_cpu_ms,main_cpu_ms_coarse,process_cpu_ms,ecore_frames,hybrid,presents_other_thread,"
+               "pend_mode,pending,pend_pruned,pend_unsafe,pend_extra_kept\n");   // v1.11, v1.12   // v1.10   // v1.9 / v1.9.2 / v1.9.4 / v1.9.5 / v1.9.7
     return 0;
 }
 
