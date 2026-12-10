@@ -279,6 +279,22 @@
 //                    following scenes. Ctrl+Shift+F2 cycles Skip: all -> loose only -> off.
 //                    Log: skip_mode (2 all, 1 loose, 0 off), loose_visits, scene_visits.
 //                    Tagged "v1.9.9".
+//   1.10 2026-12-10  1.9.9 result: scene-list skip ~-0.05 ms (kept). Real play on 1.9.8 showed fights
+//                    turning most frames into full walks: every node creation (NodeCreateA/B/Ext,
+//                    rule "always") made the frame a full one; in the 1.9.8 trip they caused
+//                    ~18,000 of the dirty frames. 1.10 records each new node at the creation
+//                    functions' success return (0x4876DE / 0x488F15 / 0x48965C: "mov eax,node /
+//                    pop / pop / pop", 5 bytes each, replaced by a jump to a recorder that then
+//                    does the same) and, at the next walk, looks at its state: a new node that
+//                    is not active (no running animation, no 0x1000 flag) does no work in the
+//                    walk, exactly like any idle node, so it does not need a full frame. Any
+//                    new node that is active still makes the frame full. Destroy hooks drop a
+//                    node from the new list (no reads of freed memory). PartialCreate: 0 off
+//                    (= 1.9.9), 1 shadow (frames stay full; when creations were the only reason,
+//                    the unchanged cache is first checked against the full walk: shadow_ok /
+//                    shadow_bad / shadow_fallback), 2 on (such frames use the cache; the safety
+//                    net still checks every 120th frame). Ctrl+Shift+F4 cycles shadow -> on ->
+//                    off (F4 was the key hint, now fixed on). Tagged "v1.10".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -1426,9 +1442,9 @@ typedef void (__cdecl *DriverFn)(void);
 // game's own code runs, unchanged.
 // ===========================================================================
 #define NUM_CHG 18                             // v1.7.3: + ListSort
-enum { R_NEVER, R_ALWAYS, R_NOT_CACHED, R_RELEVANT, R_ROOTOP };   // v1.7 rules (+ v1.7.5 R_ROOTOP)
+enum { R_NEVER, R_ALWAYS, R_NOT_CACHED, R_RELEVANT, R_ROOTOP, R_CREATE };   // v1.7 rules (+ v1.7.5 R_ROOTOP, v1.10 R_CREATE)
 enum { L_NONE, L_ESI, L_EAX, L_ECX, L_ARG1 };                   // v1.7 where the node is
-static const char* RULE_NAMES[] = { "count only / special", "always", "if not cached", "if relevant", "if relevant non-root / pending" };
+static const char* RULE_NAMES[] = { "count only / special", "always", "if not cached", "if relevant", "if relevant non-root / pending", "new node active at walk (v1.10)" };
 static volatile ULONG g_chgCalls[NUM_CHG];     // total calls since load
 static volatile BYTE  g_chgDirty[NUM_CHG];     // said "dirty" since the last walk start
 static volatile BYTE  g_chgCalled[NUM_CHG];    // v1.7: called at all since the last walk start
@@ -1472,9 +1488,9 @@ static const ChgHook CHG[NUM_CHG] = {
  {0x0048F3E0,9,R_NEVER,     L_ESI, "StartAnimB",     Hook_StartB,  {0x51,0x8B,0x0F,0x89,0x86,0x5C,0x02,0x00,0x00,0x6B,0xC0,0x58,0x89,0x8E,0x58,0x02}},
  {0x0048F460,6,R_NEVER,     L_ESI, "StopAnim",       ChgStub2,  {0x8B,0x86,0xF4,0x01,0x00,0x00,0xA9,0x00,0x02,0x00,0x00,0x75,0x3E,0xA8,0x40,0x74}},
  {0x0048F730,7,R_ALWAYS,    L_ARG1,"KeyframeEvent",  ChgStub3,  {0x6A,0xFF,0x68,0x20,0x02,0x53,0x00,0x64,0xA1,0x00,0x00,0x00,0x00,0x50,0x64,0x89}},
- {0x004875B0,5,R_ALWAYS,    L_NONE,"NodeCreateA",    ChgStub4,  {0x51,0x53,0x55,0x56,0x57,0xBE,0x70,0x02,0x00,0x00,0x56,0xE8,0x84,0xA2,0x08,0x00}},
- {0x00488E40,8,R_ALWAYS,    L_NONE,"NodeCreateB",    ChgStub5,  {0x51,0x56,0x57,0xBE,0x70,0x02,0x00,0x00,0x56,0xE8,0xF6,0x89,0x08,0x00,0x8B,0xF8}},
- {0x00489510,8,R_ALWAYS,    L_NONE,"NodeCreateExt",  ChgStub6,  {0x53,0x56,0x57,0xBE,0x90,0x07,0x00,0x00,0x56,0xE8,0x26,0x83,0x08,0x00,0x8B,0xF8}},
+ {0x004875B0,5,R_CREATE,    L_NONE,"NodeCreateA",    ChgStub4,  {0x51,0x53,0x55,0x56,0x57,0xBE,0x70,0x02,0x00,0x00,0x56,0xE8,0x84,0xA2,0x08,0x00}},
+ {0x00488E40,8,R_CREATE,    L_NONE,"NodeCreateB",    ChgStub5,  {0x51,0x56,0x57,0xBE,0x70,0x02,0x00,0x00,0x56,0xE8,0xF6,0x89,0x08,0x00,0x8B,0xF8}},
+ {0x00489510,8,R_CREATE,    L_NONE,"NodeCreateExt",  ChgStub6,  {0x53,0x56,0x57,0xBE,0x90,0x07,0x00,0x00,0x56,0xE8,0x26,0x83,0x08,0x00,0x8B,0xF8}},
  {0x0047A690,6,R_ALWAYS,    L_NONE,"NodeClone",      ChgStub7,  {0x55,0x8B,0xEC,0x83,0xE4,0xF0,0x81,0xEC,0xA4,0x02,0x00,0x00,0x53,0x56,0x8B,0x75}},
  {0x0048A640,6,R_ROOTOP,    L_EAX, "AttachToObjA",   ChgStub8,  {0x51,0x53,0x8B,0x5C,0x24,0x0C,0x56,0x57,0x8B,0xF8,0x8B,0x47,0x1C,0x85,0xC0,0x74}},
  {0x0048A7C0,6,R_RELEVANT,  L_EAX, "AttachToParent", ChgStub9,  {0x56,0x8B,0xF0,0x8B,0x46,0x1C,0x85,0xC0,0x74,0x08,0x50,0x8B,0xCE,0xE8,0x5E,0xFF}},
@@ -1626,6 +1642,84 @@ __declspec(naked) static void Hook_StartB(void)
     }
 }
 
+// v1.10: nodes created since the last walk (recorded at the creation functions' success return)
+#define NEW_MAX 4096
+static DWORD g_newNodes[NEW_MAX];
+static volatile LONG g_newN;
+static volatile LONG g_newOverflow;
+static int   g_partialCreate = 1;          // 0 off, 1 shadow, 2 on
+static DWORD g_newWin, g_newActiveWin, g_createOnlyWin, g_shadowOkWin, g_shadowBadWin, g_shadowFbWin;   // per window
+static ULONGLONG g_totNew, g_totNewActive, g_totCreateOnly, g_totShadowOk, g_totShadowBad, g_totShadowFb;
+static int   g_shadowDetails;
+#define SHADOW_BIT 0x40000000u
+static void __cdecl NewNodeRecord(DWORD n)
+{
+    LONG k = InterlockedIncrement(&g_newN) - 1;
+    if (k < NEW_MAX) g_newNodes[k] = n; else g_newOverflow = 1;
+}
+static void NewNodeForget(DWORD n)         // destroyed before the walk looked at it
+{
+    LONG c = g_newN < NEW_MAX ? g_newN : NEW_MAX;
+    for (LONG k = 0; k < c; k++) if (g_newNodes[k] == n) g_newNodes[k] = 0;
+}
+static bool AnyNewActive(LONG c)           // SEH: unreadable counts as active (full frame)
+{
+    __try {
+        for (LONG k = 0; k < c; k++) { DWORD n = g_newNodes[k]; if (n && IsActive(n)) return true; }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return true; }
+    return false;
+}
+static DWORD g_newBackA = 0x004876E3, g_newBackB = 0x00488F1A, g_newBackX = 0x00489661;
+static const DWORD NEW_SITES[3] = { 0x004876DE, 0x00488F15, 0x0048965C };
+static const BYTE  NEW_SIGS[3][5] = { {0x8B,0xC3,0x5F,0x5E,0x5D}, {0x8B,0xC7,0x5F,0x5E,0x59}, {0x8B,0xC7,0x5F,0x5E,0x5B} };
+static bool g_newOk;
+__declspec(naked) static void Hook_NewA(void)   // NodeCreateA: node in EBX
+{
+    __asm {
+        pushad
+        push ebx
+        call NewNodeRecord
+        add  esp, 4
+        popad
+        mov  eax, ebx
+        pop  edi
+        pop  esi
+        pop  ebp
+        jmp  dword ptr [g_newBackA]
+    }
+}
+__declspec(naked) static void Hook_NewB(void)   // NodeCreateB: node in EDI
+{
+    __asm {
+        pushad
+        push edi
+        call NewNodeRecord
+        add  esp, 4
+        popad
+        mov  eax, edi
+        pop  edi
+        pop  esi
+        pop  ecx
+        jmp  dword ptr [g_newBackB]
+    }
+}
+__declspec(naked) static void Hook_NewX(void)   // NodeCreateExt: node in EDI
+{
+    __asm {
+        pushad
+        push edi
+        call NewNodeRecord
+        add  esp, 4
+        popad
+        mov  eax, edi
+        pop  edi
+        pop  esi
+        pop  ebx
+        jmp  dword ptr [g_newBackX]
+    }
+}
+static void* const NEW_STUBS[3] = { (void*)&Hook_NewA, (void*)&Hook_NewB, (void*)&Hook_NewX };
+
 static void __cdecl ChgCheck(int i, DWORD* r)
 {
     g_chgCalls[i]++;
@@ -1639,9 +1733,10 @@ static void __cdecl ChgCheck(int i, DWORD* r)
     case L_ECX:  node = r[6]; break;
     case L_ARG1: node = r[9]; break;
     }
-    if ((i == 13 || i == 14) && node) PendForget(node);                          // v1.7.5: destroyed
+    if ((i == 13 || i == 14) && node) { PendForget(node); NewNodeForget(node); }   // v1.7.5 / v1.10: destroyed
     bool dirty;
     if (h.rule == R_NEVER) dirty = false;
+    else if (h.rule == R_CREATE) dirty = g_partialCreate == 0 || !g_newOk;      // v1.10: decided at the next walk
     else if (h.rule == R_ALWAYS) dirty = true;
     else if (!g_relValid || !node) dirty = true;           // no cache to protect / unknown node
     else {
@@ -1988,6 +2083,20 @@ static void CensusCheck(DWORD dirtyMask, DWORD calledMask, bool safety)
     g_cenActualSum += g_actual.size();
     if (g_frameFallback) { InvalidateCache(); g_cenSkipped++; return; }
     if (!g_cacheValid || dirtyMask) {            // full walk frame: rebuild from it
+        if (dirtyMask == SHADOW_BIT && g_cacheValid) {   // v1.10: creations were the only reason: would the cache have been right?
+            long si = SimulateCached();
+            if (si < 0 && !g_simFallback) { g_shadowOkWin++; g_totShadowOk++; }
+            else if (si < 0) { g_shadowFbWin++; g_totShadowFb++; }
+            else {
+                g_shadowBadWin++; g_totShadowBad++;
+                if (g_shadowDetails < 50) {
+                    g_shadowDetails++;
+                    DWORD nd = g_actual[si];
+                    Log(g_cacheLog, "SHADOW-MISS frame %lu: creation-only frame, did-work #%ld of %u not in cache: node %08lX link %08lX flags %08lX parent %08lX\n",
+                        g_frameNo, si, (unsigned)g_actual.size(), nd, RD(nd + 0x258), RD(nd + 0x1F4), RD(nd + 0x18));
+                }
+            }
+        }
         for (int k = 0; k < NUM_CHG; k++) if (dirtyMask & (1u << k)) g_chgDirtyFrames[k]++;
         g_cenRebuilds++; g_totRebuilds++;
         RebuildCache();
@@ -2046,6 +2155,8 @@ static void DumpHooks(double secs)
     Log(g_cacheLog, "#   key search (v1.9): calls %I64u, hint used %I64u, searched %I64u, compare checks %I64u, KEY MISMATCHES %I64u\n",
         g_totKsCalls, g_totKsHit, g_totKsMiss, g_totKsCmp, g_totKsCmpBad);
     Log(g_cacheLog, "#   ms event loop (v1.9.4): increments %I64u, milliseconds skipped %I64u\n", g_totMsSteps, g_totMsSkipped);
+    Log(g_cacheLog, "#   new nodes (v1.10): %I64u; frames with an active new node %I64u, creation-only frames %I64u; shadow ok %I64u, SHADOW BAD %I64u, shadow fallback %I64u\n",
+        g_totNew, g_totNewActive, g_totCreateOnly, g_totShadowOk, g_totShadowBad, g_totShadowFb);
     Log(g_cacheLog, "#   ListSort: relevant order changed %I64u, unchanged %I64u; StartAnim: new active %I64u (in tree %I64u, not in tree %I64u), "
                     "already cached %I64u, stopped at once %I64u; pending set %lu%s\n",
         g_sortChanged, g_sortSame, g_startNew, g_startInTree, g_startOffTree, g_startCached, g_startStopped,
@@ -2079,7 +2190,7 @@ static void FlushWindow(ULONGLONG now)
     for (int i = 0; i < NUM_CHG; i++) { chgTotal += g_chgCalls[i]; relTot += g_chgRelevant[i]; irrTot += g_chgIrrelevant[i]; }
     Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f,%s,%d,%.0f,%I64u,%I64u,%ld,%I64u,"
                "%d,%lu,%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%lu,%I64u,%I64u,%lu,%lu,%lu,%.3f,%lu,%lu,%.3f,%.3f,%lu,%lu,%lu,%lu,%d,"
-               "%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%ld,%d,%lu,%lu,%lu,%.3f,%lu,%d,%lu,%lu\n",
+               "%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%ld,%d,%lu,%lu,%lu,%.3f,%lu,%d,%lu,%lu,%d,%lu,%lu,%lu,%lu,%lu,%lu\n",
         secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
         (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
         g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks,
@@ -2102,7 +2213,9 @@ static void FlushWindow(ULONGLONG now)
         g_tfCalls, (g_tfCalls && g_tscPerMs > 0)
             ? (double)(((ULONGLONG)g_tfSumHi << 32) | g_tfSumLo) / g_tscPerMs / g_tfCalls : 0.0,   // v1.9.5
         g_pfDist,                                                                          // v1.9.7
-        g_looseOk ? g_looseSkip : -1, g_looseVisits, g_sceneVisits);                       // v1.9.8 / v1.9.9
+        g_looseOk ? g_looseSkip : -1, g_looseVisits, g_sceneVisits,                        // v1.9.8 / v1.9.9
+        g_newOk ? g_partialCreate : -1, g_newWin, g_newActiveWin, g_createOnlyWin, g_shadowOkWin, g_shadowBadWin, g_shadowFbWin);   // v1.10
+    g_newWin = g_newActiveWin = g_createOnlyWin = g_shadowOkWin = g_shadowBadWin = g_shadowFbWin = 0;
     g_totLooseVisits += g_looseVisits; g_looseVisits = 0;
     g_totSceneVisits += g_sceneVisits; g_sceneVisits = 0;
     g_tfCalls = 0; g_tfSumLo = g_tfSumHi = 0;
@@ -2219,10 +2332,10 @@ static void PollHotkey(ULONGLONG now)
         bool downF4 = mods && (GetAsyncKeyState(VK_F4) & 0x8000);
         if (downF4 && !down4prev) {
             FlushWindow(now);
-            g_keyHint = !g_keyHint;
-            Log(g_log, "# %.1f s: key hint %s\n", (now - g_startTick) / 1000.0, g_keyHint ? "ON" : "OFF");
-            UpdateTitle();
-            Announce(g_keyHint ? "Hint on" : "Hint off", 11);
+            g_partialCreate = g_partialCreate == 1 ? 2 : g_partialCreate == 2 ? 0 : 1;   // v1.10 (was: key hint)
+            Log(g_log, "# %.1f s: partial create %s\n", (now - g_startTick) / 1000.0,
+                g_partialCreate == 2 ? "ON" : g_partialCreate == 1 ? "SHADOW" : "OFF");
+            Announce(g_partialCreate == 2 ? "Create: on" : g_partialCreate == 1 ? "Create: shadow" : "Create: off", 11);
         }
         down4prev = downF4;
     }
@@ -2280,13 +2393,14 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 9 point 9 ready. Walk: %s. %s.%s%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 10 ready. Walk: %s. %s.%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
                                                          : (g_keyCompare ? " Keys: Original, compare on." : " Keys: Original."),   // v1.9
                     !g_msOk ? " Loop: off." : g_msFast ? " Loop: Fast." : " Loop: Original.",   // v1.9.4
-                    !g_looseOk ? " Skip: unavailable." : g_looseSkip == 2 ? " Skip: all." : g_looseSkip == 1 ? " Skip: loose." : " Skip: off.");   // v1.9.9
+                    !g_looseOk ? " Skip: unavailable." : g_looseSkip == 2 ? " Skip: all." : g_looseSkip == 1 ? " Skip: loose." : " Skip: off.",   // v1.9.9
+                    !g_newOk ? " Create: unavailable." : g_partialCreate == 2 ? " Create: on." : g_partialCreate == 1 ? " Create: shadow." : " Create: off.");   // v1.10
         Announce(say, g_mode);
     }
     PollHotkey(now);
@@ -2300,7 +2414,21 @@ static void __cdecl Hook_Driver(void)
     g_slerpSum += g_slerpCalls; g_slerpFrames++; g_slerpCalls = 0;   // v1.5: rotation calls per frame
 
     // v1.7: census set-up. dirtyMask = hooks that said "dirty" since the last walk started.
+    bool shadowFrame = false;                                                       // v1.10
+    {
+        LONG c = g_newN; bool over = g_newOverflow != 0;
+        if (c > NEW_MAX) { c = NEW_MAX; over = true; }
+        if (c > 0 || over) {
+            g_newWin += (DWORD)c; g_totNew += (ULONGLONG)c;
+            if (g_partialCreate > 0 && g_newOk) {
+                if (over || AnyNewActive(c)) { g_chgDirty[4] = 1; g_newActiveWin++; g_totNewActive++; }
+                else { g_createOnlyWin++; g_totCreateOnly++; if (g_partialCreate == 1) shadowFrame = true; }
+            }
+        }
+        g_newN = 0; g_newOverflow = 0;
+    }
     DWORD dirtyMask  = g_chgOk ? TakeMask(g_chgDirty) : 0;
+    if (shadowFrame) dirtyMask |= SHADOW_BIT;                                      // v1.10: full frame, checked in CensusCheck
     DWORD calledMask = g_chgOk ? TakeMask(g_chgCalled) : 0;
     if (g_forceDirty) { dirtyMask |= 0x80000000u; g_forceDirty = 0; }               // v1.7.5: cached frame fell back
     bool cachedMode = g_frameMode == MODE_CACHED && !g_cacheBroken;                  // v1.7.5
@@ -2442,6 +2570,7 @@ static bool SuspendOthersSafely(void)
                 if (g_tfOk && (InRange(c.Eip, ADDR_TF0, 5) || InRange(c.Eip, ADDR_TF1, 5))) ok = false;   // v1.9.5
                 if (g_looseOk && InRange(c.Eip, ADDR_LOOSE, 15)) ok = false;                    // v1.9.8
                 if (g_scenesOk && InRange(c.Eip, ADDR_SCENES, 6)) ok = false;                   // v1.9.9
+                if (g_newOk) for (int k = 0; k < 3 && ok; k++) if (InRange(c.Eip, NEW_SITES[k], 5)) ok = false;   // v1.10
                 if (g_chgOk)                                                              // v1.6
                     for (int k = 0; k < NUM_CHG && ok; k++)
                         if (InRange(c.Eip, CHG[k].addr, CHG[k].steal)) ok = false;
@@ -2504,6 +2633,8 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_msFast          = GetPrivateProfileIntA("X3Perf", "MsLoopFast", 1, ini);                 // v1.9.4
     g_pfDist          = GetPrivateProfileIntA("X3Perf", "PrefetchDistance", 6, ini);           // v1.9.7
     g_looseSkip       = GetPrivateProfileIntA("X3Perf", "SkipMode", 2, ini);                   // v1.9.8 LooseSkip; v1.9.9 SkipMode 0-2
+    g_partialCreate   = GetPrivateProfileIntA("X3Perf", "PartialCreate", 1, ini);              // v1.10
+    if (g_partialCreate < 0 || g_partialCreate > 2) g_partialCreate = 1;
     if (g_looseSkip < 0 || g_looseSkip > 2) g_looseSkip = 2;
     if (g_pfDist < 1 || g_pfDist > 64) g_pfDist = 6;
     g_keyCompare      = GetPrivateProfileIntA("X3Perf", "KeyCompare", 0, ini);                 // v1.9
@@ -2523,12 +2654,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.9.9 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.10 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.9.9 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.10 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.9.9 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.10 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -2558,6 +2689,10 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_tfOk = BytesMatch(ADDR_TF0, SIG_TF0, 5) && BytesMatch(ADDR_TF1, SIG_TF1, 5);          // v1.9.5
     g_looseOk = BytesMatch(ADDR_LOOSE, SIG_LOOSE, sizeof(SIG_LOOSE));                       // v1.9.8
     g_scenesOk = g_looseOk && BytesMatch(ADDR_SCENES, SIG_SCENES, sizeof(SIG_SCENES));      // v1.9.9
+    g_newOk = true;                                                                          // v1.10
+    for (int k = 0; k < 3; k++) if (!BytesMatch(NEW_SITES[k], NEW_SIGS[k], 5)) g_newOk = false;
+    Log(g_log, "# new-node recorder: %s; PartialCreate %d (%s)\n", g_newOk ? "on" : "bytes differ - off (creations stay full frames)",
+        g_partialCreate, g_partialCreate == 2 ? "ON" : g_partialCreate == 1 ? "SHADOW" : "OFF");
     Log(g_log, "# scene-list loops: %s\n", g_scenesOk ? "replaced" : "bytes differ - not hooked");
     Log(g_log, "# loose-list loop: %s; start %s\n", g_looseOk ? "replaced" : "bytes differ - not hooked",
         g_looseSkip ? "SKIP" : "WALK");
@@ -2592,7 +2727,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.9.9 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.10 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
@@ -2660,6 +2795,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         }
     }
     if (ok && g_scenesOk) ok = WriteJump(ADDR_SCENES, 6, (DWORD)&Hook_Scenes);   // v1.9.9
+    for (int k = 0; ok && g_newOk && k < 3; k++) ok = WriteJump(NEW_SITES[k], 5, (DWORD)NEW_STUBS[k]);   // v1.10
     ResumeAll();
 
     if (!ok) { Log(g_log, "# ERROR: patch write failed\n"); return 0; }
@@ -2674,7 +2810,8 @@ static DWORD WINAPI InstallThread(LPVOID)
                "stack_checks,stack_mismatches,projection_frames,projection_pass_ms_avg,parent_mismatches,"
                "cached_frames,walk_ms_cached_avg,walk_ms_full_avg,cached_root_fallbacks,cached_resumes,safety_checks,safety_failures,cache_off,"
                "key_mode,key_compare,key_calls,key_no_hint_slot,key_hit_same,key_hit_next,key_miss,key_cmp_checks,key_cmp_mismatches,"
-               "live_nodes,ms_loop,ms_steps,ms_skipped,tf_calls,tf_ms_avg,pf_dist,skip_mode,loose_visits,scene_visits\n");   // v1.9 / v1.9.2 / v1.9.4 / v1.9.5 / v1.9.7
+               "live_nodes,ms_loop,ms_steps,ms_skipped,tf_calls,tf_ms_avg,pf_dist,skip_mode,loose_visits,scene_visits,"
+               "create_mode,new_nodes,new_active_frames,create_only_frames,shadow_ok,shadow_bad,shadow_fallback\n");   // v1.10   // v1.9 / v1.9.2 / v1.9.4 / v1.9.5 / v1.9.7
     return 0;
 }
 

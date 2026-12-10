@@ -1,21 +1,26 @@
-# X3Perf 1.9.9: skip idle roots in the scene lists too
+# X3Perf 1.10: node creation no longer forces a full walk (when the new nodes are idle)
 
-Game behaviour otherwise as 1.9.8 (Walk: Cached, Keys: Fast, profiler off).
+Game behaviour otherwise as 1.9.9 (Walk: Cached, Keys: Fast, Skip: all, profiler off).
 
-1.9.8 stopped the walk driver from reading every idle node on the loose-node list in cached
-frames (-0.6 ms; 16.95 h overnight, 0 safety failures). After the loose list, the driver walks
-every scene's two root lists the same way. 1.9.9 replaces those loops too:
-- Full frames: the same loops in C, in the game's order; each cached root notes which list and
-  scene it came from.
-- Cached frames: only the cached roots are visited, in order; idle roots are not read.
-- If a visit has to fall back to full walking, the walk continues in full exactly where the
-  game would be (rest of that list, the scene's second list, then the following scenes).
+In the real-play trip, fights turned most frames into full walks. The main reason: every
+time the game creates a scene node (weapon fire, debris, effects, ships arriving), X3Perf made
+that frame a full walk, about 18,000 frames in that hour. Most new nodes are not doing any
+animation work yet when the walk comes round, and an idle node does nothing in the walk.
 
-Hotkey (Fn Lock on): Ctrl+Shift+F2 cycles "Skip: all" (loose + scenes) -> "Skip: loose"
-(= 1.9.8) -> "Skip: off" -> all. Log: skip_mode (2 / 1 / 0), loose_visits, scene_visits.
+1.10 records each new node when the game finishes creating it, and at the next walk checks
+whether any of them is active. Only then is a full walk needed. Destroyed nodes are dropped
+from the list first, so freed memory is never read.
 
-Build: `build.bat`. On load: "X 3 Perf 1 point 9 point 9 ready. ... Skip: all."
+Three settings (Ctrl+Shift+F4 cycles, spoken):
+- "Create: shadow" (start): frames stay full as before, but on frames where creations were
+  the only reason, the cache is first checked against the full walk. Log: shadow_ok /
+  shadow_bad (bad = the cache would have missed work; SHADOW-MISS lines in the cache log).
+- "Create: on": those frames use the cache (the safety net still checks every 120th frame).
+- "Create: off": as 1.9.9.
 
-## Test (X01 home sector, standing still, no SETA, walk Cached)
-"Skip: all" (as loaded) 4 min -> F2 "Skip: loose" 4 min -> F2 F2 "Skip: all" 4 min ->
-F2 "Skip: loose" 4 min. (F2 twice from loose goes off -> all.) Then quit.
+Build: `build.bat`. On load: "X 3 Perf 1 point 10 ready. ... Create: shadow."
+
+## Test
+1. X01 home sector, standing still, no SETA, ~5 minutes in shadow: shadow_bad must stay 0.
+2. F4 -> "Create: on": ~5 minutes; then F4 F4 -> shadow -> on as wanted.
+3. Best: fly somewhere busy / near a fight with "Create: on" and compare with "Create: off".
