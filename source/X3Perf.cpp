@@ -311,6 +311,16 @@
 //                    Present long = waiting for the GPU; neither = waiting on something else.
 //                    PartialCreate default is now 2 (on). FrameTiming=0 turns this off.
 //                    Tagged "v1.11".
+//   1.11.1 2026-12-10 1.11 result: Present 0.4-0.5 ms (GPU not the limit); game thread ~95% busy
+//                    calm and in battle; battle frame 17-21 ms = walk 4-6 + Present 0.5 + the
+//                    game's own work 12-15 ms. Windows "Best performance" cut E-core frames 44% ->
+//                    4% with no gain at matched battle load (core pinning dropped). 1.11.1 = 1.11
+//                    with the 1.8 sampling profiler ON (Profile=1) to find where those 12-15 ms
+//                    go. Change to the profiler: it now writes a profile for each window of
+//                    ProfileEvery seconds (default 30) and then starts again from zero, so calm
+//                    and battle stretches can be told apart (1.8-1.9.7: one running total).
+//                    Note: sampling pauses the game thread ~1,000 times a second, so frame
+//                    times in this build are a little higher than 1.11. Tagged "v1.11.1".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -1998,6 +2008,7 @@ static void FollowStartSamples(void)            // v1.7.3: right after the walk
 // only reads its registers and stack words; counting happens after it has been resumed.
 // ===========================================================================
 static int  g_profile = 1;
+static int  g_profEvery = 30;                    // v1.11.1: seconds per profile window (then reset)
 static FILE* g_profLog;
 #define PROF_BITS 16
 #define PROF_SIZE (1u << PROF_BITS)
@@ -2051,12 +2062,15 @@ static DWORD WINAPI ProfThread(LPVOID)
         g_profSamples++; if (inWalk) g_profWalk++;
         ProfAdd(g_pEip, eip, inWalk); ProfAdd(g_pRet1, r1, inWalk); ProfAdd(g_pRet2, r2, inWalk);
         ULONGLONG now = GetTickCount64();
-        if (now - lastDump >= 60000 && g_profLog) {
+        if (now - lastDump >= (ULONGLONG)g_profEvery * 1000 && g_profLog) {
+            double from = (lastDump - g_startTick) / 1000.0;            // v1.11.1: per-window profile
             lastDump = now;
             double secs = (now - g_startTick) / 1000.0;
-            fprintf(g_profLog, "# %.0f s: samples %ld, in walk %ld, failed %ld, walk mode %s\n",
-                    secs, g_profSamples, g_profWalk, g_profFails, MODE_NAMES[g_frameMode]);
+            fprintf(g_profLog, "# window %.1f-%.1f s: samples %ld, in walk %ld, failed %ld, walk mode %s\n",
+                    from, secs, g_profSamples, g_profWalk, g_profFails, MODE_NAMES[g_frameMode]);
             ProfDump("eip", g_pEip, secs); ProfDump("ret1", g_pRet1, secs); ProfDump("ret2", g_pRet2, secs);
+            memset(&g_pEip, 0, sizeof(g_pEip)); memset(&g_pRet1, 0, sizeof(g_pRet1)); memset(&g_pRet2, 0, sizeof(g_pRet2));
+            g_profSamples = g_profWalk = g_profFails = 0;
         }
     }
     return 0;                                               // not reached (build fix: C4716)
@@ -2517,7 +2531,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 11 ready. Walk: %s. %s.%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 11 point 1 ready. Walk: %s. %s.%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
@@ -2754,7 +2768,9 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_writerTrace     = GetPrivateProfileIntA("X3Perf", "WriterTrace", 1, ini);                // v1.7.2
     g_allowCache      = GetPrivateProfileIntA("X3Perf", "AllowCache", 0, ini);                 // v1.7.5
     g_safetyEvery     = GetPrivateProfileIntA("X3Perf", "SafetyEvery", 120, ini);              // v1.7.5
-    g_profile         = GetPrivateProfileIntA("X3Perf", "Profile", 0, ini);                    // v1.8 (v1.9.3: default 0)
+    g_profile         = GetPrivateProfileIntA("X3Perf", "Profile", 1, ini);                    // v1.8 (v1.9.3: default 0; v1.11.1: 1)
+    g_profEvery       = GetPrivateProfileIntA("X3Perf", "ProfileEvery", 30, ini);              // v1.11.1
+    if (g_profEvery < 5) g_profEvery = 5;
     g_keyFast         = GetPrivateProfileIntA("X3Perf", "KeyFast", 1, ini);                    // v1.9.1
     g_keyHint         = GetPrivateProfileIntA("X3Perf", "KeyHint", 1, ini);                    // v1.9
     g_keyPrefetch     = GetPrivateProfileIntA("X3Perf", "KeyPrefetch", 1, ini);                // v1.9.1
@@ -2783,12 +2799,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.11 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.11.1 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.11 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.11.1 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.11 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.11.1 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -2861,7 +2877,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.11 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.11.1 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
