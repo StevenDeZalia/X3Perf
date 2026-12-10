@@ -1,23 +1,23 @@
-# X3Perf 1.12: cheaper bookkeeping on full walks
+# X3Perf 1.13: measuring the collision pass and D3DX use
 
-Two battle profiles (1.11.1, 1.11.2) showed X3Perf's own "tree" table costing ~2.2 ms per frame
-at the battle peak: every visited node (~58,000) went into a 2 MB table on every full walk, only
-so that a short list of pending nodes could later ask "was I in the scene?". 1.12 checks just the
-pending nodes (a small table plus an 8 KB filter). Game behaviour unchanged; when unsure, a
-pending node is kept (which can only make the cache more careful).
+Game behaviour as 1.12 (Create: on, Pending: new). Measurement only. Profiler on.
 
-Ctrl+Shift+F1 cycles Pending: new -> check -> old.
-- new (default): the 1.12 check.
-- check: the 1.11 table decides; the new check is compared. pend_unsafe must stay 0
-  (pend_extra_kept > 0 is allowed: those are kept to be safe).
-- old: exactly 1.11.
-Also: the loaded modules are listed at the start of X3Perf.log and in X3Perf-profile.log, so
-system DLL addresses in the profile can be named. Profiler stays on (as 1.11.2).
+1. The game's largest battle-growing function, 0x45DC90, looks like a pairwise collision /
+   proximity test (each object against the objects of the lists its class pairs with: radius sum,
+   per-axis distance, then a float distance). 1.13 times it per frame, counts how many object
+   pairs it looks at, and samples the object count of each of its 32 lists. If pairs grow with
+   the square of the object count, a sorted / grid broad phase could cut it a lot (later).
+2. D3DX: counts calls to each of the game's 22 d3dx9_37.dll imports (per second).
+3. Profiler: for samples outside X3TC.exe (D3DX, driver, ntdll), the game code that called in.
 
-On load: "X 3 Perf 1 point 12 ready. ... Pending: new."
-New log columns (end of line): pend_mode, pending, pend_pruned, pend_unsafe, pend_extra_kept.
+Logs:
+- X3Perf.log new columns: collide_on, collide_calls, collide_ms_per_frame, collide_ms_max_call,
+  collide_pairs_per_frame, collide_objects_avg, collide_objects_max.
+- X3Perf-collide.log: every 10 s the largest object count of each of the 32 lists, and D3DX
+  calls per second by function.
+- X3Perf-profile.log: new table "xcall".
 
-Test (same as before: stay put, same view):
-1. Load the pre-battle save, wait ~1 minute, run x3perf.battle once, ~2 minutes of battle.
-2. Optional A/B: reload, Ctrl+Shift+F1 twice ("Pending: old"), same battle.
-3. Optional check: Ctrl+Shift+F1 once from new ("Pending: check") during a battle.
+On load: "X 3 Perf 1 point 13 ready. ... Collision timing on."
+
+Test (stay put, same view): load the pre-battle save, wait ~1 minute, run x3perf.battle once,
+~2 minutes of battle. For normal play set Profile=0 in X3Perf.ini.

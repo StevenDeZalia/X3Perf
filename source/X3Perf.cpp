@@ -347,6 +347,30 @@
 //                    collected in modes 1. Also logs the loaded modules (X3Perf.log at start,
 //                    X3Perf-profile.log at the first window) to name the system DLLs in the
 //                    profile. Profiler stays on. Tagged "v1.12".
+//   1.13 2026-12-10  1.12 result: full walk -0.69 ms at matched battle load; check mode 109,261
+//                    decisions, 0 unsafe, 0 extra. Battle frame still ~24 ms: largest game
+//                    function 0x45DC90 (2.3-3.1 ms), D3DX library 1.6 ms, ntdll 0.8 ms.
+//                    MEASUREMENT only (game unchanged):
+//                    - 0x45DC90 (__stdcall, 1 arg: an object whose +0x50 points to 32 lists of
+//                      objects, 0xC apart; called once per object of one class from 0x43AF6F,
+//                      its only caller). Code reading (MEDIUM): for each object of each list it
+//                      walks the object lists the class pairs with, skips by flags, adds the
+//                      two radii (+0xA4), compares |dx|, |dy|, |dz| of the positions at
+//                      [obj+0x70]+0x30/34/38 against that, then a float distance: a pairwise
+//                      collision / proximity test. 1.13 times it at its call site (0x43AF6F
+//                      redirected to a wrapper), counts the inner-loop steps (pairs looked at)
+//                      at 0x45E9D0 (the loop's "next" point: 7 bytes moved into a stub that
+//                      counts first, so the loop's compare flags are untouched), and on every
+//                      30th call counts the objects in each of the 32 lists (read-only).
+//                    - D3DX: the game's 22 imports from d3dx9_37.dll are counted through
+//                      their import-table slots (a stub does "lock inc counter; jmp original").
+//                      Calls through D3DX COM objects (effects) are not seen this way.
+//                    - Profiler: for every sample outside X3TC.exe, the first return address
+//                      into X3TC.exe found on the stack (following a call instruction) is
+//                      recorded ("xcall" table): which game code led into the DLL or system.
+//                    New file X3Perf-collide.log (every 10 s: per-list object maxima, D3DX
+//                    counts). CollideMeasure=0 / D3DXCount=0 switch the parts off.
+//                    Tagged "v1.13".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -2104,7 +2128,15 @@ static void LogModules(FILE* f);               // v1.12
 #define PROF_BITS 16
 #define PROF_SIZE (1u << PROF_BITS)
 struct ProfTab { DWORD key[PROF_SIZE]; DWORD all[PROF_SIZE]; DWORD walk[PROF_SIZE]; DWORD used; };
-static ProfTab g_pEip, g_pRet1, g_pRet2;
+static ProfTab g_pEip, g_pRet1, g_pRet2, g_pXcall;   // v1.13: xcall
+static inline bool AfterCall(DWORD v)            // v1.13: v follows a call instruction in X3TC.exe
+{
+    const BYTE* p = (const BYTE*)v;
+    return p[-5] == 0xE8 || (p[-6] == 0xFF && p[-5] == 0x15)
+        || (p[-2] == 0xFF && (p[-1] & 0xF8) == 0xD0)
+        || (p[-3] == 0xFF && (p[-2] & 0xF8) == 0x50 && p[-2] != 0x54)
+        || (p[-6] == 0xFF && (p[-5] & 0xF8) == 0x90 && p[-5] != 0x94);
+}
 static volatile LONG g_profSamples, g_profWalk, g_profFails;
 static void ProfAdd(ProfTab& t, DWORD k, bool inWalk)
 {
@@ -2137,7 +2169,7 @@ static DWORD WINAPI ProfThread(LPVOID)
         Sleep(1);
         if (!g_mainThread) continue;
         bool inWalk = g_inWalk != 0;
-        DWORD eip = 0, r1 = 0, r2 = 0;
+        DWORD eip = 0, r1 = 0, r2 = 0, xc = 0;
         if (SuspendThread(g_mainThread) == (DWORD)-1) { g_profFails++; continue; }
         CONTEXT c; c.ContextFlags = CONTEXT_CONTROL;
         if (GetThreadContext(g_mainThread, &c)) {
@@ -2146,12 +2178,22 @@ static DWORD WINAPI ProfThread(LPVOID)
                 const DWORD* fp = (const DWORD*)c.Ebp;
                 if (fp) { r1 = fp[1]; const DWORD* fp2 = (const DWORD*)fp[0]; if (fp2) r2 = fp2[1]; }
             } __except (EXCEPTION_EXECUTE_HANDLER) { r1 = r2 = 0; }
+            if (eip < 0x00401000 || eip >= 0x00532000) {                // v1.13: outside the game: which game call led here
+                __try {
+                    const DWORD* sp = (const DWORD*)c.Esp;
+                    for (int i = 0; i < 128; i++) {
+                        DWORD v = sp[i];
+                        if (v >= 0x00401006 && v < 0x00532000 && AfterCall(v)) { xc = v; break; }
+                    }
+                } __except (EXCEPTION_EXECUTE_HANDLER) { xc = 0; }
+            }
         }
         inWalk = inWalk && g_inWalk != 0;
         ResumeThread(g_mainThread);
         if (!eip) { g_profFails++; continue; }
         g_profSamples++; if (inWalk) g_profWalk++;
         ProfAdd(g_pEip, eip, inWalk); ProfAdd(g_pRet1, r1, inWalk); ProfAdd(g_pRet2, r2, inWalk);
+        if (xc) ProfAdd(g_pXcall, xc, inWalk);                       // v1.13
         ULONGLONG now = GetTickCount64();
         if (now - lastDump >= (ULONGLONG)g_profEvery * 1000 && g_profLog) {
             double from = lastDump > g_startTick ? (lastDump - g_startTick) / 1000.0 : 0.0;   // v1.11.1; v1.11.2: no underflow
@@ -2160,8 +2202,9 @@ static DWORD WINAPI ProfThread(LPVOID)
             fprintf(g_profLog, "# window %.1f-%.1f s: samples %ld, in walk %ld, failed %ld, walk mode %s\n",
                     from, secs, g_profSamples, g_profWalk, g_profFails, MODE_NAMES[g_frameMode]);
             ProfDump("eip", g_pEip, secs); ProfDump("ret1", g_pRet1, secs); ProfDump("ret2", g_pRet2, secs);
+            ProfDump("xcall", g_pXcall, secs);                                 // v1.13
             static bool modsLogged; if (!modsLogged) { modsLogged = true; LogModules(g_profLog); }   // v1.12
-            memset(&g_pEip, 0, sizeof(g_pEip)); memset(&g_pRet1, 0, sizeof(g_pRet1)); memset(&g_pRet2, 0, sizeof(g_pRet2));
+            memset(&g_pEip, 0, sizeof(g_pEip)); memset(&g_pRet1, 0, sizeof(g_pRet1)); memset(&g_pRet2, 0, sizeof(g_pRet2)); memset(&g_pXcall, 0, sizeof(g_pXcall));
             g_profSamples = g_profWalk = g_profFails = 0;
         }
     }
@@ -2332,6 +2375,128 @@ static void CpuNow(ULONG64* cyc, ULONGLONG* thr, ULONGLONG* proc)   // main thre
     *proc = GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u) ? FtTo100ns(k) + FtTo100ns(u) : 0;
 }
 
+// v1.13: collision pass measurement (0x45DC90) and D3DX import counts
+#define ADDR_COLLIDE      0x0045DC90
+#define SITE_COLLIDE_CALL 0x0043AF6F
+#define ADDR_PAIRNEXT     0x0045E9D0
+static const BYTE SIG_COLLIDE[12]  = { 0x55, 0x8B, 0xEC, 0x83, 0xE4, 0xF0, 0x83, 0xEC, 0x74, 0x8B, 0x55, 0x08 };
+static const BYTE SIG_PAIRNEXT[13] = { 0x8B, 0x74, 0x24, 0x3C, 0x83, 0x3E, 0x00, 0x89, 0x74, 0x24, 0x14, 0x0F, 0x85 };
+static int   g_collideMeasure = 1, g_d3dxCount = 1;
+static bool  g_colOk;
+static DWORD g_backPair = 0x0045E9D7;
+static DWORD g_colPairs;                         // game thread only
+static DWORD g_colCallsWin, g_colPairsWin, g_colObjSamples, g_colObjSum, g_colObjMax, g_colCallNo;
+static double g_colMsSum, g_colMsMax;
+static DWORD g_colClassMax[32];                  // per 10 s (collide log)
+static ULONGLONG g_colLastLog;
+static FILE* g_colLog;
+typedef void (__stdcall *CollideFn)(DWORD);
+static DWORD CountColObjects(DWORD obj)
+{
+    DWORD total = 0;
+    __try {
+        DWORD tab = RD(obj + 0x50);
+        for (int c = 0; c < 32; c++) {
+            DWORD n = RD(tab + c * 0xC), k = 0;
+            while (n && RD(n) != 0 && k < 200000) { k++; n = RD(n); }
+            total += k;
+            if (k > g_colClassMax[c]) g_colClassMax[c] = k;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    return total;
+}
+static void __stdcall Hook_Collide(DWORD obj)
+{
+    if ((g_colCallNo++ % 30) == 0) {             // every 30th call: object counts (reading the lists warms them)
+        DWORD n = CountColObjects(obj);
+        g_colObjSamples++; g_colObjSum += n; if (n > g_colObjMax) g_colObjMax = n;
+    }
+    DWORD p0 = g_colPairs;
+    LARGE_INTEGER t0, t1;
+    QueryPerformanceCounter(&t0);
+    ((CollideFn)ADDR_COLLIDE)(obj);
+    QueryPerformanceCounter(&t1);
+    double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)g_qpf.QuadPart;
+    g_colCallsWin++; g_colMsSum += ms; if (ms > g_colMsMax) g_colMsMax = ms;
+    g_colPairsWin += g_colPairs - p0;
+}
+__declspec(naked) static void Hook_PairNext(void)   // 0x45E9D0: count, then the 2 moved instructions
+{
+    __asm {
+        inc  dword ptr [g_colPairs]
+        mov  esi, dword ptr [esp + 0x3C]
+        cmp  dword ptr [esi], 0
+        jmp  dword ptr [g_backPair]
+    }
+}
+
+struct DxImp { char name[48]; DWORD* slot; DWORD orig; volatile LONG calls; LONG last10; };
+static DxImp g_dx[32];
+static int   g_dxN;
+static BYTE* g_dxStubs;
+static int PrepareD3DXCounters(void)            // builds stubs; slots are written later (threads suspended)
+{
+    BYTE* exe = (BYTE*)GetModuleHandleA(NULL);
+    BYTE* dx = (BYTE*)GetModuleHandleA("d3dx9_37.dll");
+    if (!exe || !dx) return 0;
+    PIMAGE_NT_HEADERS ntx = (PIMAGE_NT_HEADERS)(dx + ((PIMAGE_DOS_HEADER)dx)->e_lfanew);
+    DWORD dxEnd = (DWORD)dx + ntx->OptionalHeader.SizeOfImage;
+    PIMAGE_NT_HEADERS nt = (PIMAGE_NT_HEADERS)(exe + ((PIMAGE_DOS_HEADER)exe)->e_lfanew);
+    IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dir.VirtualAddress) return 0;
+    g_dxStubs = (BYTE*)VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!g_dxStubs) return 0;
+    for (PIMAGE_IMPORT_DESCRIPTOR d = (PIMAGE_IMPORT_DESCRIPTOR)(exe + dir.VirtualAddress); d->Name; d++) {
+        if (_stricmp((const char*)(exe + d->Name), "d3dx9_37.dll") != 0) continue;
+        PIMAGE_THUNK_DATA32 names = (PIMAGE_THUNK_DATA32)(exe + d->OriginalFirstThunk);
+        DWORD* iat = (DWORD*)(exe + d->FirstThunk);
+        for (int i = 0; names[i].u1.AddressOfData && g_dxN < 32; i++) {
+            DWORD cur = iat[i];
+            if (cur < (DWORD)dx || cur >= dxEnd) continue;          // not pointing into d3dx9_37: leave it
+            DxImp& m = g_dx[g_dxN];
+            if (names[i].u1.Ordinal & IMAGE_ORDINAL_FLAG32) _snprintf_s(m.name, sizeof(m.name), _TRUNCATE, "#%lu", names[i].u1.Ordinal & 0xFFFF);
+            else strncpy_s(m.name, sizeof(m.name), (const char*)((PIMAGE_IMPORT_BY_NAME)(exe + names[i].u1.AddressOfData))->Name, _TRUNCATE);
+            m.slot = &iat[i]; m.orig = cur; m.calls = 0;
+            BYTE* st = g_dxStubs + g_dxN * 16;                       // lock inc [calls]; jmp [orig]
+            st[0] = 0xF0; st[1] = 0xFF; st[2] = 0x05; *(DWORD*)(st + 3) = (DWORD)&m.calls;
+            st[7] = 0xFF; st[8] = 0x25; *(DWORD*)(st + 9) = (DWORD)&m.orig;
+            g_dxN++;
+        }
+    }
+    FlushInstructionCache(GetCurrentProcess(), g_dxStubs, 4096);
+    return g_dxN;
+}
+static bool PatchD3DXSlots(void)
+{
+    for (int k = 0; k < g_dxN; k++) {
+        DWORD old;
+        if (!VirtualProtect(g_dx[k].slot, 4, PAGE_READWRITE, &old)) return false;
+        InterlockedExchange((volatile LONG*)g_dx[k].slot, (LONG)(DWORD)(g_dxStubs + k * 16));
+        VirtualProtect(g_dx[k].slot, 4, old, &old);
+    }
+    return true;
+}
+static void ColLogTick(ULONGLONG now)           // main thread, from FlushWindow
+{
+    if (!g_colLog || now - g_colLastLog < 10000) return;
+    double secs = (now - g_colLastLog) / 1000.0;
+    g_colLastLog = now;
+    char line[1200]; size_t L = 0;
+    L += _snprintf_s(line + L, sizeof(line) - L, _TRUNCATE, "%.1f,lists_max", (now - g_startTick) / 1000.0);
+    for (int c = 0; c < 32; c++) { L += _snprintf_s(line + L, sizeof(line) - L, _TRUNCATE, ",%lu", g_colClassMax[c]); g_colClassMax[c] = 0; }
+    fprintf(g_colLog, "%s\n", line);
+    if (g_dxN) {
+        L = 0;
+        L += _snprintf_s(line + L, sizeof(line) - L, _TRUNCATE, "%.1f,d3dx_calls_per_s", (now - g_startTick) / 1000.0);
+        for (int k = 0; k < g_dxN; k++) {
+            LONG c = InterlockedExchange(&g_dx[k].calls, 0);
+            if (c) L += _snprintf_s(line + L, sizeof(line) - L, _TRUNCATE, ",%s=%.0f", g_dx[k].name, c / secs);
+        }
+        fprintf(g_colLog, "%s\n", line);
+    }
+    fflush(g_colLog);
+}
+
 // v1.12: loaded modules (to name addresses in the profile)
 static void LogModules(FILE* f)
 {
@@ -2428,7 +2593,8 @@ static void FlushWindow(ULONGLONG now)
     Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f,%s,%d,%.0f,%I64u,%I64u,%ld,%I64u,"
                "%d,%lu,%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%lu,%I64u,%I64u,%lu,%lu,%lu,%.3f,%lu,%lu,%.3f,%.3f,%lu,%lu,%lu,%lu,%d,"
                "%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%ld,%d,%lu,%lu,%lu,%.3f,%lu,%d,%lu,%lu,%d,%lu,%lu,%lu,%lu,%lu,%lu,"
-               "%d,%lu,%.3f,%.3f,%.3f,%.3f,%.1f,%.1f,%.1f,%.1f,%lu,%d,%lu,%d,%lu,%lu,%lu,%lu\n",
+               "%d,%lu,%.3f,%.3f,%.3f,%.3f,%.1f,%.1f,%.1f,%.1f,%lu,%d,%lu,%d,%lu,%lu,%lu,%lu,"
+               "%d,%lu,%.3f,%.3f,%.0f,%.0f,%lu\n",
         secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
         (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
         g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks,
@@ -2457,8 +2623,14 @@ static void FlushWindow(ULONGLONG now)
         g_frameIntervals ? g_frameMsSum / g_frameIntervals : 0.0, g_frameMsMax,
         g_presWin ? g_presMsSum / g_presWin : 0.0, g_presMsMax,
         ftWin, ftCyc, ftThr, ftProc, g_ecoreWin, (int)g_hybrid, g_presOther,
-        g_pendMode, g_pendCountLast, g_pendPrunedWin, g_pendUnsafeWin, g_pendExtraWin);      // v1.12
+        g_pendMode, g_pendCountLast, g_pendPrunedWin, g_pendUnsafeWin, g_pendExtraWin,      // v1.12
+        g_colOk ? 1 : 0, g_colCallsWin, g_frames ? g_colMsSum / g_frames : 0.0, g_colMsMax,   // v1.13
+        g_frames ? (double)g_colPairsWin / g_frames : 0.0,
+        g_colObjSamples ? (double)g_colObjSum / g_colObjSamples : 0.0, g_colObjMax);
     g_pendPrunedWin = g_pendUnsafeWin = g_pendExtraWin = 0;
+    g_colCallsWin = g_colPairsWin = g_colObjSamples = g_colObjSum = g_colObjMax = 0;      // v1.13
+    g_colMsSum = g_colMsMax = 0;
+    ColLogTick(now);
     FrameTimingBase();                                                                   // v1.11
     g_newWin = g_newActiveWin = g_createOnlyWin = g_shadowOkWin = g_shadowBadWin = g_shadowFbWin = 0;
     g_totLooseVisits += g_looseVisits; g_looseVisits = 0;
@@ -2648,7 +2820,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 12 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 13 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
@@ -2657,7 +2829,8 @@ static void __cdecl Hook_Driver(void)
                     !g_looseOk ? " Skip: unavailable." : g_looseSkip == 2 ? " Skip: all." : g_looseSkip == 1 ? " Skip: loose." : " Skip: off.",   // v1.9.9
                     !g_newOk ? " Create: unavailable." : g_partialCreate == 2 ? " Create: on." : g_partialCreate == 1 ? " Create: shadow." : " Create: off.",   // v1.10
                     g_presOk && g_frameTiming ? " Frame timing on." : " Frame timing off.",   // v1.11
-                    g_pendMode == 1 ? " Pending: new." : g_pendMode == 2 ? " Pending: check." : " Pending: old.");   // v1.12
+                    g_pendMode == 1 ? " Pending: new." : g_pendMode == 2 ? " Pending: check." : " Pending: old.",   // v1.12
+                    g_colOk ? " Collision timing on." : " Collision timing off.");   // v1.13
         Announce(say, g_mode);
     }
     PollHotkey(now);
@@ -2836,6 +3009,7 @@ static bool SuspendOthersSafely(void)
                 if (g_scenesOk && InRange(c.Eip, ADDR_SCENES, 6)) ok = false;                   // v1.9.9
                 if (g_newOk) for (int k = 0; k < 3 && ok; k++) if (InRange(c.Eip, NEW_SITES[k], 5)) ok = false;   // v1.10
                 if (g_presOk && InRange(c.Eip, ADDR_PRESENT, 5)) ok = false;                    // v1.11
+                if (g_colOk && (InRange(c.Eip, SITE_COLLIDE_CALL, 5) || InRange(c.Eip, ADDR_PAIRNEXT, 7))) ok = false;   // v1.13
                 if (g_chgOk)                                                              // v1.6
                     for (int k = 0; k < NUM_CHG && ok; k++)
                         if (InRange(c.Eip, CHG[k].addr, CHG[k].steal)) ok = false;
@@ -2906,6 +3080,8 @@ static DWORD WINAPI InstallThread(LPVOID)
     if (g_partialCreate < 0 || g_partialCreate > 2) g_partialCreate = 2;
     g_frameTiming     = GetPrivateProfileIntA("X3Perf", "FrameTiming", 1, ini);                // v1.11
     g_pendMode        = GetPrivateProfileIntA("X3Perf", "PendMode", 1, ini);                   // v1.12
+    g_collideMeasure  = GetPrivateProfileIntA("X3Perf", "CollideMeasure", 1, ini);             // v1.13
+    g_d3dxCount       = GetPrivateProfileIntA("X3Perf", "D3DXCount", 1, ini);                  // v1.13
     if (g_pendMode < 0 || g_pendMode > 2) g_pendMode = 1;
     if (g_looseSkip < 0 || g_looseSkip > 2) g_looseSkip = 2;
     if (g_pfDist < 1 || g_pfDist > 64) g_pfDist = 6;
@@ -2924,14 +3100,19 @@ static DWORD WINAPI InstallThread(LPVOID)
     GetPrivateProfileStringA("X3Perf", "CacheFile", "X3Perf-cache.log", name, sizeof(name), ini);   // v1.6
     PathNextToDll(path, sizeof(path), name);
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
+    GetPrivateProfileStringA("X3Perf", "CollideFile", "X3Perf-collide.log", name, sizeof(name), ini);   // v1.13
+    PathNextToDll(path, sizeof(path), name);
+    g_colLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.12 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.13 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.12 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.13 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.12 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.13 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    Log(g_colLog, "# X3Perf 1.13 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -2966,6 +3147,15 @@ static DWORD WINAPI InstallThread(LPVOID)
     Log(g_log, "# new-node recorder: %s; PartialCreate %d (%s)\n", g_newOk ? "on" : "bytes differ - off (creations stay full frames)",
         g_partialCreate, g_partialCreate == 2 ? "ON" : g_partialCreate == 1 ? "SHADOW" : "OFF");
     g_presOk = g_frameTiming && BytesMatch(ADDR_PRESENT, SIG_PRESENT, sizeof(SIG_PRESENT));   // v1.11
+    {                                                                                   // v1.13
+        BYTE callSig[5]; callSig[0] = 0xE8; *(DWORD*)(callSig + 1) = ADDR_COLLIDE - (SITE_COLLIDE_CALL + 5);
+        g_colOk = g_collideMeasure && BytesMatch(SITE_COLLIDE_CALL, callSig, 5)
+               && BytesMatch(ADDR_COLLIDE, SIG_COLLIDE, sizeof(SIG_COLLIDE))
+               && BytesMatch(ADDR_PAIRNEXT, SIG_PAIRNEXT, sizeof(SIG_PAIRNEXT));
+        int nd = g_d3dxCount ? PrepareD3DXCounters() : 0;
+        Log(g_log, "# collision pass 0x45DC90: %s; D3DX import counters: %d\n",
+            !g_collideMeasure ? "off (ini)" : g_colOk ? "timed, pairs counted" : "bytes differ - off", nd);
+    }
     {
         char cores[300]; ReadCoreClasses(cores, sizeof(cores));
         Log(g_log, "# frame timing: %s; CPU: %s\n", !g_frameTiming ? "off (ini)" : g_presOk ? "Present wrapper 0x4DA500 timed" : "bytes at 0x4DA500 differ - off", cores);
@@ -3005,7 +3195,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.12 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.13 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
@@ -3053,6 +3243,7 @@ static DWORD WINAPI InstallThread(LPVOID)
     if (!suspended) { Log(g_log, "# ABORT: could not find a safe moment to patch\n"); return 0; }
 
     g_startTick = g_windowStart = GetTickCount64();
+    g_colLastLog = g_startTick;                                                 // v1.13
     g_lastHookDump = g_startTick;                                              // v1.6
     bool ok = WriteJump(ADDR_DRIVER, STEAL_DRIVER, (DWORD)&Hook_Driver);
     if (ok) ok = WriteJump(ADDR_VISIT, STEAL_VISIT, (DWORD)&Hook_Visit);   // v1.2: always (needed by every mode)
@@ -3080,6 +3271,9 @@ static DWORD WINAPI InstallThread(LPVOID)
     if (ok && g_scenesOk) ok = WriteJump(ADDR_SCENES, 6, (DWORD)&Hook_Scenes);   // v1.9.9
     for (int k = 0; ok && g_newOk && k < 3; k++) ok = WriteJump(NEW_SITES[k], 5, (DWORD)NEW_STUBS[k]);   // v1.10
     if (ok && g_presOk) ok = WriteJump(ADDR_PRESENT, 5, (DWORD)&Hook_Present);                     // v1.11
+    if (ok && g_colOk) ok = WriteJump(ADDR_PAIRNEXT, 7, (DWORD)&Hook_PairNext)                      // v1.13
+                         && WriteCall(SITE_COLLIDE_CALL, (DWORD)&Hook_Collide);
+    if (ok && g_dxN) ok = PatchD3DXSlots();                                                        // v1.13
     ResumeAll();
 
     if (!ok) { Log(g_log, "# ERROR: patch write failed\n"); return 0; }
@@ -3098,7 +3292,8 @@ static DWORD WINAPI InstallThread(LPVOID)
                "create_mode,new_nodes,new_active_frames,create_only_frames,shadow_ok,shadow_bad,shadow_fallback,"
                "frame_timing,presents,frame_ms_avg,frame_ms_max,present_ms_avg,present_ms_max,"
                "window_ms,main_cpu_ms,main_cpu_ms_coarse,process_cpu_ms,ecore_frames,hybrid,presents_other_thread,"
-               "pend_mode,pending,pend_pruned,pend_unsafe,pend_extra_kept\n");   // v1.11, v1.12   // v1.10   // v1.9 / v1.9.2 / v1.9.4 / v1.9.5 / v1.9.7
+               "pend_mode,pending,pend_pruned,pend_unsafe,pend_extra_kept,"
+               "collide_on,collide_calls,collide_ms_per_frame,collide_ms_max_call,collide_pairs_per_frame,collide_objects_avg,collide_objects_max\n");   // v1.11, v1.12, v1.13   // v1.10   // v1.9 / v1.9.2 / v1.9.4 / v1.9.5 / v1.9.7
     return 0;
 }
 
