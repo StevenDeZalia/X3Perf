@@ -265,6 +265,20 @@
 //                    any frame where the loose list or its nodes change a full frame.
 //                    Ctrl+Shift+F2: Loose Skip <-> Walk. Log: loose_skip, loose_visits.
 //                    Tagged "v1.9.8".
+//   1.9.9 2026-12-10 1.9.8 results: Skip 2.68 / 2.56 ms vs Walk 3.24 / 3.22 ms (-0.6 ms); overnight
+//                    16.95 h, 54,767 safety checks, 0 failures, walk 2.40-2.47 ms all night.
+//                    1.9.9 applies the same skip to the scene lists the driver walks next: for each
+//                    scene ([mgr+0x18] list), its roots at scene+8, then at scene+0x1C
+//                    (0x48FE1A-0x48FE5A). 0x48FE1A (mov ecx,[0x60464C], 6 bytes) becomes a jump to
+//                    our loop; everything from 0x48FE20 on is unchanged, so a visit in flight while
+//                    patching returns into the game's own loop (0x48FE37 / 0x48FE4D). Full frames:
+//                    the same loops in C, each recorded root notes its list (loose, scene+8,
+//                    scene+0x1C) and its scene. Cached frames: only the remaining cached roots are
+//                    visited, in order. A fallback resumes the full walk exactly where the game
+//                    would be: rest of that list, the scene's +0x1C list if it was in +8, then the
+//                    following scenes. Ctrl+Shift+F2 cycles Skip: all -> loose only -> off.
+//                    Log: skip_mode (2 all, 1 loose, 0 off), loose_visits, scene_visits.
+//                    Tagged "v1.9.9".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -462,8 +476,10 @@ static std::vector<DWORD> g_cache;        // simulated cached list
 static bool  g_cacheValid;
 static FILE* g_cacheLog;                  // v1.7: declared here (used by StackCheck)
 // v1.7.5: per-root cache and the cached walk
-struct RootRec { DWORD root, b, e; bool rel; bool loose; };   // v1.9.8: + loose (root from the loose-node list)
+struct RootRec { DWORD root, b, e; bool rel; bool loose; BYTE list; DWORD scene; };   // v1.9.8 loose; v1.9.9 list (1 loose, 2 scene+8, 3 scene+0x1C) and scene
 static volatile LONG g_inLoose;            // v1.9.8: the driver's loose-list loop is running (our C loop)
+static volatile LONG g_rootList;           // v1.9.9: list of the root being visited (0 unknown, 1 loose, 2 scene+8, 3 scene+0x1C)
+static volatile DWORD g_rootScene;         // v1.9.9: its scene
 static std::vector<RootRec> g_frameRoots;  // full frame: every root with work or relevant at cache time
 static std::vector<RootRec> g_croots;      // cache: roots with cached nodes, ranges into g_cache
 struct KeyHint {                            // v1.9 / v1.9.1: 64 bytes, one per cached node
@@ -1039,7 +1055,7 @@ static void __cdecl TopLevelVisit(DWORD node)
         if (g_censusOn) {                         // v1.7.5: per-root record for the cache / the check
             size_t e = g_actual.size();
             bool rel = g_relValid && RelLookup(node) != 0;
-            if (e > b || rel) { RootRec rr = { node, (DWORD)b, (DWORD)e, rel, g_inLoose != 0 }; g_frameRoots.push_back(rr); }
+            if (e > b || rel) { RootRec rr = { node, (DWORD)b, (DWORD)e, rel, g_inLoose != 0, (BYTE)g_rootList, g_rootScene }; g_frameRoots.push_back(rr); }
         }
         g_inWalk = 0;
         return;
@@ -1101,11 +1117,14 @@ static const DWORD ADDR_LOOSE = 0x0048FE05;
 static const BYTE  SIG_LOOSE[15] = { 0x74,0x13, 0x8B,0xCE, 0xE8,0x42,0xFD,0xFF,0xFF, 0x8B,0x36, 0x39,0x1E, 0x75,0xF3 };
 static DWORD g_looseExit = 0x0048FE14;
 static bool  g_looseOk;
-static int   g_looseSkip = 1;
+static int   g_looseSkip = 1;               // v1.9.9: skip mode 2 = loose + scenes, 1 = loose only, 0 = off
+static DWORD g_sceneVisits;               // v1.9.9: per window
+static ULONGLONG g_totSceneVisits;
 static DWORD g_looseVisits;               // per window: loose-list visits made (both paths)
 static ULONGLONG g_totLooseVisits;
 static void __cdecl LooseLoopC(DWORD x)   // x: node to start at (the list ends at the node whose next is 0)
 {
+    g_rootList = 1; g_rootScene = 0;                           // v1.9.9
     if (g_looseSkip && g_frameCached && !g_cfFallback) {
         while (g_cRootIdx < g_croots.size() && g_croots[g_cRootIdx].loose) {
             DWORD n = g_croots[g_cRootIdx].root;
@@ -1114,15 +1133,70 @@ static void __cdecl LooseLoopC(DWORD x)   // x: node to start at (the list ends 
             if (g_cfFallback) {                                // full walking from here: resume the list after n
                 g_inLoose = 1;
                 for (DWORD y = *(volatile DWORD*)n; *(volatile DWORD*)y; y = *(volatile DWORD*)y) { g_looseVisits++; CallVisitTop(y); }
-                g_inLoose = 0;
+                g_inLoose = 0; g_rootList = 0;
                 return;
             }
         }
+        g_rootList = 0;
         return;
     }
     g_inLoose = 1;
     for (; *(volatile DWORD*)x; x = *(volatile DWORD*)x) { g_looseVisits++; CallVisitTop(x); }
-    g_inLoose = 0;
+    g_inLoose = 0; g_rootList = 0;
+}
+
+// v1.9.9: the scene lists (0x48FE1A-0x48FE5A): for each scene, roots at +8, then at +0x1C
+static const DWORD ADDR_SCENES = 0x0048FE1A;
+static const BYTE  SIG_SCENES[71] = { 0x8B,0x0D,0x4C,0x46,0x60,0x00,0x8B,0x79,0x18,0x83,0x3F,0x00,0x74,0x39,0x8B,0x77,0x08,
+    0x83,0x3E,0x00,0x74,0x0E,0x8B,0xCE,0xE8,0x19,0xFD,0xFF,0xFF,0x8B,0x36,0x83,0x3E,0x00,0x75,0xF2,0x8B,0x77,0x1C,0x83,
+    0x3E,0x00,0x74,0x0E,0x8B,0xCE,0xE8,0x03,0xFD,0xFF,0xFF,0x8B,0x36,0x83,0x3E,0x00,0x75,0xF2,0x8B,0x3F,0x83,0x3F,0x00,
+    0x75,0xCD,0x8B,0x1D,0x08,0x47,0x60,0x00 };
+static DWORD g_scenesExit = 0x0048FE5B;   // mov ebx,[0x604708], then the 0x1000 list
+static bool  g_scenesOk;
+static void SceneListFull(DWORD scene, int list, DWORD start)      // visit start .. end of that list
+{
+    g_rootList = list; g_rootScene = scene;
+    for (DWORD y = start; *(volatile DWORD*)y; y = *(volatile DWORD*)y) { g_sceneVisits++; CallVisitTop(y); }
+}
+static void ScenesFullFrom(DWORD scene)                            // this scene and all after it, in full
+{
+    for (; *(volatile DWORD*)scene; scene = *(volatile DWORD*)scene) {
+        SceneListFull(scene, 2, *(volatile DWORD*)(scene + 0x08));
+        SceneListFull(scene, 3, *(volatile DWORD*)(scene + 0x1C));
+    }
+}
+static void __cdecl SceneLoopC(void)
+{
+    DWORD first = *(volatile DWORD*)(*(volatile DWORD*)0x0060464C + 0x18);
+    if (g_looseSkip >= 2 && g_frameCached && !g_cfFallback) {
+        while (g_cRootIdx < g_croots.size()) {
+            const RootRec r = g_croots[g_cRootIdx];
+            if (r.list != 2 && r.list != 3) break;                 // not from a scene list: leave it to the end check
+            g_rootList = r.list; g_rootScene = r.scene;
+            g_sceneVisits++;
+            CallVisitTop(r.root);                                  // -> TopLevelVisit -> CachedRoot
+            if (g_cfFallback) {                                    // continue in full exactly where the game would be
+                SceneListFull(r.scene, r.list, *(volatile DWORD*)r.root);
+                if (r.list == 2) SceneListFull(r.scene, 3, *(volatile DWORD*)(r.scene + 0x1C));
+                ScenesFullFrom(*(volatile DWORD*)r.scene);
+                g_rootList = 0;
+                return;
+            }
+        }
+        g_rootList = 0;
+        return;
+    }
+    ScenesFullFrom(first);
+    g_rootList = 0;
+}
+__declspec(naked) static void Hook_Scenes(void)   // at 0x48FE1A
+{
+    __asm {
+        pushad
+        call SceneLoopC
+        popad
+        jmp  dword ptr [g_scenesExit]
+    }
 }
 __declspec(naked) static void Hook_Loose(void)   // at 0x48FE07; ESI = node to visit next
 {
@@ -2005,7 +2079,7 @@ static void FlushWindow(ULONGLONG now)
     for (int i = 0; i < NUM_CHG; i++) { chgTotal += g_chgCalls[i]; relTot += g_chgRelevant[i]; irrTot += g_chgIrrelevant[i]; }
     Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f,%s,%d,%.0f,%I64u,%I64u,%ld,%I64u,"
                "%d,%lu,%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%lu,%I64u,%I64u,%lu,%lu,%lu,%.3f,%lu,%lu,%.3f,%.3f,%lu,%lu,%lu,%lu,%d,"
-               "%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%ld,%d,%lu,%lu,%lu,%.3f,%lu,%d,%lu\n",
+               "%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%ld,%d,%lu,%lu,%lu,%.3f,%lu,%d,%lu,%lu\n",
         secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
         (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
         g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks,
@@ -2028,8 +2102,9 @@ static void FlushWindow(ULONGLONG now)
         g_tfCalls, (g_tfCalls && g_tscPerMs > 0)
             ? (double)(((ULONGLONG)g_tfSumHi << 32) | g_tfSumLo) / g_tscPerMs / g_tfCalls : 0.0,   // v1.9.5
         g_pfDist,                                                                          // v1.9.7
-        g_looseOk ? g_looseSkip : -1, g_looseVisits);                                      // v1.9.8
+        g_looseOk ? g_looseSkip : -1, g_looseVisits, g_sceneVisits);                       // v1.9.8 / v1.9.9
     g_totLooseVisits += g_looseVisits; g_looseVisits = 0;
+    g_totSceneVisits += g_sceneVisits; g_sceneVisits = 0;
     g_tfCalls = 0; g_tfSumLo = g_tfSumHi = 0;
     g_totMsSteps += g_msSteps; g_totMsSkipped += g_msSkipped; g_msSteps = g_msSkipped = 0;
     g_totKsCalls += g_ksCalls; g_totKsHit += g_ksHitSame + g_ksHitNext; g_totKsMiss += g_ksMiss;
@@ -2156,9 +2231,11 @@ static void PollHotkey(ULONGLONG now)
         bool downF2 = mods && (GetAsyncKeyState(VK_F2) & 0x8000);
         if (downF2 && !down2prev) {
             FlushWindow(now);
-            g_looseSkip = !g_looseSkip;
-            Log(g_log, "# %.1f s: loose list %s\n", (now - g_startTick) / 1000.0, g_looseSkip ? "SKIP" : "WALK");
-            Announce(g_looseSkip ? "Loose: Skip" : "Loose: Walk", 11);
+            g_looseSkip = g_looseSkip == 2 ? 1 : g_looseSkip == 1 ? 0 : 2;              // v1.9.9: all -> loose -> off
+            if (!g_scenesOk && g_looseSkip == 2) g_looseSkip = 1;
+            Log(g_log, "# %.1f s: skip %s\n", (now - g_startTick) / 1000.0,
+                g_looseSkip == 2 ? "ALL" : g_looseSkip == 1 ? "LOOSE ONLY" : "OFF");
+            Announce(g_looseSkip == 2 ? "Skip: all" : g_looseSkip == 1 ? "Skip: loose" : "Skip: off", 11);
         }
         down2prev = downF2;
     }
@@ -2203,13 +2280,13 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 9 point 8 ready. Walk: %s. %s.%s%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 9 point 9 ready. Walk: %s. %s.%s%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
                                                          : (g_keyCompare ? " Keys: Original, compare on." : " Keys: Original."),   // v1.9
                     !g_msOk ? " Loop: off." : g_msFast ? " Loop: Fast." : " Loop: Original.",   // v1.9.4
-                    !g_looseOk ? " Loose: off." : g_looseSkip ? " Loose: Skip." : " Loose: Walk.");   // v1.9.8
+                    !g_looseOk ? " Skip: unavailable." : g_looseSkip == 2 ? " Skip: all." : g_looseSkip == 1 ? " Skip: loose." : " Skip: off.");   // v1.9.9
         Announce(say, g_mode);
     }
     PollHotkey(now);
@@ -2364,6 +2441,7 @@ static bool SuspendOthersSafely(void)
                 if (g_msOk && InRange(c.Eip, ADDR_MSINC, STEAL_MSINC)) ok = false;        // v1.9.4
                 if (g_tfOk && (InRange(c.Eip, ADDR_TF0, 5) || InRange(c.Eip, ADDR_TF1, 5))) ok = false;   // v1.9.5
                 if (g_looseOk && InRange(c.Eip, ADDR_LOOSE, 15)) ok = false;                    // v1.9.8
+                if (g_scenesOk && InRange(c.Eip, ADDR_SCENES, 6)) ok = false;                   // v1.9.9
                 if (g_chgOk)                                                              // v1.6
                     for (int k = 0; k < NUM_CHG && ok; k++)
                         if (InRange(c.Eip, CHG[k].addr, CHG[k].steal)) ok = false;
@@ -2425,7 +2503,8 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_keyPrefetch     = GetPrivateProfileIntA("X3Perf", "KeyPrefetch", 1, ini);                // v1.9.1
     g_msFast          = GetPrivateProfileIntA("X3Perf", "MsLoopFast", 1, ini);                 // v1.9.4
     g_pfDist          = GetPrivateProfileIntA("X3Perf", "PrefetchDistance", 6, ini);           // v1.9.7
-    g_looseSkip       = GetPrivateProfileIntA("X3Perf", "LooseSkip", 1, ini);                  // v1.9.8
+    g_looseSkip       = GetPrivateProfileIntA("X3Perf", "SkipMode", 2, ini);                   // v1.9.8 LooseSkip; v1.9.9 SkipMode 0-2
+    if (g_looseSkip < 0 || g_looseSkip > 2) g_looseSkip = 2;
     if (g_pfDist < 1 || g_pfDist > 64) g_pfDist = 6;
     g_keyCompare      = GetPrivateProfileIntA("X3Perf", "KeyCompare", 0, ini);                 // v1.9
     g_mode = ParseMode(modeStr);
@@ -2444,12 +2523,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.9.8 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.9.9 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.9.8 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.9.9 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.9.8 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.9.9 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -2478,6 +2557,8 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_msOk = BytesMatch(ADDR_MSINC, SIG_MSINC, sizeof(SIG_MSINC));                         // v1.9.4
     g_tfOk = BytesMatch(ADDR_TF0, SIG_TF0, 5) && BytesMatch(ADDR_TF1, SIG_TF1, 5);          // v1.9.5
     g_looseOk = BytesMatch(ADDR_LOOSE, SIG_LOOSE, sizeof(SIG_LOOSE));                       // v1.9.8
+    g_scenesOk = g_looseOk && BytesMatch(ADDR_SCENES, SIG_SCENES, sizeof(SIG_SCENES));      // v1.9.9
+    Log(g_log, "# scene-list loops: %s\n", g_scenesOk ? "replaced" : "bytes differ - not hooked");
     Log(g_log, "# loose-list loop: %s; start %s\n", g_looseOk ? "replaced" : "bytes differ - not hooked",
         g_looseSkip ? "SKIP" : "WALK");
     Log(g_log, "# transform pass timing: %s\n", g_tfOk ? "on" : "bytes differ - off");
@@ -2511,7 +2592,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.9.8 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.9.9 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
@@ -2578,6 +2659,7 @@ static DWORD WINAPI InstallThread(LPVOID)
                       FlushInstructionCache(GetCurrentProcess(), (void*)ADDR_LOOSE, 2); }
         }
     }
+    if (ok && g_scenesOk) ok = WriteJump(ADDR_SCENES, 6, (DWORD)&Hook_Scenes);   // v1.9.9
     ResumeAll();
 
     if (!ok) { Log(g_log, "# ERROR: patch write failed\n"); return 0; }
@@ -2592,7 +2674,7 @@ static DWORD WINAPI InstallThread(LPVOID)
                "stack_checks,stack_mismatches,projection_frames,projection_pass_ms_avg,parent_mismatches,"
                "cached_frames,walk_ms_cached_avg,walk_ms_full_avg,cached_root_fallbacks,cached_resumes,safety_checks,safety_failures,cache_off,"
                "key_mode,key_compare,key_calls,key_no_hint_slot,key_hit_same,key_hit_next,key_miss,key_cmp_checks,key_cmp_mismatches,"
-               "live_nodes,ms_loop,ms_steps,ms_skipped,tf_calls,tf_ms_avg,pf_dist,loose_skip,loose_visits\n");   // v1.9 / v1.9.2 / v1.9.4 / v1.9.5 / v1.9.7
+               "live_nodes,ms_loop,ms_steps,ms_skipped,tf_calls,tf_ms_avg,pf_dist,skip_mode,loose_visits,scene_visits\n");   // v1.9 / v1.9.2 / v1.9.4 / v1.9.5 / v1.9.7
     return 0;
 }
 
