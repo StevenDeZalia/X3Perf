@@ -1,26 +1,31 @@
-# X3Perf 1.10: node creation no longer forces a full walk (when the new nodes are idle)
+# X3Perf 1.11: where does a battle frame go?
 
-Game behaviour otherwise as 1.9.9 (Walk: Cached, Keys: Fast, Skip: all, profiler off).
+Game behaviour as 1.10, with "Create: on" now the start setting (PartialCreate=2).
+Walk: Cached, Keys: Fast, Skip: all, profiler off.
 
-In the real-play trip, fights turned most frames into full walks. The main reason: every
-time the game creates a scene node (weapon fire, debris, effects, ships arriving), X3Perf made
-that frame a full walk, about 18,000 frames in that hour. Most new nodes are not doing any
-animation work yet when the walk comes round, and an idle node does nothing in the walk.
+1.10 battles showed the scene walk is only a small part of a slow frame (about 10 ms of a 250 ms
+frame at 4 fps). 1.11 measures the rest, every second, in X3Perf.log (new columns at the end):
 
-1.10 records each new node when the game finishes creating it, and at the next walk checks
-whether any of them is active. Only then is a full walk needed. Destroyed nodes are dropped
-from the list first, so freed memory is never read.
+- presents, frame_ms_avg, frame_ms_max: frames shown and the time between them.
+- present_ms_avg, present_ms_max: time inside the game's Present call (0x4DA500). Long times here
+  mean the game is waiting for the graphics chip (or for vsync).
+- main_cpu_ms: CPU time the game's main thread used in the window (window_ms long).
+  Near window_ms = that one core is fully busy. main_cpu_ms_coarse is Windows' coarser count
+  (cross-check). process_cpu_ms: all threads together (process - main = other threads).
+- ecore_frames, hybrid: on CPUs with performance and efficiency cores, how many frames ran
+  with the game thread on an efficiency (E) core.
 
-Three settings (Ctrl+Shift+F4 cycles, spoken):
-- "Create: shadow" (start): frames stay full as before, but on frames where creations were
-  the only reason, the cache is first checked against the full walk. Log: shadow_ok /
-  shadow_bad (bad = the cache would have missed work; SHADOW-MISS lines in the cache log).
-- "Create: on": those frames use the cache (the safety net still checks every 120th frame).
-- "Create: off": as 1.9.9.
+Reading a slow battle second:
+- main_cpu_ms ~ window_ms and present short -> one CPU core is the limit (game logic).
+- present_ms long -> the graphics chip is the limit.
+- neither -> the game thread is waiting on something else.
+Note: some graphics drivers spin while waiting inside Present, which also counts as CPU time;
+that is why the Present time is measured separately.
 
-Build: `build.bat`. On load: "X 3 Perf 1 point 10 ready. ... Create: shadow."
+Build: `build.bat`. On load: "X 3 Perf 1 point 11 ready. ... Create: on. Frame timing on."
+If the bytes at 0x4DA500 differ, frame timing is switched off and the log says so.
 
 ## Test
-1. X01 home sector, standing still, no SETA, ~5 minutes in shadow: shadow_bad must stay 0.
-2. F4 -> "Create: on": ~5 minutes; then F4 F4 -> shadow -> on as wanted.
-3. Best: fly somewhere busy / near a fight with "Create: on" and compare with "Create: off".
+1. Load, check the spoken line says "Frame timing on". Fly a minute (normal frames).
+2. Battle: reload the pre-battle save, run x3perf.battle once, let it fight ~2 minutes.
+3. Optional: the same battle at a lower resolution (GPU check), or with Ctrl+Shift+F4 -> off.

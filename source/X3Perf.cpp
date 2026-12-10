@@ -295,6 +295,22 @@
 //                    shadow_bad / shadow_fallback), 2 on (such frames use the cache; the safety
 //                    net still checks every 120th frame). Ctrl+Shift+F4 cycles shadow -> on ->
 //                    off (F4 was the key hint, now fixed on). Tagged "v1.10".
+//   1.11 2026-12-10  1.10 result: battle walk 6.03 -> 5.57 ms (cached 32.7% -> 45.2%) in one
+//                    pair of runs; at 16,000 new nodes/s fps fell to 4 with the walk only ~10 ms
+//                    of a ~250 ms frame. MEASUREMENT of the rest of the frame (game unchanged):
+//                    - Present: the game's Present wrapper 0x4DA500 (one caller, 0x4E3817; it
+//                      calls device->Present(0,0,0,0) on [[[0x604C34]+0x18]] and handles a lost
+//                      device) is timed: time inside = driver work + waiting for the GPU.
+//                    - frame time = interval between Present calls (avg, max);
+//                    - main-thread CPU per window: QueryThreadCycleTime (precise) and
+//                      GetThreadTimes (coarse cross-check); whole-process CPU (GetProcessTimes),
+//                      so other threads show as process - main.
+//                    - hybrid CPUs (12th-gen laptop: P- and E-cores): the core the game thread is
+//                      on at each Present; frames on a lower efficiency class are counted.
+//                    Reading: main busy ~100% and Present short = one core is the limit;
+//                    Present long = waiting for the GPU; neither = waiting on something else.
+//                    PartialCreate default is now 2 (on). FrameTiming=0 turns this off.
+//                    Tagged "v1.11".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -2181,16 +2197,119 @@ static long LiveNodeCount(void)
     } __except (EXCEPTION_EXECUTE_HANDLER) { r = -1; }
     return r;
 }
+// v1.11: frame timing (Present wrapper, frame interval, main-thread / process CPU, core class)
+#define ADDR_PRESENT 0x004DA500
+static const BYTE SIG_PRESENT[10] = { 0xA1, 0x34, 0x4C, 0x60, 0x00, 0x8B, 0x48, 0x18, 0x8B, 0x01 };   // mov eax,[604C34] / mov ecx,[eax+18] / mov eax,[ecx]
+typedef void (__cdecl *PresentFn)(void);
+static int   g_frameTiming = 1;                 // ini FrameTiming
+static bool  g_presOk;                          // hook installed
+static DWORD g_trampPresent;
+static DWORD g_presWin, g_presOther, g_ecoreWin;  // Presents this window (main thread), from other threads, on a lower-class core
+static double g_presMsSum, g_presMsMax, g_frameMsSum, g_frameMsMax;
+static DWORD g_frameIntervals;
+static LONGLONG g_lastPresentQpc;
+static LARGE_INTEGER g_winQpc;                  // window start (QPC)
+static ULONG64 g_winCycles;                     // main-thread cycles at window start
+static ULONGLONG g_winThread100ns, g_winProc100ns;
+static bool  g_cpuBase;                         // window baselines taken
+static BYTE  g_cpuClass[64];                    // efficiency class per logical processor (group 0)
+static BYTE  g_cpuClassMax;
+static bool  g_hybrid;
+static ULONGLONG g_totPresents, g_totEcore;
+
+static ULONGLONG FtTo100ns(const FILETIME& f) { return ((ULONGLONG)f.dwHighDateTime << 32) | f.dwLowDateTime; }
+static void CpuNow(ULONG64* cyc, ULONGLONG* thr, ULONGLONG* proc)   // main thread only
+{
+    FILETIME c, e, k, u;
+    *cyc = 0; QueryThreadCycleTime(GetCurrentThread(), cyc);
+    *thr = GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u) ? FtTo100ns(k) + FtTo100ns(u) : 0;
+    *proc = GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u) ? FtTo100ns(k) + FtTo100ns(u) : 0;
+}
+
+static void __cdecl Hook_Present(void)
+{
+    LARGE_INTEGER t0, t1;
+    QueryPerformanceCounter(&t0);
+    ((PresentFn)g_trampPresent)();
+    QueryPerformanceCounter(&t1);
+    if (GetCurrentThreadId() != g_mainTid) { g_presOther++; return; }
+    double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)g_qpf.QuadPart;
+    g_presWin++; g_totPresents++;
+    g_presMsSum += ms; if (ms > g_presMsMax) g_presMsMax = ms;
+    if (g_lastPresentQpc) {
+        double f = (double)(t0.QuadPart - g_lastPresentQpc) * 1000.0 / (double)g_qpf.QuadPart;
+        g_frameIntervals++; g_frameMsSum += f; if (f > g_frameMsMax) g_frameMsMax = f;
+    }
+    g_lastPresentQpc = t0.QuadPart;
+    if (g_hybrid) {
+        DWORD cpu = GetCurrentProcessorNumber();
+        if (cpu < 64 && g_cpuClass[cpu] < g_cpuClassMax) { g_ecoreWin++; g_totEcore++; }
+    }
+}
+
+// v1.11: efficiency class of each logical processor (12th-gen and later: P-cores class 1, E-cores 0)
+static void ReadCoreClasses(char* desc, size_t n)
+{
+    desc[0] = 0;
+    DWORD len = 0;
+    GetLogicalProcessorInformationEx(RelationProcessorCore, NULL, &len);
+    if (!len) { strncpy_s(desc, n, "unavailable", _TRUNCATE); return; }
+    std::vector<BYTE> buf(len);
+    if (!GetLogicalProcessorInformationEx(RelationProcessorCore, (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)&buf[0], &len)) {
+        strncpy_s(desc, n, "unavailable", _TRUNCATE); return;
+    }
+    BYTE minC = 255, maxC = 0; int cores = 0;
+    for (DWORD off = 0; off < len; ) {
+        PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX e = (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)&buf[off];
+        if (!e->Size) break;
+        if (e->Relationship == RelationProcessorCore) {
+            BYTE cls = ((BYTE*)&e->Processor)[1];             // PROCESSOR_RELATIONSHIP.EfficiencyClass (byte 1)
+            cores++; if (cls < minC) minC = cls; if (cls > maxC) maxC = cls;
+            for (WORD g = 0; g < e->Processor.GroupCount; g++) {
+                if (e->Processor.GroupMask[g].Group != 0) continue;
+                KAFFINITY m = e->Processor.GroupMask[g].Mask;
+                for (int b = 0; b < 32; b++) if (m & ((KAFFINITY)1 << b)) g_cpuClass[b] = cls;
+            }
+        }
+        off += e->Size;
+    }
+    g_cpuClassMax = maxC; g_hybrid = cores > 0 && minC != maxC;
+    char list[200]; size_t L = 0; list[0] = 0;
+    for (int b = 0; b < 32 && L + 4 < sizeof(list); b++)
+        if (GetActiveProcessorCount(0) > (DWORD)b) L += _snprintf_s(list + L, sizeof(list) - L, _TRUNCATE, "%d", g_cpuClass[b]);
+    _snprintf_s(desc, n, _TRUNCATE, "%d cores, %lu logical; efficiency class per logical CPU 0..: %s; %s",
+                cores, GetActiveProcessorCount(0), list, g_hybrid ? "HYBRID (lower class = E-core)" : "not hybrid");
+}
+
+static void FrameTimingBase(void)                 // v1.11: start a timing window (main thread)
+{
+    QueryPerformanceCounter(&g_winQpc);
+    CpuNow(&g_winCycles, &g_winThread100ns, &g_winProc100ns);
+    g_cpuBase = true;
+    g_presWin = g_presOther = g_ecoreWin = 0; g_frameIntervals = 0;
+    g_presMsSum = g_presMsMax = g_frameMsSum = g_frameMsMax = 0;
+}
+
 static void FlushWindow(ULONGLONG now)
 {
-    if (g_frames == 0) { g_windowStart = now; return; }
+    if (g_frames == 0) { g_windowStart = now; FrameTimingBase(); return; }
+    double ftWin = -1, ftCyc = -1, ftThr = -1, ftProc = -1;                             // v1.11
+    if (g_frameTiming && g_cpuBase) {
+        LARGE_INTEGER q; QueryPerformanceCounter(&q);
+        ULONG64 cyc; ULONGLONG thr, prc; CpuNow(&cyc, &thr, &prc);
+        ftWin  = (double)(q.QuadPart - g_winQpc.QuadPart) * 1000.0 / (double)g_qpf.QuadPart;
+        ftCyc  = g_tscPerMs > 0 && cyc ? (double)(cyc - g_winCycles) / g_tscPerMs : -1;
+        ftThr  = thr ? (double)(thr - g_winThread100ns) / 10000.0 : -1;
+        ftProc = prc ? (double)(prc - g_winProc100ns) / 10000.0 : -1;
+    }
     double secs = (now - g_startTick) / 1000.0;
     double selfMs = g_tscPerMs > 0 ? (double)g_selfTicksSum / g_tscPerMs / g_frames : 0;   // v1.3.1
     ULONG chgTotal = 0; ULONGLONG relTot = 0, irrTot = 0;                               // v1.6/v1.7
     for (int i = 0; i < NUM_CHG; i++) { chgTotal += g_chgCalls[i]; relTot += g_chgRelevant[i]; irrTot += g_chgIrrelevant[i]; }
     Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f,%s,%d,%.0f,%I64u,%I64u,%ld,%I64u,"
                "%d,%lu,%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%lu,%I64u,%I64u,%lu,%lu,%lu,%.3f,%lu,%lu,%.3f,%.3f,%lu,%lu,%lu,%lu,%d,"
-               "%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%ld,%d,%lu,%lu,%lu,%.3f,%lu,%d,%lu,%lu,%d,%lu,%lu,%lu,%lu,%lu,%lu\n",
+               "%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%ld,%d,%lu,%lu,%lu,%.3f,%lu,%d,%lu,%lu,%d,%lu,%lu,%lu,%lu,%lu,%lu,"
+               "%d,%lu,%.3f,%.3f,%.3f,%.3f,%.1f,%.1f,%.1f,%.1f,%lu,%d,%lu\n",
         secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
         (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
         g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks,
@@ -2214,7 +2333,12 @@ static void FlushWindow(ULONGLONG now)
             ? (double)(((ULONGLONG)g_tfSumHi << 32) | g_tfSumLo) / g_tscPerMs / g_tfCalls : 0.0,   // v1.9.5
         g_pfDist,                                                                          // v1.9.7
         g_looseOk ? g_looseSkip : -1, g_looseVisits, g_sceneVisits,                        // v1.9.8 / v1.9.9
-        g_newOk ? g_partialCreate : -1, g_newWin, g_newActiveWin, g_createOnlyWin, g_shadowOkWin, g_shadowBadWin, g_shadowFbWin);   // v1.10
+        g_newOk ? g_partialCreate : -1, g_newWin, g_newActiveWin, g_createOnlyWin, g_shadowOkWin, g_shadowBadWin, g_shadowFbWin,   // v1.10
+        g_presOk && g_frameTiming ? 1 : 0, g_presWin,                                        // v1.11
+        g_frameIntervals ? g_frameMsSum / g_frameIntervals : 0.0, g_frameMsMax,
+        g_presWin ? g_presMsSum / g_presWin : 0.0, g_presMsMax,
+        ftWin, ftCyc, ftThr, ftProc, g_ecoreWin, (int)g_hybrid, g_presOther);
+    FrameTimingBase();                                                                   // v1.11
     g_newWin = g_newActiveWin = g_createOnlyWin = g_shadowOkWin = g_shadowBadWin = g_shadowFbWin = 0;
     g_totLooseVisits += g_looseVisits; g_looseVisits = 0;
     g_totSceneVisits += g_sceneVisits; g_sceneVisits = 0;
@@ -2393,20 +2517,23 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 10 ready. Walk: %s. %s.%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 11 ready. Walk: %s. %s.%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
                                                          : (g_keyCompare ? " Keys: Original, compare on." : " Keys: Original."),   // v1.9
                     !g_msOk ? " Loop: off." : g_msFast ? " Loop: Fast." : " Loop: Original.",   // v1.9.4
                     !g_looseOk ? " Skip: unavailable." : g_looseSkip == 2 ? " Skip: all." : g_looseSkip == 1 ? " Skip: loose." : " Skip: off.",   // v1.9.9
-                    !g_newOk ? " Create: unavailable." : g_partialCreate == 2 ? " Create: on." : g_partialCreate == 1 ? " Create: shadow." : " Create: off.");   // v1.10
+                    !g_newOk ? " Create: unavailable." : g_partialCreate == 2 ? " Create: on." : g_partialCreate == 1 ? " Create: shadow." : " Create: off.",   // v1.10
+                    g_presOk && g_frameTiming ? " Frame timing on." : " Frame timing off.");   // v1.11
         Announce(say, g_mode);
     }
     PollHotkey(now);
-    if (!g_mainTid && (g_writerTrace || g_profile)) {                           // v1.7.2 / v1.8
+    if (!g_mainTid) {                                                            // v1.7.2 / v1.8; v1.11: id always (frame timing)
         g_mainTid = GetCurrentThreadId();
-        g_mainThread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT, FALSE, g_mainTid);
+        if (g_writerTrace || g_profile)
+            g_mainThread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT, FALSE, g_mainTid);
+        FrameTimingBase();                                                       // v1.11: first window starts here
     }
     if (g_writerTrace) FlushHits(now);                                           // v1.7.2
     if (g_mode != g_frameMode) { FlushWindow(now); g_frameMode = g_mode; }
@@ -2571,6 +2698,7 @@ static bool SuspendOthersSafely(void)
                 if (g_looseOk && InRange(c.Eip, ADDR_LOOSE, 15)) ok = false;                    // v1.9.8
                 if (g_scenesOk && InRange(c.Eip, ADDR_SCENES, 6)) ok = false;                   // v1.9.9
                 if (g_newOk) for (int k = 0; k < 3 && ok; k++) if (InRange(c.Eip, NEW_SITES[k], 5)) ok = false;   // v1.10
+                if (g_presOk && InRange(c.Eip, ADDR_PRESENT, 5)) ok = false;                    // v1.11
                 if (g_chgOk)                                                              // v1.6
                     for (int k = 0; k < NUM_CHG && ok; k++)
                         if (InRange(c.Eip, CHG[k].addr, CHG[k].steal)) ok = false;
@@ -2633,8 +2761,9 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_msFast          = GetPrivateProfileIntA("X3Perf", "MsLoopFast", 1, ini);                 // v1.9.4
     g_pfDist          = GetPrivateProfileIntA("X3Perf", "PrefetchDistance", 6, ini);           // v1.9.7
     g_looseSkip       = GetPrivateProfileIntA("X3Perf", "SkipMode", 2, ini);                   // v1.9.8 LooseSkip; v1.9.9 SkipMode 0-2
-    g_partialCreate   = GetPrivateProfileIntA("X3Perf", "PartialCreate", 1, ini);              // v1.10
-    if (g_partialCreate < 0 || g_partialCreate > 2) g_partialCreate = 1;
+    g_partialCreate   = GetPrivateProfileIntA("X3Perf", "PartialCreate", 2, ini);              // v1.10 (v1.11: default 2 on)
+    if (g_partialCreate < 0 || g_partialCreate > 2) g_partialCreate = 2;
+    g_frameTiming     = GetPrivateProfileIntA("X3Perf", "FrameTiming", 1, ini);                // v1.11
     if (g_looseSkip < 0 || g_looseSkip > 2) g_looseSkip = 2;
     if (g_pfDist < 1 || g_pfDist > 64) g_pfDist = 6;
     g_keyCompare      = GetPrivateProfileIntA("X3Perf", "KeyCompare", 0, ini);                 // v1.9
@@ -2654,12 +2783,12 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.10 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.11 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.10 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.11 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.10 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.11 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -2693,6 +2822,11 @@ static DWORD WINAPI InstallThread(LPVOID)
     for (int k = 0; k < 3; k++) if (!BytesMatch(NEW_SITES[k], NEW_SIGS[k], 5)) g_newOk = false;
     Log(g_log, "# new-node recorder: %s; PartialCreate %d (%s)\n", g_newOk ? "on" : "bytes differ - off (creations stay full frames)",
         g_partialCreate, g_partialCreate == 2 ? "ON" : g_partialCreate == 1 ? "SHADOW" : "OFF");
+    g_presOk = g_frameTiming && BytesMatch(ADDR_PRESENT, SIG_PRESENT, sizeof(SIG_PRESENT));   // v1.11
+    {
+        char cores[300]; ReadCoreClasses(cores, sizeof(cores));
+        Log(g_log, "# frame timing: %s; CPU: %s\n", !g_frameTiming ? "off (ini)" : g_presOk ? "Present wrapper 0x4DA500 timed" : "bytes at 0x4DA500 differ - off", cores);
+    }
     Log(g_log, "# scene-list loops: %s\n", g_scenesOk ? "replaced" : "bytes differ - not hooked");
     Log(g_log, "# loose-list loop: %s; start %s\n", g_looseOk ? "replaced" : "bytes differ - not hooked",
         g_looseSkip ? "SKIP" : "WALK");
@@ -2727,7 +2861,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.10 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.11 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
@@ -2760,6 +2894,11 @@ static DWORD WINAPI InstallThread(LPVOID)
     if (g_mathOk) {
         slerpTramp = MakeTrampoline(ADDR_SLERP, STEAL_SLERP);
         if (!slerpTramp) { g_mathOk = false; g_mathActive = MP_X87; Log(g_log, "# math path disabled: no trampoline\n"); }
+    }
+
+    if (g_presOk) {                                                            // v1.11
+        g_trampPresent = MakeTrampoline(ADDR_PRESENT, 5);                      // mov eax,[0x604C34]: absolute, safe to copy
+        if (!g_trampPresent) { g_presOk = false; Log(g_log, "# frame timing off: no trampoline\n"); }
     }
 
     bool suspended = false;
@@ -2796,6 +2935,7 @@ static DWORD WINAPI InstallThread(LPVOID)
     }
     if (ok && g_scenesOk) ok = WriteJump(ADDR_SCENES, 6, (DWORD)&Hook_Scenes);   // v1.9.9
     for (int k = 0; ok && g_newOk && k < 3; k++) ok = WriteJump(NEW_SITES[k], 5, (DWORD)NEW_STUBS[k]);   // v1.10
+    if (ok && g_presOk) ok = WriteJump(ADDR_PRESENT, 5, (DWORD)&Hook_Present);                     // v1.11
     ResumeAll();
 
     if (!ok) { Log(g_log, "# ERROR: patch write failed\n"); return 0; }
@@ -2811,7 +2951,9 @@ static DWORD WINAPI InstallThread(LPVOID)
                "cached_frames,walk_ms_cached_avg,walk_ms_full_avg,cached_root_fallbacks,cached_resumes,safety_checks,safety_failures,cache_off,"
                "key_mode,key_compare,key_calls,key_no_hint_slot,key_hit_same,key_hit_next,key_miss,key_cmp_checks,key_cmp_mismatches,"
                "live_nodes,ms_loop,ms_steps,ms_skipped,tf_calls,tf_ms_avg,pf_dist,skip_mode,loose_visits,scene_visits,"
-               "create_mode,new_nodes,new_active_frames,create_only_frames,shadow_ok,shadow_bad,shadow_fallback\n");   // v1.10   // v1.9 / v1.9.2 / v1.9.4 / v1.9.5 / v1.9.7
+               "create_mode,new_nodes,new_active_frames,create_only_frames,shadow_ok,shadow_bad,shadow_fallback,"
+               "frame_timing,presents,frame_ms_avg,frame_ms_max,present_ms_avg,present_ms_max,"
+               "window_ms,main_cpu_ms,main_cpu_ms_coarse,process_cpu_ms,ecore_frames,hybrid,presents_other_thread\n");   // v1.11   // v1.10   // v1.9 / v1.9.2 / v1.9.4 / v1.9.5 / v1.9.7
     return 0;
 }
 
