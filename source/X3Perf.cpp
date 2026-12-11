@@ -468,6 +468,13 @@
 //                    first cases are written in detail to X3Perf-collide.log (ORDER lines).
 //                    Shadow every 2nd pass in this build's ini (ColMode=1, ColShadowEvery=2).
 //                    Tagged "v1.16".
+//   1.16.1 2026-12-11 1.16 result (calm + one battle, 866 M objects checked): 99.9997% as the copy's
+//                    order predicts; 0 removed, 0 reordered, 0 other list; differences were only new
+//                    objects (2,668 sightings at the end of the copy's list, 7 before it; one event:
+//                    two objects added to list 7 during one pass). 1.16.1 = 1.16 with fuller ORDER
+//                    lines: the outer object's own list and index, the new object's live prev / next
+//                    and their copy positions, the list header's head / tail-pred now and at the copy,
+//                    to tell a mid-list insertion from a misreading. Tagged "v1.16.1".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -2751,15 +2758,33 @@ static void LogStale(const char* kind, const ColSnap& sa, const ColSnap& sb, con
 }
 // v1.16: order check (shadow passes; arrays from ArrTake at the pass start)
 static DWORD g_ocOuter, g_ocList, g_ocNext; static bool g_ocValid;
+static DWORD g_colTab;                           // v1.16.1: list header table of the current pass
+static DWORD g_copyHead[32], g_copyTail[32];      // v1.16.1: headers when the copy was taken
 static DWORD g_ocLoopsWin, g_ocMatchWin, g_ocNewTailWin, g_ocNewMidWin, g_ocAheadWin, g_ocBehindWin, g_ocOtherWin, g_ocStartMissWin;
 static DWORD g_ocDetails, g_ocPairNo;
 static ULONGLONG g_totOcMismatch;
+static bool IdxFindPos(DWORD o, DWORD* list, DWORD* j);
 static void OcLog(const char* kind, DWORD list, DWORD expIdx, DWORD gotIdx, DWORD size, DWORD outer, DWORD inner)
 {
     if (!g_colLog || g_ocDetails >= 150) return;
     g_ocDetails++;
-    fprintf(g_colLog, "ORDER %s frame %lu pair %lu list %lu expected %lu got %ld size %lu outer %08lX inner %08lX\n",
-        kind, g_frameNo, g_ocPairNo, list, expIdx, (long)gotIdx, size, outer, inner);
+    DWORD lo = 99, jo = 0; if (!IdxFindPos(outer, &lo, &jo)) { lo = 99; jo = 0; }
+    DWORD prv = 0, nxt = 0, head = 0, tail = 0;
+    __try {
+        prv = RD(inner + 4); nxt = RD(inner);
+        if (list < 32 && g_colTab) { head = RD(g_colTab + list * 0xC); tail = RD(g_colTab + list * 0xC + 8); }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { }
+    DWORD lp = 99, jp = 0, ln = 99, jn = 0;
+    if (!IdxFindPos(prv, &lp, &jp)) { lp = 99; jp = 0; }
+    if (!IdxFindPos(nxt, &ln, &jn)) { ln = 99; jn = 0; }
+    DWORD endMarker = list < 32 && g_colTab ? g_colTab + list * 0xC + 4 : 0;
+    fprintf(g_colLog, "ORDER %s frame %lu pair %lu list %lu expected %lu got %ld size %lu | outer %08lX (list %lu idx %lu) inner %08lX"
+        " | inner.prev %08lX (list %lu idx %lu)%s inner.next %08lX (list %lu idx %lu)%s"
+        " | header now head %08lX tail %08lX, at copy head %08lX tail %08lX\n",
+        kind, g_frameNo, g_ocPairNo, list, expIdx, (long)gotIdx, size, outer, lo, jo, inner,
+        prv, lp, jp, (list < 32 && prv == g_colTab + list * 0xC) ? " (=header)" : "",
+        nxt, ln, jn, nxt == endMarker ? " (=end)" : "",
+        head, tail, list < 32 ? g_copyHead[list] : 0, list < 32 ? g_copyTail[list] : 0);
     fflush(g_colLog);
 }
 static void OrderCheck(DWORD outer, DWORD inner)
@@ -2886,7 +2911,11 @@ static void __stdcall Hook_Collide(DWORD obj)
     else if (g_colMode == 2) { shadow = (g_colCallNo % 64) == 1; skip = !shadow && g_colLastObjs >= (DWORD)g_colSkipMin; }   // v1.15.3
     g_colCallNo++;
     DWORD u0 = g_colModelUnsafeWin;
-    if (shadow) { SnapTake(obj); ArrTake(obj); g_ocValid = false; g_ocPairNo = 0; g_colShadowOn = 1; g_curPredReject = 0; }   // v1.16: + arrays for the order check
+    if (shadow) {
+        SnapTake(obj); ArrTake(obj); g_ocValid = false; g_ocPairNo = 0; g_colShadowOn = 1; g_curPredReject = 0;
+        __try { g_colTab = RD(obj + 0x50); for (int c = 0; c < 32; c++) { g_copyHead[c] = RD(g_colTab + c * 0xC); g_copyTail[c] = RD(g_colTab + c * 0xC + 8); } }   // v1.16.1
+        __except (EXCEPTION_EXECUTE_HANDLER) { g_colTab = 0; }
+    }   // v1.16: + arrays for the order check
     if (skip) {
         g_snapCurGen++; ArrTake(obj); g_colSkipOn = 1;
         DWORD t = 0; for (int c = 0; c < 32; c++) t += (DWORD)g_arr[c].size(); g_colLastObjs = t;   // v1.15.3
@@ -3325,7 +3354,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 16 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 16 point 1 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
@@ -3615,14 +3644,14 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_colLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.16 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.16.1 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.16 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.16.1 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.16 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.16.1 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_colLog, "# X3Perf 1.16 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
+    Log(g_colLog, "# X3Perf 1.16.1 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -3706,7 +3735,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.16 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.16.1 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
