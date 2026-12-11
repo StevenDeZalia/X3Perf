@@ -1,4 +1,4 @@
-# X3Perf 1.14: shadow pair filter for the collision pass
+# X3Perf 1.14.1: shadow pair filter, with a refresh rule for the copy
 
 Game behaviour as 1.12/1.13 (Create: on, Pending: new). Profiler and D3DX counters off.
 
@@ -15,7 +15,13 @@ doing anything" using the game's own tests (read from its code), and checks that
 The shadow check runs on every 8th collision call (ColShadowEvery) because it is slow; the other
 calls are timed normally (collide_ms_per_call). Nothing in the game changes.
 
-On load: "X 3 Perf 1 point 14 ready. ... Collision shadow on."
+1.14.1: 1.14's copy (taken when the pass starts) went stale 415 times in a battle. A second copy
+is now kept that re-reads both objects after every pair the game may have acted on.
+snap_unsafe_refresh (new last column) counts stale cases of that copy: it must be 0 before 1.15
+can skip pairs. The first stale cases are described in X3Perf-collide.log (STALE-START /
+STALE-REFRESHED lines). snap_unsafe now also counts flag changes.
+
+On load: "X 3 Perf 1 point 14 point 1 ready. ... Collision shadow on."
 
 Test (stay put, same view): pre-battle save, wait ~1 minute, run x3perf.battle once, ~2 minutes.
 A second run (or a fight elsewhere, docking, a gate jump) adds confidence.
