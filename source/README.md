@@ -1,15 +1,11 @@
-# X3Perf 1.15.2: overnight battle A/B
+# X3Perf 1.15.3: collision skipping only when it pays
 
-Same as 1.15.1 (collision pair skipping with prefetch, 0 unsafe so far, 3-12% faster collision pass).
-New: ColABSeconds (210 in this folder's ini) switches Collision on <-> off by itself every 210 s,
-so an unattended night gives many on/off comparisons. The Ctrl+Shift+F12 hotkey still works.
+Everyday build. Same as 1.15.2 (cache, partial create, pending check, collision pair skipping with
+prefetch and every-64th-pass shadow checks) with one change: a collision pass skips pairs only when
+it has at least ColSkipMinObjects objects (500). The overnight A/B showed skipping costs ~0.05 ms in
+calm passes (~440 objects) and saves 0.1-0.7 ms in battle passes (600-1,600 objects).
 
-Overnight procedure:
-1. build.bat, start the game, load the pre-battle save (home sector, standing still, no SETA).
-2. Inject X3Perf (this folder). Hear "X 3 Perf 1 point 15 point 2 ready".
-3. Script editor: run x3perf.battleloop once (select, press r). It writes "X3Perf battle loop
-   round N" to the logbook: every 10 minutes a battle 20 km above you (5 Titans vs 2 K + 1 J),
-   after 5 minutes any survivors are removed without explosions, then 5 quiet minutes; 96 rounds
-   (16 hours), then it stops.
-4. Leave the game in front (don't alt-tab), don't move. In the morning, exit without saving (or
-   save to slot 9 only).
+Automatic on/off switching is off (ColABSeconds=0). Ctrl+Shift+F12 still cycles
+Collision: on -> shadow -> off. Profiler and D3DX counters off.
+
+On load: "X 3 Perf 1 point 15 point 3 ready. ... Collision: on."

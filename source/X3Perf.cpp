@@ -443,6 +443,15 @@
 //                    seen. 1.15.2 = 1.15.1 plus ColABSeconds: when > 0, Collision switches on <-> off
 //                    by itself every that many seconds (logged like the hotkey), for an unattended
 //                    overnight A/B with the x3perf.battleloop script. Tagged "v1.15.2".
+//   1.15.3 2026-12-11 1.15.2 overnight (16.6 h, 94 battles, automatic on/off every 210 s): 0 crashes;
+//                    shadow checks 4.9 billion pairs, model / copy / refresh unsafe all 0; 0 cache
+//                    safety failures. Matched by object count, on vs off: calm (400-499 objects)
+//                    0.866 vs 0.821 ms (+5%, the copy costs more than it saves); 800-899 1.81 vs
+//                    2.07 ms (-12%); 1200-1299 2.93 vs 3.48 ms (-16%); 1500-1599 3.77 vs 4.43 ms.
+//                    1.15.3: in "on", a pass skips only when the previous count of objects was at
+//                    least ColSkipMinObjects (default 500); smaller passes run the game's own loop
+//                    (counted as collide_calls). Automatic A/B off by default (ColABSeconds=0).
+//                    Tagged "v1.15.3".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -2574,6 +2583,8 @@ static std::vector<ColSnap> g_arr[32];
 static DWORD g_idxKey[COLSNAP_SIZE], g_idxVal[COLSNAP_SIZE], g_idxGen[COLSNAP_SIZE];   // obj -> (list << 24) | index
 static int   g_colMode = 2;                    // 0 off, 1 shadow, 2 on
 static int   g_colABSecs = 0;                  // v1.15.2: automatic on <-> off period (0 = never)
+static int   g_colSkipMin = 500;               // v1.15.3: skip only when the last object count was at least this
+static DWORD g_colLastObjs;                    // v1.15.3: last known number of objects in the 32 lists
 static BYTE  g_colSkipOn;
 static DWORD g_backLoopEnd = 0x0045E9E1;
 static DWORD g_skLastA, g_skLastB; static bool g_skRefresh;
@@ -2807,14 +2818,18 @@ static void __stdcall Hook_Collide(DWORD obj)
     if ((g_colCallNo % 30) == 0) {             // every 30th call: object counts
         DWORD n = CountColObjects(obj);
         g_colObjSamples++; g_colObjSum += n; if (n > g_colObjMax) g_colObjMax = n;
+        g_colLastObjs = n;                                                                // v1.15.3
     }
     bool shadow = false, skip = false;                                                    // v1.15
     if (g_colMode == 1) shadow = g_colShadowEvery > 0 && (g_colCallNo % (DWORD)g_colShadowEvery) == 1;
-    else if (g_colMode == 2) { shadow = (g_colCallNo % 64) == 1; skip = !shadow; }
+    else if (g_colMode == 2) { shadow = (g_colCallNo % 64) == 1; skip = !shadow && g_colLastObjs >= (DWORD)g_colSkipMin; }   // v1.15.3
     g_colCallNo++;
     DWORD u0 = g_colModelUnsafeWin;
     if (shadow) { SnapTake(obj); g_colShadowOn = 1; g_curPredReject = 0; }
-    if (skip) { g_snapCurGen++; ArrTake(obj); g_colSkipOn = 1; }
+    if (skip) {
+        g_snapCurGen++; ArrTake(obj); g_colSkipOn = 1;
+        DWORD t = 0; for (int c = 0; c < 32; c++) t += (DWORD)g_arr[c].size(); g_colLastObjs = t;   // v1.15.3
+    }
     LARGE_INTEGER t0, t1;
     QueryPerformanceCounter(&t0);
     ((CollideFn)ADDR_COLLIDE)(obj);
@@ -3246,7 +3261,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 15 point 2 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 15 point 3 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
@@ -3512,6 +3527,7 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_colMode         = GetPrivateProfileIntA("X3Perf", "ColMode", 2, ini);                    // v1.15
     if (g_colMode < 0 || g_colMode > 2) g_colMode = 2;
     g_colABSecs       = GetPrivateProfileIntA("X3Perf", "ColABSeconds", 0, ini);               // v1.15.2
+    g_colSkipMin      = GetPrivateProfileIntA("X3Perf", "ColSkipMinObjects", 500, ini);        // v1.15.3
     if (g_pendMode < 0 || g_pendMode > 2) g_pendMode = 1;
     if (g_looseSkip < 0 || g_looseSkip > 2) g_looseSkip = 2;
     if (g_pfDist < 1 || g_pfDist > 64) g_pfDist = 6;
@@ -3535,14 +3551,14 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_colLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.15.2 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.15.3 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.15.2 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.15.3 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.15.2 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.15.3 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_colLog, "# X3Perf 1.15.2 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
+    Log(g_colLog, "# X3Perf 1.15.3 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -3626,7 +3642,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.15.2 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.15.3 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
