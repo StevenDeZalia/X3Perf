@@ -1,5 +1,6 @@
-# X3Perf 1.16.1: do the collision lists change during a pass? (order shadow, fuller details)
+# X3Perf 1.16.2: do the collision lists change during a pass? (order shadow, fuller details)
 
+1.16.2: as 1.16.1, with separate detail limits so rare cases are not crowded out by tail additions.
 1.16.1: same as 1.16, with more detail in the ORDER lines (outer object's list and index, the new
 object's neighbours, list header now and at the copy).
 
@@ -19,5 +20,5 @@ at every pair whether the game is on the object the copy's order predicts, and c
 The first 150 differences are described in X3Perf-collide.log ("ORDER ..." lines).
 The 1.14 checks (model / copy / refresh unsafe) run too and must stay 0.
 
-On load: "X 3 Perf 1 point 16 point 1 ready. ... Collision: shadow."
+On load: "X 3 Perf 1 point 16 point 2 ready. ... Collision: shadow."
 Test (stay put, same view): pre-battle save, ~1 minute calm, x3perf.battle, ~2 minutes.
