@@ -1,24 +1,19 @@
-# X3Perf 1.16.2: do the collision lists change during a pass? (order shadow, fuller details)
+# X3Perf 1.17: trusted-order collision skipping
 
-1.16.2: as 1.16.1, with separate detail limits so rare cases are not crowded out by tail additions.
-1.16.1: same as 1.16, with more detail in the ORDER lines (outer object's list and index, the new
-object's neighbours, list header now and at the copy).
+1.16-1.16.2 checked ~3.1 billion objects in the collision pass against the order of a copy taken at
+the start of the pass: no object was ever removed or reordered during a pass; new objects were only
+added at a list's tail. 1.17 uses that: from the game's current object, X3Perf runs through the
+copy's array (no pointer chasing) and stops at the first pair the game must look at.
 
-Test build, measurement only: the game behaves as in 1.12 (no collision skipping in this build's
-ini: ColMode=1 shadow, every 2nd pass checked; costs some fps in battles).
+Safety checks on the way (each one read): the handed-over object's live "prev" must be the copy's
+previous object; at a list's end, the header's tail-pred must be unchanged and the last object's
+live "next" must be the end marker. If any check fails, or an object is not in the copy, it falls
+back to the 1.15.1 live walk. Every 64th pass is a shadow pass (model / copy / refresh / order
+checks). Skipping is used at all object counts (ColSkipMinObjects=0).
 
-Why: 1.15.x skips collision pairs but still follows the game's list one object at a time, which is
-most of the cost. A much faster version would trust the order of the copy taken at the start of
-the pass. That is only safe if the 32 object lists don't change during a pass, or change only in
-ways that are cheap to see (objects added at the tail, which the list header shows). 1.16 checks
-at every pair whether the game is on the object the copy's order predicts, and counts:
+Ctrl+Shift+F12 cycles Collision: on -> shadow -> off (A/B).
+New log columns (end): trusted_skips, fallbacks, fallback_prev, fallback_tail.
 
-- order_match: as predicted.
-- order_new_at_tail / order_new_elsewhere: an object not in the copy (added during the pass).
-- order_skipped_copy: copy objects the game no longer visits (removed during the pass).
-- order_backwards / order_other_list / order_loop_start_miss: anything else.
-The first 150 differences are described in X3Perf-collide.log ("ORDER ..." lines).
-The 1.14 checks (model / copy / refresh unsafe) run too and must stay 0.
-
-On load: "X 3 Perf 1 point 16 point 2 ready. ... Collision: shadow."
-Test (stay put, same view): pre-battle save, ~1 minute calm, x3perf.battle, ~2 minutes.
+On load: "X 3 Perf 1 point 17 ready. ... Collision: on."
+Test (stay put): pre-battle save; calm ~30 s on, ~30 s off (F12 twice), on again (F12 once);
+x3perf.battle; during the battle ~30 s off and back on. Watch for oddities.
