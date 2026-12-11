@@ -1,30 +1,27 @@
-# X3Perf 1.14.2: shadow pair filter, with a refresh rule for the copy
+# X3Perf 1.15: collision pair skipping
 
-1.14.2 fixes a measuring error in 1.14/1.14.1: positions of flagged (destroyed) objects were read as
-0, while the game still uses their real position for the rest of the pass.
+Game behaviour as 1.12 except the collision pass skips work it can prove is a plain reject.
 
-Game behaviour as 1.12/1.13 (Create: on, Pending: new). Profiler and D3DX counters off.
+1.14-1.14.2 checked, in shadow, a prediction for every object pair the collision pass (0x45DC90)
+looks at: "the game will reject this pair without doing anything". Over ~550 M pairs in battles,
+the game never acted on a pair predicted as a reject, and a copy of the objects taken when the pass
+starts never disagreed with the live values in a way that mattered. 99% of pairs are such rejects.
 
-The collision pass (0x45DC90) checks every object against the objects of the lists it pairs with,
-~10 ns per pair: ~0.9 ms per calm frame, up to ~4 ms in battles. Almost all pairs are far apart
-and rejected. 1.14 predicts, for each pair, "the game will certainly reject this pair without
-doing anything" using the game's own tests (read from its code), and checks that prediction:
+1.15 uses it: at each pair, X3Perf walks the game's own list (live next pointers) and, using the
+compact copy, skips pairs that are certain rejects; the first pair that needs the game is handed
+to the game's code unchanged. Objects not in the copy are read live; after each handed pair both
+objects are re-read. Every 64th pass runs as a shadow check (no skipping) so model_unsafe /
+snap_unsafe / snap_unsafe_refresh keep being checked; they must stay 0.
 
-- model_unsafe: the game ran its accept path for a pair we predicted as a reject. Must stay 0.
-- snap_unsafe: a copy of all objects taken when the pass starts (what 1.15 would use to skip
-  pairs quickly) predicted a reject but the live values did not. Must stay 0.
-- pred_reject_geometry / pred_reject_flags / pred_none: how many pairs 1.15 could skip.
+Ctrl+Shift+F12 cycles Collision: on -> shadow -> off (A/B). Announced as "Collision: on/shadow/off".
 
-The shadow check runs on every 8th collision call (ColShadowEvery) because it is slow; the other
-calls are timed normally (collide_ms_per_call). Nothing in the game changes.
+Log (end of X3Perf.log lines): col_mode, skip_calls, skip_ms_per_call (time of a skipping pass,
+including making the copy), pairs_skipped, pairs_handed, list_ends, resyncs, live_reads.
+collide_ms_per_call = passes run the game's way (off mode); shadow_ms_per_call = shadow passes.
 
-1.14.1: 1.14's copy (taken when the pass starts) went stale 415 times in a battle. A second copy
-is now kept that re-reads both objects after every pair the game may have acted on.
-snap_unsafe_refresh (new last column) counts stale cases of that copy: it must be 0 before 1.15
-can skip pairs. The first stale cases are described in X3Perf-collide.log (STALE-START /
-STALE-REFRESHED lines). snap_unsafe now also counts flag changes.
-
-On load: "X 3 Perf 1 point 14 point 2 ready. ... Collision shadow on."
-
-Test (stay put, same view): pre-battle save, wait ~1 minute, run x3perf.battle once, ~2 minutes.
-A second run (or a fight elsewhere, docking, a gate jump) adds confidence.
+Test (stay put, same view):
+1. Load the pre-battle save, wait ~1 minute (calm A/B: Ctrl+Shift+F12 twice -> "Collision: off",
+   ~30 s, then once more -> "Collision: on").
+2. Run x3perf.battle, ~2 minutes in "on".
+3. Optional: reload, same battle with "Collision: off" for a direct comparison.
+Watch for anything odd: ships passing through each other, missiles not hitting, docking trouble.
