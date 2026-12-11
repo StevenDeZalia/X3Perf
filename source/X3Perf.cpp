@@ -509,6 +509,17 @@
 //                    unchanged (0.809 on vs 0.810 ms off), so the hand-off cost was not the reason.
 //                    1.17.2 = 1.17.1 with the sampling profiler on (Profile=1, 20-second windows) to
 //                    see where an "on" calm pass spends its time. No code change. Tagged "v1.17.2".
+//   1.17.3 2026-12-11 1.17.2 profile (calm, ~440 objects; on vs off): the game's collision loop fell from
+//                    0.498 to 0.059 ms per frame with skipping on, but X3Perf's own scan took 0.418 ms:
+//                    the per-pair test on the 36-byte copy records cost ~5 ns a pair, about what the
+//                    game's own cheap rejects cost. 1.17.3: a compact 20-byte record per object
+//                    (x, y, z, radius, kind + "rejected by flags") built with the copy, and a tighter
+//                    test: the outer object's values are taken once per hand-off; kinds: 0 (type 0),
+//                    special (type 4, type 0x14 / 0x5C: never predicted), 7, generic. Rules as 1.14
+//                    (type 0: any axis > rsum; type 7: any axis > 3*rsum + 250,000, rsum < 2^28;
+//                    generic: m - (m >> 22) - 2 > rsum + (rsum >> 6) + 2, a slightly wider (safer)
+//                    bound than round(rsum * 1.01), m < 2^30, rsum < 2^28). Shadow passes keep the
+//                    1.14 rules. Profiler off again. Tagged "v1.17.3".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -2666,6 +2677,15 @@ static ColSnap* IdxFind(DWORD o)
     }
     return NULL;
 }
+struct CRec { int x, y, z, r; DWORD kind; };   // v1.17.3: kind bits 0-1: 0 type0, 1 special, 2 type7, 3 generic; bit 7: rejected by flags
+static std::vector<CRec> g_cmp[32];
+static __forceinline void MakeCRec(const ColSnap& v, CRec* c)
+{
+    c->x = v.x; c->y = v.y; c->z = v.z; c->r = v.r;
+    DWORD k = v.type == 0 ? 0 : (v.type == 4 || (v.type == 0x14 && v.sub == 0x5C)) ? 1 : v.type == 7 ? 2 : 3;
+    if ((v.f40 & 0x8200404) || (v.f44 & 0x20000)) k |= 0x80;
+    c->kind = k;
+}
 static void ArrTake(DWORD obj)                 // after SnapTake (same generation)
 {
     for (int c = 0; c < 32; c++) g_arr[c].clear();
@@ -2680,15 +2700,18 @@ static void ArrTake(DWORD obj)                 // after SnapTake (same generatio
             }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) { }
-    for (int c = 0; c < 32; c++)
-        for (size_t j = 0; j < g_arr[c].size(); j++) IdxPut(g_arr[c][j].obj, ((DWORD)c << 24) | (DWORD)j);
+    for (int c = 0; c < 32; c++) {
+        g_cmp[c].resize(g_arr[c].size());                                         // v1.17.3
+        for (size_t j = 0; j < g_arr[c].size(); j++) { IdxPut(g_arr[c][j].obj, ((DWORD)c << 24) | (DWORD)j); MakeCRec(g_arr[c][j], &g_cmp[c][j]); }
+    }
     g_skRefresh = false;
 }
 static __forceinline int PredictPairI(const ColSnap& a, const ColSnap& b);
+static bool IdxFindPos(DWORD o, DWORD* list, DWORD* j);
 static void SkRefreshObj(DWORD o)
 {
-    ColSnap* r = IdxFind(o);
-    if (r) { ColSnap v; if (ReadObj(o, &v)) *r = v; }
+    DWORD l, j;
+    if (IdxFindPos(o, &l, &j) && l < 32) { ColSnap v; if (ReadObj(o, &v)) { g_arr[l][j] = v; MakeCRec(v, &g_cmp[l][j]); } }   // v1.17.3
 }
 static bool IdxFindPos(DWORD o, DWORD* list, DWORD* j)
 {
@@ -2755,6 +2778,7 @@ static DWORD g_skTab, g_skTail[32];             // list headers' tail-pred at th
 static DWORD g_skHead[32];                      // v1.17.1: first object of each copied list
 static DWORD g_skOuterObj, g_skOuterList, g_skOuterIdx; static ColSnap* g_skOuterRec;   // v1.17.1 outer cache
 static ColSnap* g_skRefA; static ColSnap* g_skRefB;                                     // v1.17.1 records to refresh
+static DWORD g_skRefAL, g_skRefAJ, g_skRefBL, g_skRefBJ;                                // v1.17.3 their positions
 static void SkResetPass(void)
 {
     g_skOuterObj = 0; g_skOuterRec = NULL; g_skHandList = 0xFFFFFFFF; g_skRefA = g_skRefB = NULL;
@@ -2772,8 +2796,8 @@ static DWORD __cdecl SkipFrom(DWORD outer, DWORD cur)
 {
     DWORD result = cur;
     __try {
-        if (g_skRefA) { ReadObjRaw(g_skRefA->obj, g_skRefA); g_skRefA = NULL; }      // refresh the last handed pair
-        if (g_skRefB) { ReadObjRaw(g_skRefB->obj, g_skRefB); g_skRefB = NULL; }
+        if (g_skRefA) { ReadObjRaw(g_skRefA->obj, g_skRefA); MakeCRec(*g_skRefA, &g_cmp[g_skRefAL][g_skRefAJ]); g_skRefA = NULL; }   // refresh the last handed pair
+        if (g_skRefB) { ReadObjRaw(g_skRefB->obj, g_skRefB); MakeCRec(*g_skRefB, &g_cmp[g_skRefBL][g_skRefBJ]); g_skRefB = NULL; }
         if (g_skRefresh) { g_skRefresh = false; SkRefreshObj(g_skLastA); SkRefreshObj(g_skLastB); }   // after a live-walk hand-off
         if (!g_skTab) { g_skFallbackWin++; return SkipFromLive(outer, cur); }
         // outer record (cached per outer)
@@ -2794,10 +2818,27 @@ static DWORD __cdecl SkipFrom(DWORD outer, DWORD cur)
             if (list >= 32) { g_skHashWin++; if (!IdxFindPos(cur, &list, &j) || list >= 32) { g_skFallbackWin++; return SkipFromLive(outer, cur); } }
         }
         const ColSnap* base = &g_arr[list][0];
+        const CRec* cb = &g_cmp[list][0];                                            // v1.17.3 compact scan
         const DWORD size = (DWORD)g_arr[list].size();
+        const int ax_ = a->x, ay_ = a->y, az_ = a->z, ar_ = a->r;
+        const DWORD ak = a->type == 0 ? 0 : (a->type == 4 || (a->type == 0x14 && a->sub == 0x5C)) ? 1 : a->type == 7 ? 2 : 3;
         for (DWORD k = j; k < size; k++) {
-            int pr = PredictPairI(*a, base[k]);
-            if (pr == 1 || pr == 2) continue;
+            const CRec& b = cb[k];
+            if (b.kind & 0x80) continue;                                               // rejected by flags
+            const int dx = (int)((DWORD)b.x - (DWORD)ax_), dy = (int)((DWORD)b.y - (DWORD)ay_), dz = (int)((DWORD)b.z - (DWORD)az_);
+            if (dx == (int)0x80000000 || dy == (int)0x80000000 || dz == (int)0x80000000) goto not_certain;
+            {
+                const int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy, adz = dz < 0 ? -dz : dz;
+                const int rsum = (int)((DWORD)ar_ + (DWORD)b.r);
+                const DWORD bk = b.kind & 3;
+                if (ak == 0 || bk == 0) { if (adx > rsum || ady > rsum || adz > rsum) continue; goto not_certain; }
+                if (ak == 1 || bk == 1) goto not_certain;
+                if (rsum < 0 || rsum >= (1 << 28)) goto not_certain;
+                if (ak == 2 || bk == 2) { const int t7 = 3 * rsum + 250000; if (adx > t7 || ady > t7 || adz > t7) continue; goto not_certain; }
+                int m = adx > ady ? adx : ady; if (adz > m) m = adz;
+                if (m < (1 << 30) && m - (m >> 22) - 2 > rsum + (rsum >> 6) + 2) continue;
+            }
+        not_certain:
             if (k != j) {
                 if (RD(base[k].obj + 4) != base[k - 1].obj) { g_skFallPrevWin++; g_skFallbackWin++; return SkipFromLive(outer, cur); }
                 g_skTrustWin += k - j; g_skSkippedWin += k - j;
@@ -2805,6 +2846,7 @@ static DWORD __cdecl SkipFrom(DWORD outer, DWORD cur)
             g_skHandedWin++;
             g_skHandList = list; g_skHandIdx = k;
             g_skRefA = g_skOuterRec; g_skRefB = &g_arr[list][k];
+            g_skRefAL = g_skOuterList; g_skRefAJ = g_skOuterIdx; g_skRefBL = list; g_skRefBJ = k;   // v1.17.3
             return base[k].obj;
         }
         DWORD hdr = g_skTab + list * 0xC, endMarker = hdr + 4;                       // end of the copy's list
@@ -3465,7 +3507,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 17 point 2 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 17 point 3 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
@@ -3755,14 +3797,14 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_colLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.17.2 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.17.3 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.17.2 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.17.3 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.17.2 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.17.3 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_colLog, "# X3Perf 1.17.2 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
+    Log(g_colLog, "# X3Perf 1.17.3 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -3846,7 +3888,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.17.2 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.17.3 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;

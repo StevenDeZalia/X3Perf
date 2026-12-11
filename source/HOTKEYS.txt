@@ -1,0 +1,35 @@
+X3Perf 1.17.3 - KEYBOARD SHORTCUTS
+================================
+All shortcuts are Ctrl + Shift + a function key, pressed while the game is in front.
+Each press is announced by voice and written to X3Perf.log ("# <time> s: ...").
+"Start" = setting when X3Perf is injected (from X3Perf.ini in this folder).
+"Presses" = how many presses from the start setting to reach each option.
+The settings are not saved: re-injecting starts again from X3Perf.ini.
+
+Key                What it switches                Start       Order of each press                 Presses from start
+-----------------  ------------------------------  ----------  ----------------------------------  ----------------------------------
+Ctrl+Shift+F12     Collision pair skipping         On          On -> Shadow -> Off -> On ...       Shadow 1, Off 2, back to On 3
+                   (1.15+; Shadow = checks only,
+                   Off = game's own loop)
+Ctrl+Shift+F4      Partial create (1.10)           On          On -> Off -> Shadow -> On ...       Off 1, Shadow 2, back to On 3
+Ctrl+Shift+F1      Pending check (1.12)            New         New -> Check -> Old -> New ...      Check 1, Old 2, back to New 3
+Ctrl+Shift+F2      Idle-root skip (1.9.8/1.9.9)    All         All -> Loose -> Off -> All ...      Loose 1, Off 2, back to All 3
+Ctrl+Shift+F6      Key search (1.9/1.9.1)          Fast        Fast <-> Original                   Original 1, back to Fast 2
+Ctrl+Shift+F5      Key compare (check mode)        Off         Off <-> On                          On 1, back to Off 2
+Ctrl+Shift+F3      ms event loop (1.9.4)           Fast        Fast <-> Original                   Original 1, back to Fast 2
+Ctrl+Shift+F9      Scene walk mode                 CACHED      Cached -> Original -> Compare       Original 1, Compare 2,
+                                                               -> Replacement -> Cached ...        Replacement 3, back to Cached 4
+Ctrl+Shift+F7      Walk: Cached <-> Replacement    CACHED      Cached <-> Replacement              Replacement 1, back to Cached 2
+Ctrl+Shift+F10     Walk: Replacement <-> Original  CACHED      from Cached or Original:            Replacement 1, Original 2
+                                                               -> Replacement; Replacement
+                                                               -> Original
+Ctrl+Shift+F11     Math path (rotations)           Auto (AVX)  Auto -> x87 -> Exact -> SSE2        x87 1, Exact 2, SSE2 3, AVX 4,
+                                                               -> AVX -> Auto ...                  back to Auto 5 (paths the CPU
+                                                                                                   cannot run are skipped)
+Ctrl+Shift+F8      Math compare (check mode)       Off         Off <-> On                          On 1, back to Off 2
+
+Automatic switching (no key): ColABSeconds in X3Perf.ini (0 here = off). When set, Collision
+switches On <-> Off by itself every that many seconds (used for unattended A/B runs).
+
+For normal play leave everything at its start setting. The Shadow / Compare / Check settings are
+test modes: they cost speed and exist only to verify the faster code.
