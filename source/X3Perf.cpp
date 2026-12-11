@@ -438,6 +438,11 @@
 //                    but prefetches the headers of the next 8 objects in the copy's order, so those
 //                    loads overlap instead of waiting one after another; the per-pair test is
 //                    inlined and the position lookup at entry is done once. Tagged "v1.15.1".
+//   1.15.2 2026-12-10 1.15.1 A/B (one battle, matched by object count): on 3-12% faster than off
+//                    (1.05 vs 1.08 ms calm, 2.24 vs 2.44 ms at 800-899 objects); 0 unsafe; no oddities
+//                    seen. 1.15.2 = 1.15.1 plus ColABSeconds: when > 0, Collision switches on <-> off
+//                    by itself every that many seconds (logged like the hotkey), for an unattended
+//                    overnight A/B with the x3perf.battleloop script. Tagged "v1.15.2".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -2568,6 +2573,7 @@ struct ColRec { ColSnap v; };
 static std::vector<ColSnap> g_arr[32];
 static DWORD g_idxKey[COLSNAP_SIZE], g_idxVal[COLSNAP_SIZE], g_idxGen[COLSNAP_SIZE];   // obj -> (list << 24) | index
 static int   g_colMode = 2;                    // 0 off, 1 shadow, 2 on
+static int   g_colABSecs = 0;                  // v1.15.2: automatic on <-> off period (0 = never)
 static BYTE  g_colSkipOn;
 static DWORD g_backLoopEnd = 0x0045E9E1;
 static DWORD g_skLastA, g_skLastB; static bool g_skRefresh;
@@ -3175,6 +3181,16 @@ static void PollHotkey(ULONGLONG now)
             Announce(g_colMode == 2 ? "Collision: on" : g_colMode == 1 ? "Collision: shadow" : "Collision: off", 11);
         }
         down12prev = downF12;
+        static ULONGLONG lastAB;                                 // v1.15.2: automatic on <-> off
+        if (g_colABSecs > 0 && g_colOk) {
+            if (!lastAB) lastAB = now;
+            if (now - lastAB >= (ULONGLONG)g_colABSecs * 1000) {
+                lastAB = now;
+                FlushWindow(now);
+                g_colMode = g_colMode == 2 ? 0 : 2;
+                Log(g_log, "# %.1f s: collision %s (automatic A/B)\n", (now - g_startTick) / 1000.0, g_colMode == 2 ? "ON (skip)" : "OFF");
+            }
+        }
     }
     if (g_looseOk) {                                             // v1.9.8: loose list Skip <-> Walk (F2 was distance in 1.9.7)
         static bool down2prev;
@@ -3230,7 +3246,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 15 point 1 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 15 point 2 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
@@ -3495,6 +3511,7 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_colShadowEvery  = GetPrivateProfileIntA("X3Perf", "ColShadowEvery", 8, ini);             // v1.14
     g_colMode         = GetPrivateProfileIntA("X3Perf", "ColMode", 2, ini);                    // v1.15
     if (g_colMode < 0 || g_colMode > 2) g_colMode = 2;
+    g_colABSecs       = GetPrivateProfileIntA("X3Perf", "ColABSeconds", 0, ini);               // v1.15.2
     if (g_pendMode < 0 || g_pendMode > 2) g_pendMode = 1;
     if (g_looseSkip < 0 || g_looseSkip > 2) g_looseSkip = 2;
     if (g_pfDist < 1 || g_pfDist > 64) g_pfDist = 6;
@@ -3518,14 +3535,14 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_colLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.15.1 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.15.2 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.15.1 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.15.2 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.15.1 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.15.2 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_colLog, "# X3Perf 1.15.1 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
+    Log(g_colLog, "# X3Perf 1.15.2 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -3609,7 +3626,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.15.1 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.15.2 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
