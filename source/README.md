@@ -1,4 +1,7 @@
-# X3Perf 1.14.1: shadow pair filter, with a refresh rule for the copy
+# X3Perf 1.14.2: shadow pair filter, with a refresh rule for the copy
+
+1.14.2 fixes a measuring error in 1.14/1.14.1: positions of flagged (destroyed) objects were read as
+0, while the game still uses their real position for the rest of the pass.
 
 Game behaviour as 1.12/1.13 (Create: on, Pending: new). Profiler and D3DX counters off.
 
@@ -21,7 +24,7 @@ snap_unsafe_refresh (new last column) counts stale cases of that copy: it must b
 can skip pairs. The first stale cases are described in X3Perf-collide.log (STALE-START /
 STALE-REFRESHED lines). snap_unsafe now also counts flag changes.
 
-On load: "X 3 Perf 1 point 14 point 1 ready. ... Collision shadow on."
+On load: "X 3 Perf 1 point 14 point 2 ready. ... Collision shadow on."
 
 Test (stay put, same view): pre-battle save, wait ~1 minute, run x3perf.battle once, ~2 minutes.
 A second run (or a fight elsewhere, docking, a gate jump) adds confidence.

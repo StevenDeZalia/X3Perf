@@ -405,6 +405,15 @@
 //                    1.15); the first stale cases are written in detail to X3Perf-collide.log
 //                    (types, which object moved or changed, by how much, whether it was in an
 //                    earlier non-reject pair of the same pass). Tagged "v1.14.1".
+//   1.14.2 2026-12-10 1.14.1's stale reports (11 in the first minutes of a battle) were all one case:
+//                    a projectile (type 0) destroyed during the pass (flag 0x08000000 set) is still
+//                    tested by the game against the remaining lists, using its real position; our
+//                    reader replaced the position of any flagged object with 0, so copy and live
+//                    disagreed. Fix: positions are always read (SEH-guarded); a flagged inner
+//                    object is still a flag reject before positions matter. Also: the rest of the
+//                    1.14.1 reports were ships destroyed during the pass (copy: far apart; live:
+//                    flagged): both are rejects, so "unsafe" now means the copy says reject (either
+//                    kind) and the live values say the game may act. Tagged "v1.14.2".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -2505,7 +2514,10 @@ static bool ReadObj(DWORD o, ColSnap* s)        // live values (SEH-guarded)
         s->obj = o; s->f40 = RD(o + 0x40); s->f44 = RD(o + 0x44);
         s->type = *(volatile WORD*)(o + 0x48); s->sub = *(volatile WORD*)(o + 0x4A);
         s->r = (int)RD(o + 0xA4);
-        if (s->f40 & 0x8200404) { s->x = s->y = s->z = 0; return true; }   // the game rejects before reading positions
+        // v1.14.2: positions are read even for flagged objects. 1.14 / 1.14.1 set them to 0, but the
+        // game keeps testing an outer object that was destroyed earlier in the same pass (after a
+        // handler it only leaves the current class list, 0x45E0E2 -> 0x45E9E1), reading its real
+        // position; the zeros made those pairs look "changed" (all 11 1.14.1 stale reports).
         DWORD p = RD(o + 0x70);
         s->x = (int)RD(p + 0x30); s->y = (int)RD(p + 0x34); s->z = (int)RD(p + 0x38);
         return true;
@@ -2587,12 +2599,12 @@ static void __cdecl ColPairShadow(DWORD outer, DWORD inner)
     const ColSnap* sa = SnapFind(outer); const ColSnap* sb = SnapFind(inner);
     if (!sa || !sb) { g_spUnknownWin++; return; }
     int ps = PredictPair(*sa, *sb);
-    if ((ps == 1 || ps == 2) && pl != ps) { g_spStaleUnsafeWin++; g_totStaleUnsafe++; if (g_spDetails < 40) LogStale("STALE-START", *sa, *sb, la, lb, ps, pl); }
+    if ((ps == 1 || ps == 2) && pl != 1 && pl != 2) { g_spStaleUnsafeWin++; g_totStaleUnsafe++; if (g_spDetails < 40) LogStale("STALE-START", *sa, *sb, la, lb, ps, pl); }
     if (ps != pl) g_spStaleDiffWin++;
     const ColSnap* ta = SnapFindIn(g_snap1, g_snapGen1, outer); const ColSnap* tb = SnapFindIn(g_snap1, g_snapGen1, inner);
     if (ta && tb) {
         int p1 = PredictPair(*ta, *tb);
-        if ((p1 == 1 || p1 == 2) && pl != p1) { g_spUnsafe1Win++; g_totUnsafe1++; LogStale("STALE-REFRESHED", *ta, *tb, la, lb, p1, pl); }
+        if ((p1 == 1 || p1 == 2) && pl != 1 && pl != 2) { g_spUnsafe1Win++; g_totUnsafe1++; LogStale("STALE-REFRESHED", *ta, *tb, la, lb, p1, pl); }
     }
 }
 __declspec(naked) static void Hook_PairStart(void)   // 0x45DE54: each pair (EBX outer, ESI inner)
@@ -3044,7 +3056,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 14 point 1 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 14 point 2 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
@@ -3330,14 +3342,14 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_colLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.14.1 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.14.2 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.14.1 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.14.2 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.14.1 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.14.2 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_colLog, "# X3Perf 1.14.1 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
+    Log(g_colLog, "# X3Perf 1.14.2 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -3421,7 +3433,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.14.1 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.14.2 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
