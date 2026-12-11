@@ -1,23 +1,21 @@
-# X3Perf 1.13: measuring the collision pass and D3DX use
+# X3Perf 1.14: shadow pair filter for the collision pass
 
-Game behaviour as 1.12 (Create: on, Pending: new). Measurement only. Profiler on.
+Game behaviour as 1.12/1.13 (Create: on, Pending: new). Profiler and D3DX counters off.
 
-1. The game's largest battle-growing function, 0x45DC90, looks like a pairwise collision /
-   proximity test (each object against the objects of the lists its class pairs with: radius sum,
-   per-axis distance, then a float distance). 1.13 times it per frame, counts how many object
-   pairs it looks at, and samples the object count of each of its 32 lists. If pairs grow with
-   the square of the object count, a sorted / grid broad phase could cut it a lot (later).
-2. D3DX: counts calls to each of the game's 22 d3dx9_37.dll imports (per second).
-3. Profiler: for samples outside X3TC.exe (D3DX, driver, ntdll), the game code that called in.
+The collision pass (0x45DC90) checks every object against the objects of the lists it pairs with,
+~10 ns per pair: ~0.9 ms per calm frame, up to ~4 ms in battles. Almost all pairs are far apart
+and rejected. 1.14 predicts, for each pair, "the game will certainly reject this pair without
+doing anything" using the game's own tests (read from its code), and checks that prediction:
 
-Logs:
-- X3Perf.log new columns: collide_on, collide_calls, collide_ms_per_frame, collide_ms_max_call,
-  collide_pairs_per_frame, collide_objects_avg, collide_objects_max.
-- X3Perf-collide.log: every 10 s the largest object count of each of the 32 lists, and D3DX
-  calls per second by function.
-- X3Perf-profile.log: new table "xcall".
+- model_unsafe: the game ran its accept path for a pair we predicted as a reject. Must stay 0.
+- snap_unsafe: a copy of all objects taken when the pass starts (what 1.15 would use to skip
+  pairs quickly) predicted a reject but the live values did not. Must stay 0.
+- pred_reject_geometry / pred_reject_flags / pred_none: how many pairs 1.15 could skip.
 
-On load: "X 3 Perf 1 point 13 ready. ... Collision timing on."
+The shadow check runs on every 8th collision call (ColShadowEvery) because it is slow; the other
+calls are timed normally (collide_ms_per_call). Nothing in the game changes.
 
-Test (stay put, same view): load the pre-battle save, wait ~1 minute, run x3perf.battle once,
-~2 minutes of battle. For normal play set Profile=0 in X3Perf.ini.
+On load: "X 3 Perf 1 point 14 ready. ... Collision shadow on."
+
+Test (stay put, same view): pre-battle save, wait ~1 minute, run x3perf.battle once, ~2 minutes.
+A second run (or a fight elsewhere, docking, a gate jump) adds confidence.

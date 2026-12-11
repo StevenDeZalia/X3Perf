@@ -371,6 +371,29 @@
 //                    New file X3Perf-collide.log (every 10 s: per-list object maxima, D3DX
 //                    counts). CollideMeasure=0 / D3DXCount=0 switch the parts off.
 //                    Tagged "v1.13".
+//   1.14 2026-12-10  1.13 result: one collision call per frame; calm 442 objects / 85,700 pairs /
+//                    ~0.9 ms; battle peak 1,200 objects / 425,000 pairs / ~4.1 ms; ~10 ns per pair.
+//                    SHADOW PAIR FILTER (game unchanged). Code reading of the pair loop (MEDIUM):
+//                    after cheap flag checks, the type of the two objects picks the test:
+//                      type 0 in the pair (projectiles): |dx|,|dy|,|dz| each <= rsum, else next;
+//                      type 4, or type 0x14 with subtype 0x5C: special code (not predicted);
+//                      type 7 in the pair: each axis <= T7 = round(rsum*3) + 250,000, else next;
+//                      otherwise: trunc(sqrt(float(dx^2+dy^2+dz^2))) > T = round(rsum*1.01)
+//                      means next; anything else runs the game's collision handlers.
+//                    (rsum = sum of the radii at +0xA4; positions [obj+0x70]+0x30/34/38; dx etc.
+//                    32-bit differences as the game computes them.) 1.14 predicts, per pair,
+//                    "certainly a plain reject" with these rules (the float rule with a safety
+//                    margin, and only when every |d| < 2^30), and checks the prediction:
+//                    - model check: the generic accept path's first call 0x45D250 (one caller,
+//                      in this loop) must never run for a pair predicted as a reject
+//                      (model_unsafe must stay 0);
+//                    - snapshot check: the prediction from a copy of all objects taken when the
+//                      pass starts (what 1.15 would use) vs the live values (snap_unsafe =
+//                      copy says reject but live does not: must stay 0).
+//                    Shadow runs on every ColShadowEvery-th call (default 8; it costs ~50 ns per
+//                    pair); other calls are timed as before. The 1.13 pair counter at 0x45E9D0
+//                    is removed (its cost inflated 1.13's times). D3DXCount and Profile default
+//                    to 0 (data collected in 1.13). Tagged "v1.14".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -2405,29 +2428,163 @@ static DWORD CountColObjects(DWORD obj)
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
     return total;
 }
+// v1.14: shadow pair filter
+#define ADDR_PAIRSTART 0x0045DE54
+#define ADDR_GENPASS   0x0045D250
+static const BYTE SIG_PAIRSTART[11] = { 0xF7, 0x46, 0x40, 0x04, 0x04, 0x20, 0x08, 0x8B, 0x56, 0x04, 0x8B };
+static const BYTE SIG_GENPASS[7]    = { 0x55, 0x56, 0x57, 0x8B, 0x7C, 0x24, 0x10 };
+static DWORD g_backPairStart = 0x0045DE5B, g_backGenPass = 0x0045D257;
+static int   g_colShadowEvery = 8;
+static BYTE  g_colShadowOn, g_curPredReject;
+static DWORD g_colModelUnsafeWin, g_colGenPassWin;          // touched from the asm stubs
+static DWORD g_spPairsWin, g_spGeoWin, g_spFlagWin, g_spNoPredWin, g_spStaleUnsafeWin, g_spStaleDiffWin, g_spUnknownWin, g_spCallsWin;
+static double g_spMsSum;
+static ULONGLONG g_totModelUnsafe, g_totStaleUnsafe;
+struct ColSnap { DWORD obj; int x, y, z, r; WORD type, sub; DWORD f40, f44; };
+#define COLSNAP_BITS 14
+#define COLSNAP_SIZE (1u << COLSNAP_BITS)
+static ColSnap g_snap[COLSNAP_SIZE];
+static DWORD g_snapGen[COLSNAP_SIZE], g_snapCurGen;
+static inline DWORD SnapHash(DWORD o) { return ((o >> 3) * 2654435761u) >> (32 - COLSNAP_BITS); }
+static const ColSnap* SnapFind(DWORD o)
+{
+    DWORD h = SnapHash(o);
+    for (DWORD i = 0; i < COLSNAP_SIZE; i++) {
+        if (g_snapGen[h] != g_snapCurGen) return NULL;
+        if (g_snap[h].obj == o) return &g_snap[h];
+        h = (h + 1) & (COLSNAP_SIZE - 1);
+    }
+    return NULL;
+}
+static bool ReadObj(DWORD o, ColSnap* s)        // live values (SEH-guarded)
+{
+    __try {
+        s->obj = o; s->f40 = RD(o + 0x40); s->f44 = RD(o + 0x44);
+        s->type = *(volatile WORD*)(o + 0x48); s->sub = *(volatile WORD*)(o + 0x4A);
+        s->r = (int)RD(o + 0xA4);
+        if (s->f40 & 0x8200404) { s->x = s->y = s->z = 0; return true; }   // the game rejects before reading positions
+        DWORD p = RD(o + 0x70);
+        s->x = (int)RD(p + 0x30); s->y = (int)RD(p + 0x34); s->z = (int)RD(p + 0x38);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+static void SnapPut(const ColSnap& v)
+{
+    DWORD h = SnapHash(v.obj);
+    for (DWORD i = 0; i < COLSNAP_SIZE; i++) {
+        if (g_snapGen[h] != g_snapCurGen) { g_snapGen[h] = g_snapCurGen; g_snap[h] = v; return; }
+        if (g_snap[h].obj == v.obj) { g_snap[h] = v; return; }
+        h = (h + 1) & (COLSNAP_SIZE - 1);
+    }
+}
+static void SnapTake(DWORD obj)
+{
+    g_snapCurGen++;
+    __try {
+        DWORD tab = RD(obj + 0x50);
+        for (int c = 0; c < 32; c++) {
+            DWORD n = RD(tab + c * 0xC), k = 0;
+            while (n && RD(n) != 0 && k < 200000 && k < COLSNAP_SIZE / 2) {
+                ColSnap v;
+                if (ReadObj(n, &v)) SnapPut(v);
+                k++; n = RD(n);
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { }
+}
+static inline int Abs32(int a, int b, bool* edge)   // the game's |a-b| on 32-bit wrapped values
+{
+    int d = (int)((DWORD)a - (DWORD)b);
+    if (d == (int)0x80000000) { *edge = true; return d; }
+    return d < 0 ? -d : d;
+}
+// 1 = certainly a plain reject (geometry), 2 = rejected by flags, 0 = not certain, -1 = no prediction (special types)
+static int PredictPair(const ColSnap& a, const ColSnap& b)
+{
+    if ((b.f40 & 0x8200404) || (b.f44 & 0x20000)) return 2;
+    int rsum = (int)((DWORD)a.r + (DWORD)b.r);
+    bool edge = false;
+    int ax = Abs32(b.x, a.x, &edge), ay = Abs32(b.y, a.y, &edge), az = Abs32(b.z, a.z, &edge);
+    if (edge) return 0;
+    int m = ax > ay ? ax : ay; if (az > m) m = az;
+    if (a.type == 0 || b.type == 0) return (ax > rsum || ay > rsum || az > rsum) ? 1 : 0;
+    if (a.type == 4 || b.type == 4) return -1;
+    if ((a.type == 0x14 && a.sub == 0x5C) || (b.type == 0x14 && b.sub == 0x5C)) return -1;
+    if (a.type == 7 || b.type == 7) {
+        int t7 = (int)(DWORD)(((__int64)rsum * 0x30000 + 0x8000) >> 16);
+        t7 = (int)((DWORD)t7 + 0x3D090);
+        return (ax > t7 || ay > t7 || az > t7) ? 1 : 0;
+    }
+    if (m >= (1 << 30)) return 0;                // keep clear of the float-to-int overflow
+    int t = (int)(DWORD)(((__int64)rsum * 0x1028F + 0x8000) >> 16);
+    __int64 low = (__int64)m - (m >> 22) - 2;    // a safe lower bound for the game's distance
+    return low > (__int64)t ? 1 : 0;
+}
+static void __cdecl ColPairShadow(DWORD outer, DWORD inner)
+{
+    g_spPairsWin++;
+    ColSnap la, lb;
+    if (!ReadObj(outer, &la) || !ReadObj(inner, &lb)) { g_curPredReject = 0; g_spNoPredWin++; return; }
+    int pl = PredictPair(la, lb);
+    g_curPredReject = pl == 1;
+    if (pl == 1) g_spGeoWin++; else if (pl == 2) g_spFlagWin++; else if (pl < 0) g_spNoPredWin++;
+    const ColSnap* sa = SnapFind(outer); const ColSnap* sb = SnapFind(inner);
+    if (!sa || !sb) { g_spUnknownWin++; return; }
+    int ps = PredictPair(*sa, *sb);
+    if (ps == 1 && pl != 1) { g_spStaleUnsafeWin++; g_totStaleUnsafe++; }
+    if (ps != pl) g_spStaleDiffWin++;
+}
+__declspec(naked) static void Hook_PairStart(void)   // 0x45DE54: each pair (EBX outer, ESI inner)
+{
+    __asm {
+        cmp  byte ptr [g_colShadowOn], 0
+        je   plain
+        pushad
+        push esi
+        push ebx
+        call ColPairShadow
+        add  esp, 8
+        popad
+    plain:
+        test dword ptr [esi + 0x40], 0x8200404
+        jmp  dword ptr [g_backPairStart]
+    }
+}
+__declspec(naked) static void Hook_GenPass(void)     // 0x45D250: generic accept path
+{
+    __asm {
+        inc  dword ptr [g_colGenPassWin]
+        cmp  byte ptr [g_colShadowOn], 0
+        je   plain
+        cmp  byte ptr [g_curPredReject], 0
+        je   plain
+        inc  dword ptr [g_colModelUnsafeWin]
+    plain:
+        push ebp
+        push esi
+        push edi
+        mov  edi, dword ptr [esp + 0x10]
+        jmp  dword ptr [g_backGenPass]
+    }
+}
 static void __stdcall Hook_Collide(DWORD obj)
 {
-    if ((g_colCallNo++ % 30) == 0) {             // every 30th call: object counts (reading the lists warms them)
+    if ((g_colCallNo % 30) == 0) {             // every 30th call: object counts
         DWORD n = CountColObjects(obj);
         g_colObjSamples++; g_colObjSum += n; if (n > g_colObjMax) g_colObjMax = n;
     }
-    DWORD p0 = g_colPairs;
+    bool shadow = g_colShadowEvery > 0 && (g_colCallNo % (DWORD)g_colShadowEvery) == 1;
+    g_colCallNo++;
+    DWORD u0 = g_colModelUnsafeWin;
+    if (shadow) { SnapTake(obj); g_colShadowOn = 1; g_curPredReject = 0; }
     LARGE_INTEGER t0, t1;
     QueryPerformanceCounter(&t0);
     ((CollideFn)ADDR_COLLIDE)(obj);
     QueryPerformanceCounter(&t1);
+    g_colShadowOn = 0; g_curPredReject = 0;
     double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)g_qpf.QuadPart;
-    g_colCallsWin++; g_colMsSum += ms; if (ms > g_colMsMax) g_colMsMax = ms;
-    g_colPairsWin += g_colPairs - p0;
-}
-__declspec(naked) static void Hook_PairNext(void)   // 0x45E9D0: count, then the 2 moved instructions
-{
-    __asm {
-        inc  dword ptr [g_colPairs]
-        mov  esi, dword ptr [esp + 0x3C]
-        cmp  dword ptr [esi], 0
-        jmp  dword ptr [g_backPair]
-    }
+    if (shadow) { g_spCallsWin++; g_spMsSum += ms; g_totModelUnsafe += g_colModelUnsafeWin - u0; }
+    else { g_colCallsWin++; g_colMsSum += ms; if (ms > g_colMsMax) g_colMsMax = ms; }
 }
 
 struct DxImp { char name[48]; DWORD* slot; DWORD orig; volatile LONG calls; LONG last10; };
@@ -2594,7 +2751,8 @@ static void FlushWindow(ULONGLONG now)
                "%d,%lu,%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%lu,%I64u,%I64u,%lu,%lu,%lu,%.3f,%lu,%lu,%.3f,%.3f,%lu,%lu,%lu,%lu,%d,"
                "%d,%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%ld,%d,%lu,%lu,%lu,%.3f,%lu,%d,%lu,%lu,%d,%lu,%lu,%lu,%lu,%lu,%lu,"
                "%d,%lu,%.3f,%.3f,%.3f,%.3f,%.1f,%.1f,%.1f,%.1f,%lu,%d,%lu,%d,%lu,%lu,%lu,%lu,"
-               "%d,%lu,%.3f,%.3f,%.0f,%.0f,%lu\n",
+               "%d,%lu,%.3f,%.3f,%.0f,%.0f,%lu,"
+               "%lu,%.3f,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu\n",
         secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
         (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
         g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks,
@@ -2624,9 +2782,14 @@ static void FlushWindow(ULONGLONG now)
         g_presWin ? g_presMsSum / g_presWin : 0.0, g_presMsMax,
         ftWin, ftCyc, ftThr, ftProc, g_ecoreWin, (int)g_hybrid, g_presOther,
         g_pendMode, g_pendCountLast, g_pendPrunedWin, g_pendUnsafeWin, g_pendExtraWin,      // v1.12
-        g_colOk ? 1 : 0, g_colCallsWin, g_frames ? g_colMsSum / g_frames : 0.0, g_colMsMax,   // v1.13
-        g_frames ? (double)g_colPairsWin / g_frames : 0.0,
-        g_colObjSamples ? (double)g_colObjSum / g_colObjSamples : 0.0, g_colObjMax);
+        g_colOk ? 1 : 0, g_colCallsWin, g_colCallsWin ? g_colMsSum / g_colCallsWin : 0.0, g_colMsMax,   // v1.13 (v1.14: per normal call)
+        g_spCallsWin ? (double)g_spPairsWin / g_spCallsWin : 0.0,                                 // v1.14: pairs per shadow call
+        g_colObjSamples ? (double)g_colObjSum / g_colObjSamples : 0.0, g_colObjMax,
+        g_spCallsWin, g_spCallsWin ? g_spMsSum / g_spCallsWin : 0.0, g_spPairsWin,                // v1.14
+        g_spGeoWin, g_spFlagWin, g_spNoPredWin, g_spUnknownWin, g_spStaleDiffWin, g_spStaleUnsafeWin,
+        g_colModelUnsafeWin, g_colGenPassWin);
+    g_spCallsWin = g_spPairsWin = g_spGeoWin = g_spFlagWin = g_spNoPredWin = g_spUnknownWin = 0;   // v1.14
+    g_spStaleDiffWin = g_spStaleUnsafeWin = g_colModelUnsafeWin = g_colGenPassWin = 0; g_spMsSum = 0;
     g_pendPrunedWin = g_pendUnsafeWin = g_pendExtraWin = 0;
     g_colCallsWin = g_colPairsWin = g_colObjSamples = g_colObjSum = g_colObjMax = 0;      // v1.13
     g_colMsSum = g_colMsMax = 0;
@@ -2820,7 +2983,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 13 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 14 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
@@ -2830,7 +2993,7 @@ static void __cdecl Hook_Driver(void)
                     !g_newOk ? " Create: unavailable." : g_partialCreate == 2 ? " Create: on." : g_partialCreate == 1 ? " Create: shadow." : " Create: off.",   // v1.10
                     g_presOk && g_frameTiming ? " Frame timing on." : " Frame timing off.",   // v1.11
                     g_pendMode == 1 ? " Pending: new." : g_pendMode == 2 ? " Pending: check." : " Pending: old.",   // v1.12
-                    g_colOk ? " Collision timing on." : " Collision timing off.");   // v1.13
+                    g_colOk ? " Collision shadow on." : " Collision shadow off.");   // v1.13 / v1.14
         Announce(say, g_mode);
     }
     PollHotkey(now);
@@ -3009,7 +3172,7 @@ static bool SuspendOthersSafely(void)
                 if (g_scenesOk && InRange(c.Eip, ADDR_SCENES, 6)) ok = false;                   // v1.9.9
                 if (g_newOk) for (int k = 0; k < 3 && ok; k++) if (InRange(c.Eip, NEW_SITES[k], 5)) ok = false;   // v1.10
                 if (g_presOk && InRange(c.Eip, ADDR_PRESENT, 5)) ok = false;                    // v1.11
-                if (g_colOk && (InRange(c.Eip, SITE_COLLIDE_CALL, 5) || InRange(c.Eip, ADDR_PAIRNEXT, 7))) ok = false;   // v1.13
+                if (g_colOk && (InRange(c.Eip, SITE_COLLIDE_CALL, 5) || InRange(c.Eip, ADDR_PAIRSTART, 7) || InRange(c.Eip, ADDR_GENPASS, 7))) ok = false;   // v1.13 / v1.14
                 if (g_chgOk)                                                              // v1.6
                     for (int k = 0; k < NUM_CHG && ok; k++)
                         if (InRange(c.Eip, CHG[k].addr, CHG[k].steal)) ok = false;
@@ -3065,7 +3228,7 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_writerTrace     = GetPrivateProfileIntA("X3Perf", "WriterTrace", 1, ini);                // v1.7.2
     g_allowCache      = GetPrivateProfileIntA("X3Perf", "AllowCache", 0, ini);                 // v1.7.5
     g_safetyEvery     = GetPrivateProfileIntA("X3Perf", "SafetyEvery", 120, ini);              // v1.7.5
-    g_profile         = GetPrivateProfileIntA("X3Perf", "Profile", 1, ini);                    // v1.8 (v1.9.3: default 0; v1.11.1: 1)
+    g_profile         = GetPrivateProfileIntA("X3Perf", "Profile", 0, ini);                    // v1.8 (v1.9.3: default 0; v1.11.1: 1)
     g_profEvery       = GetPrivateProfileIntA("X3Perf", "ProfileEvery", 30, ini);              // v1.11.1
     if (g_profEvery < 5) g_profEvery = 5;
     g_profTop         = GetPrivateProfileIntA("X3Perf", "ProfileTop", 5000, ini);              // v1.11.2
@@ -3081,7 +3244,8 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_frameTiming     = GetPrivateProfileIntA("X3Perf", "FrameTiming", 1, ini);                // v1.11
     g_pendMode        = GetPrivateProfileIntA("X3Perf", "PendMode", 1, ini);                   // v1.12
     g_collideMeasure  = GetPrivateProfileIntA("X3Perf", "CollideMeasure", 1, ini);             // v1.13
-    g_d3dxCount       = GetPrivateProfileIntA("X3Perf", "D3DXCount", 1, ini);                  // v1.13
+    g_d3dxCount       = GetPrivateProfileIntA("X3Perf", "D3DXCount", 0, ini);                  // v1.13 (v1.14: default 0)
+    g_colShadowEvery  = GetPrivateProfileIntA("X3Perf", "ColShadowEvery", 8, ini);             // v1.14
     if (g_pendMode < 0 || g_pendMode > 2) g_pendMode = 1;
     if (g_looseSkip < 0 || g_looseSkip > 2) g_looseSkip = 2;
     if (g_pfDist < 1 || g_pfDist > 64) g_pfDist = 6;
@@ -3105,14 +3269,14 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_colLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.13 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.14 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.13 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.14 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.13 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.14 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_colLog, "# X3Perf 1.13 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
+    Log(g_colLog, "# X3Perf 1.14 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -3151,10 +3315,11 @@ static DWORD WINAPI InstallThread(LPVOID)
         BYTE callSig[5]; callSig[0] = 0xE8; *(DWORD*)(callSig + 1) = ADDR_COLLIDE - (SITE_COLLIDE_CALL + 5);
         g_colOk = g_collideMeasure && BytesMatch(SITE_COLLIDE_CALL, callSig, 5)
                && BytesMatch(ADDR_COLLIDE, SIG_COLLIDE, sizeof(SIG_COLLIDE))
-               && BytesMatch(ADDR_PAIRNEXT, SIG_PAIRNEXT, sizeof(SIG_PAIRNEXT));
+               && BytesMatch(ADDR_PAIRSTART, SIG_PAIRSTART, sizeof(SIG_PAIRSTART))      // v1.14 (1.13's 0x45E9D0 counter removed)
+               && BytesMatch(ADDR_GENPASS, SIG_GENPASS, sizeof(SIG_GENPASS));
         int nd = g_d3dxCount ? PrepareD3DXCounters() : 0;
         Log(g_log, "# collision pass 0x45DC90: %s; D3DX import counters: %d\n",
-            !g_collideMeasure ? "off (ini)" : g_colOk ? "timed, pairs counted" : "bytes differ - off", nd);
+            !g_collideMeasure ? "off (ini)" : g_colOk ? "timed; shadow pair filter on every ColShadowEvery-th call" : "bytes differ - off", nd);
     }
     {
         char cores[300]; ReadCoreClasses(cores, sizeof(cores));
@@ -3195,7 +3360,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.13 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.14 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
@@ -3271,8 +3436,9 @@ static DWORD WINAPI InstallThread(LPVOID)
     if (ok && g_scenesOk) ok = WriteJump(ADDR_SCENES, 6, (DWORD)&Hook_Scenes);   // v1.9.9
     for (int k = 0; ok && g_newOk && k < 3; k++) ok = WriteJump(NEW_SITES[k], 5, (DWORD)NEW_STUBS[k]);   // v1.10
     if (ok && g_presOk) ok = WriteJump(ADDR_PRESENT, 5, (DWORD)&Hook_Present);                     // v1.11
-    if (ok && g_colOk) ok = WriteJump(ADDR_PAIRNEXT, 7, (DWORD)&Hook_PairNext)                      // v1.13
-                         && WriteCall(SITE_COLLIDE_CALL, (DWORD)&Hook_Collide);
+    if (ok && g_colOk) ok = WriteJump(ADDR_PAIRSTART, 7, (DWORD)&Hook_PairStart)                    // v1.14
+                         && WriteJump(ADDR_GENPASS, 7, (DWORD)&Hook_GenPass)
+                         && WriteCall(SITE_COLLIDE_CALL, (DWORD)&Hook_Collide);                  // v1.13
     if (ok && g_dxN) ok = PatchD3DXSlots();                                                        // v1.13
     ResumeAll();
 
@@ -3293,7 +3459,9 @@ static DWORD WINAPI InstallThread(LPVOID)
                "frame_timing,presents,frame_ms_avg,frame_ms_max,present_ms_avg,present_ms_max,"
                "window_ms,main_cpu_ms,main_cpu_ms_coarse,process_cpu_ms,ecore_frames,hybrid,presents_other_thread,"
                "pend_mode,pending,pend_pruned,pend_unsafe,pend_extra_kept,"
-               "collide_on,collide_calls,collide_ms_per_frame,collide_ms_max_call,collide_pairs_per_frame,collide_objects_avg,collide_objects_max\n");   // v1.11, v1.12, v1.13   // v1.10   // v1.9 / v1.9.2 / v1.9.4 / v1.9.5 / v1.9.7
+               "collide_on,collide_calls,collide_ms_per_call,collide_ms_max_call,collide_pairs_per_call,collide_objects_avg,collide_objects_max,"
+               "shadow_calls,shadow_ms_per_call,shadow_pairs,pred_reject_geometry,pred_reject_flags,pred_none,pred_unknown,"
+               "snap_diff,snap_unsafe,model_unsafe,generic_accepts\n");   // v1.11, v1.12, v1.13   // v1.10   // v1.9 / v1.9.2 / v1.9.4 / v1.9.5 / v1.9.7
     return 0;
 }
 
