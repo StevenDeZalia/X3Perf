@@ -1,4 +1,4 @@
-X3Perf 1.17.3 - KEYBOARD SHORTCUTS
+X3Perf 1.18 - KEYBOARD SHORTCUTS
 ================================
 All shortcuts are Ctrl + Shift + a function key, pressed while the game is in front.
 Each press is announced by voice and written to X3Perf.log ("# <time> s: ...").

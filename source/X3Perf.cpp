@@ -520,6 +520,14 @@
 //                    generic: m - (m >> 22) - 2 > rsum + (rsum >> 6) + 2, a slightly wider (safer)
 //                    bound than round(rsum * 1.01), m < 2^30, rsum < 2^28). Shadow passes keep the
 //                    1.14 rules. Profiler off again. Tagged "v1.17.3".
+//   1.18 2026-12-11  1.17.3 result: collision pass on vs off, calm 0.626 vs 0.833 ms (-25%), battle
+//                    -39 to -46% (1200-1299 objects 2.02 vs 3.44 ms); 0 unsafe. 1.17.2's calm profile:
+//                    ntdll.dll 0.80 ms per frame (one spot, 0x77D2A190, 0.41 ms), d3dx9_37 0.35 ms,
+//                    top game function 0x4B1370 (a per-frame list walk calling handlers) 0.49 ms.
+//                    MEASUREMENT: 1.17.3 plus, at start, the export tables of ntdll, kernelbase,
+//                    kernel32, d3dx9_37, d3d9 and the C runtime written to X3Perf-exports.log, so the
+//                    DLL addresses in the profile can be named; profiler on (30 s windows).
+//                    Tagged "v1.18".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -3148,6 +3156,42 @@ static void ColLogTick(ULONGLONG now)           // main thread, from FlushWindow
     fflush(g_colLog);
 }
 
+// v1.18: export tables of a few DLLs (to name profile addresses)
+static void DumpExports(FILE* f, const char* modName)
+{
+    HMODULE h = GetModuleHandleA(modName);
+    if (!h || !f) { if (f) fprintf(f, "# %s: not loaded\n", modName); return; }
+    __try {
+        BYTE* b = (BYTE*)h;
+        PIMAGE_NT_HEADERS nt = (PIMAGE_NT_HEADERS)(b + ((PIMAGE_DOS_HEADER)b)->e_lfanew);
+        IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+        if (!dir.VirtualAddress) { fprintf(f, "# %s: no exports\n", modName); return; }
+        PIMAGE_EXPORT_DIRECTORY ed = (PIMAGE_EXPORT_DIRECTORY)(b + dir.VirtualAddress);
+        DWORD* funcs = (DWORD*)(b + ed->AddressOfFunctions);
+        DWORD* names = (DWORD*)(b + ed->AddressOfNames);
+        WORD* ords = (WORD*)(b + ed->AddressOfNameOrdinals);
+        fprintf(f, "# %s base %08lX size %08lX: %lu functions, %lu names\n", modName, (DWORD)b, nt->OptionalHeader.SizeOfImage, ed->NumberOfFunctions, ed->NumberOfNames);
+        for (DWORD i = 0; i < ed->NumberOfNames; i++) {
+            DWORD rva = funcs[ords[i]];
+            if (rva >= dir.VirtualAddress && rva < dir.VirtualAddress + dir.Size) continue;   // forwarder
+            fprintf(f, "%s,%08lX,%s\n", modName, (DWORD)b + rva, (const char*)(b + names[i]));
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { fprintf(f, "# %s: read failed\n", modName); }
+}
+static void PathNextToDll(char* out, size_t n, const char* name);
+static void WriteExportMap(void)
+{
+    char path[MAX_PATH], name[64];
+    strncpy_s(name, sizeof(name), "X3Perf-exports.log", _TRUNCATE);
+    PathNextToDll(path, sizeof(path), name);
+    FILE* f = _fsopen(path, "w", _SH_DENYWR);
+    if (!f) return;
+    const char* mods[] = { "ntdll.dll", "kernelbase.dll", "kernel32.dll", "d3dx9_37.dll", "d3d9.dll",
+                           "msvcr80.dll", "msvcr90.dll", "msvcrt.dll", "ucrtbase.dll", "user32.dll", "win32u.dll" };
+    for (size_t i = 0; i < sizeof(mods) / sizeof(mods[0]); i++) DumpExports(f, mods[i]);
+    fclose(f);
+}
+
 // v1.12: loaded modules (to name addresses in the profile)
 static void LogModules(FILE* f)
 {
@@ -3507,7 +3551,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 17 point 3 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 18 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
@@ -3797,14 +3841,14 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_colLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.17.3 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.18 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.17.3 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.18 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.17.3 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.18 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_colLog, "# X3Perf 1.17.3 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
+    Log(g_colLog, "# X3Perf 1.18 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -3853,6 +3897,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         char cores[300]; ReadCoreClasses(cores, sizeof(cores));
         Log(g_log, "# frame timing: %s; CPU: %s\n", !g_frameTiming ? "off (ini)" : g_presOk ? "Present wrapper 0x4DA500 timed" : "bytes at 0x4DA500 differ - off", cores);
         LogModules(g_log);                                                     // v1.12
+        WriteExportMap();                                                      // v1.18
     }
     Log(g_log, "# scene-list loops: %s\n", g_scenesOk ? "replaced" : "bytes differ - not hooked");
     Log(g_log, "# loose-list loop: %s; start %s\n", g_looseOk ? "replaced" : "bytes differ - not hooked",
@@ -3888,7 +3933,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.17.3 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.18 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;

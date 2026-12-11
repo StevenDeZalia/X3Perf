@@ -1,12 +1,11 @@
-# X3Perf 1.17.3: trusted-order collision skipping with a faster pair test
+# X3Perf 1.18: naming the DLL time in the profile
 
-The 1.17.2 profile showed why calm collision passes did not get faster: with skipping on, the
-game's loop fell from 0.50 to 0.06 ms per frame, but X3Perf's own test of each pair took 0.42 ms
-(~5 ns a pair). 1.17.3 keeps a compact 20-byte record per object and a tighter test (outer values
-taken once, the object kind and "rejected by flags" precomputed). The rules are the 1.14 rules
-(proven over billions of pairs) or slightly safer. Same safety checks and shadow passes as 1.17.
+Same as 1.17.3 (trusted-order collision skipping, Collision: on) with the profiler on (30 s windows)
+and, at start, the export tables of ntdll, kernelbase, kernel32, d3dx9_37, d3d9, user32, win32u and
+the C runtime written to X3Perf-exports.log. 1.17.2's calm profile put 0.80 ms per frame in ntdll
+(one spot 0.41 ms) and 0.35 ms in d3dx9_37 (1.3 ms in battle); with the export tables those
+addresses get names (which ntdll / D3DX functions), and the profile's return addresses show which
+game code calls them.
 
-Ctrl+Shift+F12 cycles Collision: on -> shadow -> off. Profiler off.
-On load: "X 3 Perf 1 point 17 point 3 ready. ... Collision: on."
-Test (stay put): calm ~30 s on, ~30 s off (F12 twice), ~30 s on (F12 once); then x3perf.battle with
-~30 s of off in the middle.
+On load: "X 3 Perf 1 point 18 ready. ... Collision: on."
+Test (stay put): ~1 minute calm, then x3perf.battle ~2 minutes. No mode switching needed.
