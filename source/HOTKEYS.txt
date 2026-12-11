@@ -1,6 +1,6 @@
-X3Perf 1.18 - KEYBOARD SHORTCUTS
-================================
-All shortcuts are Ctrl + Shift + a function key, pressed while the game is in front.
+X3Perf 1.18.1 - KEYBOARD SHORTCUTS
+==================================
+All shortcuts are Ctrl + Shift + a key (a function key, or Insert), pressed while the game is in front.
 Each press is announced by voice and written to X3Perf.log ("# <time> s: ...").
 "Start" = setting when X3Perf is injected (from X3Perf.ini in this folder).
 "Presses" = how many presses from the start setting to reach each option.
@@ -8,6 +8,9 @@ The settings are not saved: re-injecting starts again from X3Perf.ini.
 
 Key                What it switches                Start       Order of each press                 Presses from start
 -----------------  ------------------------------  ----------  ----------------------------------  ----------------------------------
+Ctrl+Shift+Insert  Controller check (1.18.1)       Shadow      Shadow -> On -> Off -> Shadow ...   On 1, Off 2, back to Shadow 3
+                   (On = skip XInput for 1 s
+                   after "not connected")
 Ctrl+Shift+F12     Collision pair skipping         On          On -> Shadow -> Off -> On ...       Shadow 1, Off 2, back to On 3
                    (1.15+; Shadow = checks only,
                    Off = game's own loop)

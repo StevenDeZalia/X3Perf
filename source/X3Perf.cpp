@@ -528,6 +528,22 @@
 //                    kernel32, d3dx9_37, d3d9 and the C runtime written to X3Perf-exports.log, so the
 //                    DLL addresses in the profile can be named; profiler on (30 s windows).
 //                    Tagged "v1.18".
+//   1.18.1 2026-12-11 1.18 profile: the 0.4 ms ntdll spot is ZwWaitForAlertByThreadId called from
+//                    SleepConditionVariableSRW inside the Intel D3D9 driver (igd9trinity32): the game
+//                    thread waiting on the driver, not game work. Next: ~0.15-0.2 ms per frame in
+//                    registry and device calls (ZwOpenKeyEx, ZwDeviceIoControlFile, SetupAPI) from
+//                    XInputGetState with no controller connected; the game calls it from three places
+//                    (0x4CE458, 0x4D420B, 0x4D5DE4 via the thunk 0x4FB456 = jmp [0x532304]); while the
+//                    game was in the background its loop spun on the same call for 7.5 minutes.
+//                    1.18.1 = 1.18 + the import slot 0x532304 pointed at Hook_XInputGetState: every call
+//                    counted and timed (X3Perf-input.log); XInputMode 0 OFF / 1 SHADOW (default: counts
+//                    what a "not connected" cache would have answered, and any time it would have been
+//                    wrong) / 2 ON (a slot that reported "not connected" answers that itself for
+//                    XInputRetryMs = 1000 ms, then asks XInput again). Ctrl+Shift+Insert cycles.
+//                    Fix (same version, first build crashed at injection, c0000409 / invalid
+//                    parameter at X3Perf.dll+0x1876C): the longer spoken "ready" line passed the
+//                    200-character speech buffer; buffer now 512 and the text is cut to fit.
+//                    Tagged "v1.18.1".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -1666,7 +1682,8 @@ __declspec(naked) static void Hook_Slerp(void)
 // --- speech: a background thread owns the SAPI voice; Announce() never blocks ---
 static HANDLE g_speechEvent;
 static CRITICAL_SECTION g_speechCs;
-static wchar_t g_speechText[200];
+#define SPEECH_CHARS 512                   // v1.18.1: was 200 (see Announce)
+static wchar_t g_speechText[SPEECH_CHARS];
 static volatile LONG g_speechState;          // 0 starting, 1 ready, -1 unavailable
 
 static DWORD WINAPI SpeechThread(LPVOID)
@@ -1679,9 +1696,9 @@ static DWORD WINAPI SpeechThread(LPVOID)
     g_speechState = 1;
     for (;;) {
         WaitForSingleObject(g_speechEvent, INFINITE);
-        wchar_t txt[200];
+        wchar_t txt[SPEECH_CHARS];
         EnterCriticalSection(&g_speechCs);
-        wcscpy_s(txt, 200, g_speechText);
+        wcsncpy_s(txt, SPEECH_CHARS, g_speechText, _TRUNCATE);                  // v1.18.1: never fails
         LeaveCriticalSection(&g_speechCs);
         v->Speak(txt, SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_NOT_XML, NULL);   // newest replaces older
     }
@@ -1701,7 +1718,14 @@ static void Announce(const char* text, int beepKind)
 {
     if (g_voice && g_speechEvent && g_speechState >= 0) {
         EnterCriticalSection(&g_speechCs);
-        MultiByteToWideChar(CP_ACP, 0, text, -1, g_speechText, 200);
+        // v1.18.1 fix: 1.18.1's first build crashed at injection (c0000409, invalid parameter):
+        // its longer "ready" line (over 200 characters) did not fit, MultiByteToWideChar wrote no
+        // ending zero, and wcscpy_s in the speech thread stopped the process. Now the text is cut
+        // to fit first and the buffer always ends in a zero.
+        char cut[SPEECH_CHARS];
+        _snprintf_s(cut, sizeof(cut), _TRUNCATE, "%s", text);
+        if (!MultiByteToWideChar(CP_ACP, 0, cut, -1, g_speechText, SPEECH_CHARS)) g_speechText[0] = 0;
+        g_speechText[SPEECH_CHARS - 1] = 0;
         LeaveCriticalSection(&g_speechCs);
         SetEvent(g_speechEvent);
     } else {
@@ -3416,6 +3440,122 @@ static void SwitchMath(ULONGLONG now, int next) // v1.5
     char say[64]; MathSpoken(say, sizeof(say));
     Announce(say, 10);
 }
+
+// ---- v1.18.1: controller check (XInputGetState) ----------------------------------------------
+// 1.18's profile: the game calls XInputGetState (XINPUT1_3 ordinal 2, through the thunk at 0x4FB456
+// = jmp [0x532304]) from three places; with no controller connected each call makes XInput scan the
+// registry and devices (RegOpenKeyEx, DeviceIoControl, SetupAPI), ~0.15-0.2 ms per frame in calm,
+// and the same scan is what the game spun on while it was in the background. The IAT slot is
+// pointed at Hook_XInputGetState, which always counts and times the real call (X3Perf-input.log).
+//   XInputMode 0 OFF    : every call goes to XInput (measured only)
+//   XInputMode 1 SHADOW : every call goes to XInput; counts the calls the cache WOULD have answered
+//                         and how often XInput said "connected" when the cache would have said
+//                         "not connected" (= how late a newly plugged-in controller would be seen)
+//   XInputMode 2 ON     : after XInput reports ERROR_DEVICE_NOT_CONNECTED for a slot, that slot
+//                         answers ERROR_DEVICE_NOT_CONNECTED by itself (state untouched) until
+//                         XInputRetryMs has passed, then asks XInput again. A connected controller
+//                         is never cached: every call for it goes to XInput.
+// Also counted: failed calls that wrote to the caller's state buffer (the cache never writes; the
+// game zeroes the buffer before two of the three calls and ignores it on failure in the third).
+static const DWORD IAT_XINPUT_GETSTATE = 0x00532304;
+static const DWORD ADDR_XINPUT_THUNK   = 0x004FB456;
+static const BYTE  SIG_XINPUT_THUNK[]  = { 0xFF, 0x25, 0x04, 0x23, 0x53, 0x00 };
+static const DWORD XIN_CALLS[3]        = { 0x004CE458, 0x004D420B, 0x004D5DE4 };   // call 0x4FB456
+static const char* XIN_NAMES[3]        = { "OFF", "SHADOW", "ON" };
+typedef DWORD (WINAPI *XInputGetState_t)(DWORD, void*);
+static XInputGetState_t g_xinReal;
+static bool      g_xinOk;
+static int       g_xinMode = 1, g_xinRetryMs = 1000;
+static FILE*     g_xinLog;
+static ULONGLONG g_xinLastAsk[4];      // tick of the last real call that said "not connected"
+static bool      g_xinAbsent[4];       // last real answer for the slot was "not connected"
+static DWORD     g_xc[16];             // per-second counters (indices below)
+enum { XC_CALLS, XC_REAL, XC_CACHED, XC_OK, XC_NC, XC_OTHER, XC_WOULD, XC_LATE, XC_WROTE,
+       XC_S0, XC_S1, XC_S2, XC_SX, XC_BADIDX, XC_N };
+static unsigned __int64 g_xcTicks, g_xcMax;
+static unsigned __int64 g_xt[XC_N], g_xtTicks;   // session totals
+static ULONGLONG g_xcLast;
+
+static void XinFlush(ULONGLONG now)
+{
+    if (g_xinLog) {
+        double ms = g_tscPerMs > 0 ? (double)g_xcTicks / g_tscPerMs : 0;
+        double mx = g_tscPerMs > 0 ? (double)g_xcMax * 1000.0 / g_tscPerMs : 0;
+        fprintf(g_xinLog, "%.1f,%s,%lu,%lu,%lu,%lu,%lu,%lu,%.3f,%.1f,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu\n",
+                (now - g_startTick) / 1000.0, XIN_NAMES[g_xinMode], g_xc[XC_CALLS], g_xc[XC_REAL], g_xc[XC_CACHED],
+                g_xc[XC_OK], g_xc[XC_NC], g_xc[XC_OTHER], ms, mx, g_xc[XC_WOULD], g_xc[XC_LATE], g_xc[XC_WROTE],
+                g_xc[XC_S0], g_xc[XC_S1], g_xc[XC_S2], g_xc[XC_SX], g_xc[XC_BADIDX]);
+        fflush(g_xinLog);
+    }
+    for (int i = 0; i < XC_N; i++) { g_xt[i] += g_xc[i]; g_xc[i] = 0; }
+    g_xtTicks += g_xcTicks; g_xcTicks = 0; g_xcMax = 0;
+    g_xcLast = now;
+}
+
+static DWORD WINAPI Hook_XInputGetState(DWORD idx, void* state)
+{
+    DWORD site = (DWORD)_ReturnAddress();
+    ULONGLONG now = GetTickCount64();
+    g_xc[XC_CALLS]++;
+    g_xc[site == XIN_CALLS[0] + 5 ? XC_S0 : site == XIN_CALLS[1] + 5 ? XC_S1 : site == XIN_CALLS[2] + 5 ? XC_S2 : XC_SX]++;
+    bool cacheWouldAnswer = false;
+    if (idx < 4) cacheWouldAnswer = g_xinAbsent[idx] && now - g_xinLastAsk[idx] < (ULONGLONG)g_xinRetryMs;
+    else g_xc[XC_BADIDX]++;
+    DWORD r;
+    if (cacheWouldAnswer && g_xinMode == 2) {
+        g_xc[XC_CACHED]++; g_xc[XC_NC]++;
+        r = ERROR_DEVICE_NOT_CONNECTED;
+    } else {
+        BYTE before[16]; bool have = false;
+        if (state) __try { memcpy(before, state, 16); have = true; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        unsigned __int64 t0 = __rdtsc();
+        r = g_xinReal(idx, state);
+        unsigned __int64 dt = __rdtsc() - t0;
+        g_xc[XC_REAL]++; g_xcTicks += dt; if (dt > g_xcMax) g_xcMax = dt;
+        if (r == ERROR_SUCCESS) g_xc[XC_OK]++; else if (r == ERROR_DEVICE_NOT_CONNECTED) g_xc[XC_NC]++; else g_xc[XC_OTHER]++;
+        if (r != ERROR_SUCCESS && have) __try { if (memcmp(before, state, 16)) g_xc[XC_WROTE]++; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        if (cacheWouldAnswer) {
+            g_xc[XC_WOULD]++;                                        // SHADOW / OFF: the cache would have answered this one
+            if (r != ERROR_DEVICE_NOT_CONNECTED) g_xc[XC_LATE]++;    // ... and would have been wrong
+        } else if (idx < 4) {
+            // a call the cache would also have made: it sets the cache's state
+            g_xinAbsent[idx] = r == ERROR_DEVICE_NOT_CONNECTED;
+            g_xinLastAsk[idx] = now;
+        }
+    }
+    if (now - g_xcLast >= 1000) XinFlush(now);
+    return r;
+}
+
+static bool XinCheck(void)
+{
+    if (!BytesMatch(ADDR_XINPUT_THUNK, SIG_XINPUT_THUNK, sizeof(SIG_XINPUT_THUNK))) {
+        Log(g_log, "# controller check: bytes at 0x4FB456 differ - not hooked\n"); return false;
+    }
+    for (int k = 0; k < 3; k++) {
+        BYTE sig[5]; sig[0] = 0xE8; *(DWORD*)(sig + 1) = ADDR_XINPUT_THUNK - (XIN_CALLS[k] + 5);
+        if (!BytesMatch(XIN_CALLS[k], sig, 5)) { Log(g_log, "# controller check: call at %08lX differs - not hooked\n", XIN_CALLS[k]); return false; }
+    }
+    HMODULE xi = GetModuleHandleA("XINPUT1_3.dll"), owner = NULL;
+    DWORD cur = *(DWORD*)IAT_XINPUT_GETSTATE;
+    FARPROC want = xi ? GetProcAddress(xi, (LPCSTR)2) : NULL;
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)cur, &owner);
+    if (!xi || owner != xi || (DWORD)want != cur) {
+        Log(g_log, "# controller check: import slot 0x532304 = %08lX (XINPUT1_3 %p, ordinal 2 %p) - not hooked\n", cur, xi, want);
+        return false;
+    }
+    g_xinReal = (XInputGetState_t)cur;
+    return true;
+}
+static bool XinPatch(void)
+{
+    DWORD old;
+    if (!VirtualProtect((void*)IAT_XINPUT_GETSTATE, 4, PAGE_READWRITE, &old)) return false;
+    InterlockedExchange((volatile LONG*)IAT_XINPUT_GETSTATE, (LONG)(DWORD)&Hook_XInputGetState);
+    VirtualProtect((void*)IAT_XINPUT_GETSTATE, 4, old, &old);
+    return true;
+}
+
 static void PollHotkey(ULONGLONG now)
 {
     bool mods = (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_SHIFT) & 0x8000);
@@ -3436,6 +3576,19 @@ static void PollHotkey(ULONGLONG now)
     if (down2 && !g_hotkey2Down && g_allowReplacement)
         SwitchMode(now, g_mode == MODE_REPLACEMENT ? MODE_ORIGINAL : MODE_REPLACEMENT);
     g_hotkey2Down = down2;
+    if (g_xinOk) {                                               // v1.18.1: controller check
+        static bool downInsPrev;
+        bool downIns = mods && (GetAsyncKeyState(VK_INSERT) & 0x8000);
+        if (downIns && !downInsPrev) {
+            FlushWindow(now);
+            XinFlush(now);
+            g_xinMode = g_xinMode == 1 ? 2 : g_xinMode == 2 ? 0 : 1;
+            Log(g_log, "# %.1f s: controller check %s\n", (now - g_startTick) / 1000.0, XIN_NAMES[g_xinMode]);
+            if (g_xinLog) { fprintf(g_xinLog, "# %.1f s: controller check %s\n", (now - g_startTick) / 1000.0, XIN_NAMES[g_xinMode]); fflush(g_xinLog); }
+            Announce(g_xinMode == 2 ? "Controller: on" : g_xinMode == 1 ? "Controller: shadow" : "Controller: off", 11);
+        }
+        downInsPrev = downIns;
+    }
     if (g_keyOk) {                                               // v1.9: key search
         static bool down6prev, down5prev;
         bool down6 = mods && (GetAsyncKeyState(VK_F6) & 0x8000);
@@ -3551,7 +3704,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 18 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 18 point 1 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
@@ -3561,7 +3714,8 @@ static void __cdecl Hook_Driver(void)
                     !g_newOk ? " Create: unavailable." : g_partialCreate == 2 ? " Create: on." : g_partialCreate == 1 ? " Create: shadow." : " Create: off.",   // v1.10
                     g_presOk && g_frameTiming ? " Frame timing on." : " Frame timing off.",   // v1.11
                     g_pendMode == 1 ? " Pending: new." : g_pendMode == 2 ? " Pending: check." : " Pending: old.",   // v1.12
-                    !g_colOk ? " Collision: unavailable." : g_colMode == 2 ? " Collision: on." : g_colMode == 1 ? " Collision: shadow." : " Collision: off.");   // v1.13-v1.15
+                    !g_colOk ? " Collision: unavailable." : g_colMode == 2 ? " Collision: on." : g_colMode == 1 ? " Collision: shadow." : " Collision: off.",   // v1.13-v1.15
+                    !g_xinOk ? " Controller: unavailable." : g_xinMode == 2 ? " Controller: on." : g_xinMode == 1 ? " Controller: shadow." : " Controller: off.");   // v1.18.1
         Announce(say, g_mode);
     }
     PollHotkey(now);
@@ -3815,6 +3969,10 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_d3dxCount       = GetPrivateProfileIntA("X3Perf", "D3DXCount", 0, ini);                  // v1.13 (v1.14: default 0)
     g_colShadowEvery  = GetPrivateProfileIntA("X3Perf", "ColShadowEvery", 8, ini);             // v1.14
     g_colMode         = GetPrivateProfileIntA("X3Perf", "ColMode", 2, ini);                    // v1.15
+    g_xinMode         = GetPrivateProfileIntA("X3Perf", "XInputMode", 1, ini);                 // v1.18.1
+    g_xinRetryMs      = GetPrivateProfileIntA("X3Perf", "XInputRetryMs", 1000, ini);           // v1.18.1
+    if (g_xinMode < 0 || g_xinMode > 2) g_xinMode = 1;
+    if (g_xinRetryMs < 1) g_xinRetryMs = 1;
     if (g_colMode < 0 || g_colMode > 2) g_colMode = 2;
     g_colABSecs       = GetPrivateProfileIntA("X3Perf", "ColABSeconds", 0, ini);               // v1.15.2
     g_colSkipMin      = GetPrivateProfileIntA("X3Perf", "ColSkipMinObjects", 0, ini);          // v1.15.3 (v1.17: default 0)
@@ -3839,16 +3997,23 @@ static DWORD WINAPI InstallThread(LPVOID)
     GetPrivateProfileStringA("X3Perf", "CollideFile", "X3Perf-collide.log", name, sizeof(name), ini);   // v1.13
     PathNextToDll(path, sizeof(path), name);
     g_colLog = _fsopen(path, "a", _SH_DENYWR);
+    GetPrivateProfileStringA("X3Perf", "InputFile", "X3Perf-input.log", name, sizeof(name), ini);   // v1.18.1
+    PathNextToDll(path, sizeof(path), name);
+    g_xinLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.18 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.18.1 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.18 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.18.1 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.18 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.18.1 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_colLog, "# X3Perf 1.18 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
+    Log(g_colLog, "# X3Perf 1.18.1 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    Log(g_xinLog, "# X3Perf 1.18.1 input session %04d-%02d-%02d %02d:%02d:%02d\n"
+                  "seconds,mode,calls,real_calls,cached,connected,not_connected,other_result,real_ms,real_us_max,"
+                  "would_cache,would_be_wrong,failed_call_wrote_state,site_4CE458,site_4D420B,site_4D5DE4,site_other,bad_index\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -3899,6 +4064,9 @@ static DWORD WINAPI InstallThread(LPVOID)
         LogModules(g_log);                                                     // v1.12
         WriteExportMap();                                                      // v1.18
     }
+    g_xinOk = XinCheck();                                                      // v1.18.1
+    Log(g_log, "# controller check (XInputGetState via 0x532304): %s; start %s, retry %d ms\n",
+        g_xinOk ? "hooked" : "off", XIN_NAMES[g_xinMode], g_xinRetryMs);
     Log(g_log, "# scene-list loops: %s\n", g_scenesOk ? "replaced" : "bytes differ - not hooked");
     Log(g_log, "# loose-list loop: %s; start %s\n", g_looseOk ? "replaced" : "bytes differ - not hooked",
         g_looseSkip ? "SKIP" : "WALK");
@@ -3933,7 +4101,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.18 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.18.1 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
@@ -4013,6 +4181,7 @@ static DWORD WINAPI InstallThread(LPVOID)
                          && WriteJump(ADDR_GENPASS, 7, (DWORD)&Hook_GenPass)
                          && WriteCall(SITE_COLLIDE_CALL, (DWORD)&Hook_Collide);                  // v1.13
     if (ok && g_dxN) ok = PatchD3DXSlots();                                                        // v1.13
+    if (ok && g_xinOk) ok = XinPatch();                                                            // v1.18.1
     ResumeAll();
 
     if (!ok) { Log(g_log, "# ERROR: patch write failed\n"); return 0; }

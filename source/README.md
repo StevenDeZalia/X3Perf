@@ -1,11 +1,16 @@
-# X3Perf 1.18: naming the DLL time in the profile
+# X3Perf 1.18.1: the controller check
 
-Same as 1.17.3 (trusted-order collision skipping, Collision: on) with the profiler on (30 s windows)
-and, at start, the export tables of ntdll, kernelbase, kernel32, d3dx9_37, d3d9, user32, win32u and
-the C runtime written to X3Perf-exports.log. 1.17.2's calm profile put 0.80 ms per frame in ntdll
-(one spot 0.41 ms) and 0.35 ms in d3dx9_37 (1.3 ms in battle); with the export tables those
-addresses get names (which ntdll / D3DX functions), and the profile's return addresses show which
-game code calls them.
+Same as 1.18 (trusted-order collision skipping on, profiler on, export map) plus a wrapper around
+the game's XInputGetState calls. 1.18's profile: with no controller connected, each call makes
+XInput scan the registry and devices (~0.15-0.2 ms per frame in calm), and while the game was in
+the background its loop spun on that same call. Every call is now counted and timed in
+X3Perf-input.log, one line per second.
 
-On load: "X 3 Perf 1 point 18 ready. ... Collision: on."
-Test (stay put): ~1 minute calm, then x3perf.battle ~2 minutes. No mode switching needed.
+Starts in SHADOW: every call still goes to XInput; the log shows how many calls a "not connected"
+cache would have answered and whether it would ever have been wrong. ON: after XInput says "not
+connected" for a slot, that slot answers "not connected" itself for 1 s (XInputRetryMs), then asks
+XInput again. Ctrl+Shift+Insert cycles Shadow -> On -> Off.
+
+On load: "X 3 Perf 1 point 18 point 1 ready. ... Collision: on. Controller: shadow."
+Test (stay put, calm): ~1 minute in Shadow, Ctrl+Shift+Insert once (On) ~1 minute, once more
+(Off) ~1 minute. Optional: with Controller on, alt-tab out for ~30 seconds and back.

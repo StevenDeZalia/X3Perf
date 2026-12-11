@@ -1,22 +1,23 @@
-# X3Perf 1.18 - SHA-256 of the files in C:\X3Logs\X3Perf\1.18\ (written by build.bat Fri 12/11/2026 12:02:49.16)
-# Check with: ..\verify.bat 1.18
-5b3caca0aa892c3ffdd8b0a3d188eb13e9522aa72f4eadf9cd49c41e4a08688d  build.bat
-a4f92d1e02bb74c624663fb61cf869fcca8cf52fb9751db2a9cd613adf8af501  README.md
+# X3Perf 1.18.1 - SHA-256 of the files in C:\X3Logs\X3Perf\1.18.1\ (written by build.bat Fri 12/11/2026 14:37:05.44)
+# Check with: ..\verify.bat 1.18.1
+e3ac5fe407587c8768cbaa02cb5fed03236d8dac81263c43098add5c5459a25d  build.bat
+774b203fbfd479c7b4cc5ecdaa0817ee4e09b958c9c52d785110df371670a5b1  HOTKEYS.txt
+a55a81876b6a7d9b991d20c8bfbb2bfeb573d77e4be688fcb115d89340e5d83f  README.md
 0ffa43f0ee9bc03cddef451b9e4b6a685715717aab28e8f3194646675ba883ea  Slerp.h
 fc3f9bde43010bea3a6b18bf7f82c7bc46a9ffca831bab8b1b65cdfd40747a4e  SlerpAVX.cpp
 f12dd54647ed77b05804b4dfb89029b284d165b1e6c84118d76a15af60a179a7  SlerpFast.inl
 db76e878fd80c605d4b80d4e80456bc951f9b1643ed4f45fb56ee393e02816aa  SlerpPort.cpp
 05f61341c4ff7b91c774dbc9fa48b141bf34d71e829c18e001ec0978c304eef1  SlerpSSE2.cpp
-fc825ab3c0006e87bcc88e5f315687267508eadd98fbdffea07233c116422933  X3Perf.cpp
-d4690fcb55bc215184b5a41ac1487270b7897f93f2328e966d9fe868a5713617  X3Perf.dll
-13af022668fce3331ea39acb0cdc372d9adf160e5703070e4848a295a655b03a  X3Perf.ini
+2270f0abec10be920a57bc0c50ca82d2f70ce6337906e1c953229b104ec0f436  X3Perf.cpp
+c222ce978459ffd38a11d8efa2e7630c1a0dde0cfc36b6f49204b8b63255113a  X3Perf.dll
+e66b0e6f9573f64ef7f902cfac844692acd66863e35809d049d67fdc41a70499  X3Perf.ini
 d6a487777d9ba4c0dc345750b92a5c976bdee9c7cc85ed7eea41b483a47a2457  X3PerfInject.cpp
-983667f8627b417d7c75bf556fb0168c323790517375337e56e5ad5aebcc3fc5  X3PerfInject.exe
-# Sealed 2026-12-11 after testing: final logs added below. HOTKEYS.txt was added after the build (2026-12-11) and is listed here.
-4676890ac85be6a590ab04513acf8121f2f179d8b17cb88bd33afa59bf281c1e  HOTKEYS.txt
-f68dce160cbb953ec8559f57c2cfd708ed2c921aa13e4b45a08b1d3d3e25b3f8  X3Perf-cache.log
-deb1544062366adae7863eda2c1a1f8cf3579f43b625a52935914bddfe481377  X3Perf-collide.log
-6f7d5099bfeefae7c638b6beae119b63653bf3dc3f7c80ca1854bb2699c5be9d  X3Perf-compare.log
-def143475cf24436f0198a37756c2f9d3ee97be6180b2ac2d7ce743ca625a524  X3Perf-exports.log
-ab435f7192355f72d9c277b29018c2ba25cfd4efee367d2dda2e460f09299aa3  X3Perf-profile.log
-cc674a0f14b0b7006a1bf057b97867028c052c435313924685a11b46080cf83d  X3Perf.log
+ca90b27f19715e8d8860c4221a9f7f2431bdf251101920ef950e89204ea2bee7  X3PerfInject.exe
+# Sealed 2026-12-11 after testing: final logs added below. The logs start with two header-only sessions from the first build, which crashed at injection (speech buffer; fixed in this source before the build listed above).
+4b04f27ec41798aa994fffdcde80cd78acd3321397a67ce1d130442978d74cf4  X3Perf-cache.log
+8b976f1eb93102f3e01cf512ac3d407fd064546a2ae44bcd6d1cc6f7413a722f  X3Perf-collide.log
+cc60ed27be976861bfae9b1998be4130c3a1ad6c13637f5d018f96830f0e9a7a  X3Perf-compare.log
+9c2ee5a8bea838446a13f2c3b3619d4b3b7f9b301c379802bc3bc4a41b95a2ab  X3Perf-exports.log
+f29cad4c0c8cbf9f833e601cb50417e5a76a1733d659731da79414c3185c057a  X3Perf-input.log
+314365ddf0031f6fefc518c103d5f75c5bd94730ed01ef1f917ac15010a199af  X3Perf-profile.log
+f2850011590c7851b105b6bf0d970164c632382a750ec4eab9a686182818cca5  X3Perf.log
