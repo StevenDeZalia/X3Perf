@@ -1,4 +1,8 @@
-# X3Perf 1.15: collision pair skipping
+# X3Perf 1.15.1: collision pair skipping (with prefetch)
+
+1.15.1: 1.15 was correct but no faster (0.95-1.0 ms vs ~0.85 ms per calm pass): following the
+live list one object at a time waits on memory. 1.15.1 prefetches the next 8 objects in the
+copy's order so those waits overlap. Same checks and hotkeys as 1.15.
 
 Game behaviour as 1.12 except the collision pass skips work it can prove is a plain reject.
 

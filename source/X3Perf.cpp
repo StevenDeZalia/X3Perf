@@ -431,6 +431,13 @@
 //                    effects were stack temporaries that the next processed pair rewrites.
 //                    In "on", every 64th pass runs as a shadow pass instead (no skipping) so the
 //                    model and copy checks keep running. Tagged "v1.15".
+//   1.15.1 2026-12-10 1.15 first minute (calm): correct (0 unsafe) but a skipping pass took 0.95-1.0 ms
+//                    vs ~0.85 ms for the game's own loop: following the live next pointer one object
+//                    at a time is a chain of dependent memory loads, which was most of the game's own
+//                    cost too. 1.15.1 keeps following and checking the live pointers (same safety)
+//                    but prefetches the headers of the next 8 objects in the copy's order, so those
+//                    loads overlap instead of waiting one after another; the per-pair test is
+//                    inlined and the position lookup at entry is done once. Tagged "v1.15.1".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -2603,11 +2610,21 @@ static void ArrTake(DWORD obj)                 // after SnapTake (same generatio
         for (size_t j = 0; j < g_arr[c].size(); j++) IdxPut(g_arr[c][j].obj, ((DWORD)c << 24) | (DWORD)j);
     g_skRefresh = false;
 }
-static int PredictPair(const ColSnap& a, const ColSnap& b);
+static __forceinline int PredictPairI(const ColSnap& a, const ColSnap& b);
 static void SkRefreshObj(DWORD o)
 {
     ColSnap* r = IdxFind(o);
     if (r) { ColSnap v; if (ReadObj(o, &v)) *r = v; }
+}
+static bool IdxFindPos(DWORD o, DWORD* list, DWORD* j)
+{
+    DWORD h = SnapHash(o);
+    for (DWORD i = 0; i < COLSNAP_SIZE; i++) {
+        if (g_idxGen[h] != g_snapCurGen) return false;
+        if (g_idxKey[h] == o) { *list = g_idxVal[h] >> 24; *j = g_idxVal[h] & 0xFFFFFF; return true; }
+        h = (h + 1) & (COLSNAP_SIZE - 1);
+    }
+    return false;
 }
 // Returns the first object, from cur on along the live list, whose pair with outer the game must
 // look at; or the list's end marker (an object whose next pointer is 0).
@@ -2618,25 +2635,37 @@ static DWORD __cdecl SkipFrom(DWORD outer, DWORD cur)
     __try {
         ColSnap la; const ColSnap* a = IdxFind(outer);
         if (!a) { if (!ReadObj(outer, &la)) goto handover; a = &la; g_skLiveWin++; }
-        const ColSnap* rec = IdxFind(cur);
         DWORD list = 0xFFFFFFFF, j = 0;
-        if (rec) { DWORD v = 0; DWORD h = SnapHash(cur);       // find its position for sequential access
-            for (DWORD i = 0; i < COLSNAP_SIZE; i++) { if (g_idxGen[h] != g_snapCurGen) break; if (g_idxKey[h] == cur) { v = g_idxVal[h]; list = v >> 24; j = v & 0xFFFFFF; break; } h = (h + 1) & (COLSNAP_SIZE - 1); } }
+        if (!IdxFindPos(cur, &list, &j)) list = 0xFFFFFFFF;
+        const ColSnap* base = list < 32 ? (g_arr[list].empty() ? NULL : &g_arr[list][0]) : NULL;
+        DWORD size = list < 32 ? (DWORD)g_arr[list].size() : 0;
+        const bool pf = g_hasSSE != 0;
+        if (pf && base) for (DWORD k = j + 1; k < j + 8 && k < size; k++) _mm_prefetch((const char*)base[k].obj, _MM_HINT_T0);   // v1.15.1
+        DWORD skipped = 0;
         for (DWORD guard = 0; guard < 1000000; guard++) {
-            if (RD(cur) == 0) { g_skEndWin++; result = cur; return result; }      // end marker
-            const ColSnap* b = NULL; ColSnap lb;
-            if (list < 32 && j < g_arr[list].size() && g_arr[list][j].obj == cur) b = &g_arr[list][j];
-            else {
-                b = IdxFind(cur);
-                if (b) { g_skResyncWin++; DWORD h = SnapHash(cur); list = 0xFFFFFFFF;
-                    for (DWORD i = 0; i < COLSNAP_SIZE; i++) { if (g_idxGen[h] != g_snapCurGen) break; if (g_idxKey[h] == cur) { list = g_idxVal[h] >> 24; j = g_idxVal[h] & 0xFFFFFF; break; } h = (h + 1) & (COLSNAP_SIZE - 1); } }
-                else { if (!ReadObj(cur, &lb)) { result = cur; goto handover; } b = &lb; g_skLiveWin++; list = 0xFFFFFFFF; }
+            DWORD nxt = RD(cur);
+            if (nxt == 0) { g_skEndWin++; g_skSkippedWin += skipped; result = cur; return result; }   // end marker
+            const ColSnap* bb; ColSnap lb;
+            if (base && j < size && base[j].obj == cur) {
+                bb = &base[j];
+                if (pf && j + 8 < size) _mm_prefetch((const char*)base[j + 8].obj, _MM_HINT_T0);
+            } else {
+                DWORD l2, j2;
+                if (IdxFindPos(cur, &l2, &j2)) {
+                    g_skResyncWin++; list = l2; j = j2;
+                    base = g_arr[list].empty() ? NULL : &g_arr[list][0]; size = (DWORD)g_arr[list].size();
+                    bb = &base[j];
+                } else {
+                    if (!ReadObj(cur, &lb)) { g_skSkippedWin += skipped; result = cur; goto handover; }
+                    bb = &lb; g_skLiveWin++; base = NULL; size = 0;
+                }
             }
-            int pr = PredictPair(*a, *b);
-            if (pr != 1 && pr != 2) { result = cur; goto handover; }
-            g_skSkippedWin++;
-            cur = RD(cur); j++;
+            int pr = PredictPairI(*a, *bb);
+            if (pr != 1 && pr != 2) { g_skSkippedWin += skipped; result = cur; goto handover; }
+            skipped++;
+            cur = nxt; j++;
         }
+        g_skSkippedWin += skipped;
         result = cur;
     } __except (EXCEPTION_EXECUTE_HANDLER) { result = cur; }
 handover:
@@ -2644,14 +2673,14 @@ handover:
     g_skLastA = outer; g_skLastB = result; g_skRefresh = true;
     return result;
 }
-static inline int Abs32(int a, int b, bool* edge)   // the game's |a-b| on 32-bit wrapped values
+static __forceinline int Abs32(int a, int b, bool* edge)   // the game's |a-b| on 32-bit wrapped values
 {
     int d = (int)((DWORD)a - (DWORD)b);
     if (d == (int)0x80000000) { *edge = true; return d; }
     return d < 0 ? -d : d;
 }
 // 1 = certainly a plain reject (geometry), 2 = rejected by flags, 0 = not certain, -1 = no prediction (special types)
-static int PredictPair(const ColSnap& a, const ColSnap& b)
+static __forceinline int PredictPairI(const ColSnap& a, const ColSnap& b)
 {
     if ((b.f40 & 0x8200404) || (b.f44 & 0x20000)) return 2;
     int rsum = (int)((DWORD)a.r + (DWORD)b.r);
@@ -2672,6 +2701,7 @@ static int PredictPair(const ColSnap& a, const ColSnap& b)
     __int64 low = (__int64)m - (m >> 22) - 2;    // a safe lower bound for the game's distance
     return low > (__int64)t ? 1 : 0;
 }
+static int PredictPair(const ColSnap& a, const ColSnap& b) { return PredictPairI(a, b); }
 static void LogStale(const char* kind, const ColSnap& sa, const ColSnap& sb, const ColSnap& la, const ColSnap& lb, int ps, int pl)
 {
     if (!g_colLog || g_spDetails >= 120) return;
@@ -3200,7 +3230,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 15 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 15 point 1 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
@@ -3488,14 +3518,14 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_colLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.15 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.15.1 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.15 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.15.1 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.15 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.15.1 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_colLog, "# X3Perf 1.15 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
+    Log(g_colLog, "# X3Perf 1.15.1 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -3579,7 +3609,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.15 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.15.1 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
