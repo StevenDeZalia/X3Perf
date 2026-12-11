@@ -495,6 +495,16 @@
 //                    was removed is harmless (the game would not visit it). Every 64th pass is a
 //                    shadow pass with the order check and the 1.14 checks. ColSkipMinObjects
 //                    default 0. Tagged "v1.17".
+//   1.17.1 2026-12-11 1.17 result (one battle with on/off): 0 unsafe, 0 order differences, 1.57 billion
+//                    trusted skips; battle passes 22-35% faster than off (1000-1099 objects 2.06 vs
+//                    3.15 ms) but calm unchanged (0.892 vs 0.898 ms): ~3,100 hand-offs per calm pass
+//                    (1,800 loop starts + 1,300 handed pairs, mostly with the 3 type-4 objects) at
+//                    ~200 ns each (two hash lookups, a refresh with two more, three SEH frames).
+//                    1.17.1, same checks, less work per hand-off: the copy position of the next
+//                    object is predicted from the last handed object (its successor), the list heads
+//                    and the outer's own position, falling back to the hash only on a miss; the
+//                    outer's record is cached; the refresh after a handed pair writes straight into
+//                    the two known records; one SEH frame per hand-off. Tagged "v1.17.1".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -2688,6 +2698,7 @@ static bool IdxFindPos(DWORD o, DWORD* list, DWORD* j)
 }
 // Returns the first object, from cur on along the live list, whose pair with outer the game must
 // look at; or the list's end marker (an object whose next pointer is 0).
+static DWORD g_skHandList = 0xFFFFFFFF, g_skHandIdx;   // v1.17.1 last handed position (copy list / index)
 static DWORD SkipFromLive(DWORD outer, DWORD cur)   // v1.15.1 live walk (1.17: fallback)
 {
     if (g_skRefresh) { SkRefreshObj(g_skLastA); SkRefreshObj(g_skLastB); g_skRefresh = false; }
@@ -2731,42 +2742,72 @@ static DWORD SkipFromLive(DWORD outer, DWORD cur)   // v1.15.1 live walk (1.17: 
 handover:
     g_skHandedWin++;
     g_skLastA = outer; g_skLastB = result; g_skRefresh = true;
+    g_skHandList = 0xFFFFFFFF;                     // v1.17.1
     return result;
 }
-// v1.17: trusted-order skipping
-static DWORD g_skTrustWin, g_skFallbackWin, g_skFallPrevWin, g_skFallTailWin;
+// v1.17: trusted-order skipping (v1.17.1: cheaper hand-offs)
+static DWORD g_skTrustWin, g_skFallbackWin, g_skFallPrevWin, g_skFallTailWin, g_skHashWin;
 static DWORD g_skTab, g_skTail[32];             // list headers' tail-pred at the copy
+static DWORD g_skHead[32];                      // v1.17.1: first object of each copied list
+static DWORD g_skOuterObj, g_skOuterList, g_skOuterIdx; static ColSnap* g_skOuterRec;   // v1.17.1 outer cache
+static ColSnap* g_skRefA; static ColSnap* g_skRefB;                                     // v1.17.1 records to refresh
+static void SkResetPass(void)
+{
+    g_skOuterObj = 0; g_skOuterRec = NULL; g_skHandList = 0xFFFFFFFF; g_skRefA = g_skRefB = NULL;
+    for (int c = 0; c < 32; c++) g_skHead[c] = g_arr[c].empty() ? 0 : g_arr[c][0].obj;
+}
+static __forceinline void ReadObjRaw(DWORD o, ColSnap* s)   // no SEH: caller holds one
+{
+    s->obj = o; s->f40 = RD(o + 0x40); s->f44 = RD(o + 0x44);
+    s->type = *(volatile WORD*)(o + 0x48); s->sub = *(volatile WORD*)(o + 0x4A);
+    s->r = (int)RD(o + 0xA4);
+    DWORD p = RD(o + 0x70);
+    s->x = (int)RD(p + 0x30); s->y = (int)RD(p + 0x34); s->z = (int)RD(p + 0x38);
+}
 static DWORD __cdecl SkipFrom(DWORD outer, DWORD cur)
 {
-    if (g_skRefresh) { SkRefreshObj(g_skLastA); SkRefreshObj(g_skLastB); g_skRefresh = false; }
     DWORD result = cur;
     __try {
-        DWORD list, j;
-        if (!g_skTab || !IdxFindPos(cur, &list, &j) || list >= 32) { g_skFallbackWin++; return SkipFromLive(outer, cur); }
-        ColSnap la; const ColSnap* a = IdxFind(outer);
-        if (!a) { if (!ReadObj(outer, &la)) { g_skFallbackWin++; return SkipFromLive(outer, cur); } a = &la; g_skLiveWin++; }
+        if (g_skRefA) { ReadObjRaw(g_skRefA->obj, g_skRefA); g_skRefA = NULL; }      // refresh the last handed pair
+        if (g_skRefB) { ReadObjRaw(g_skRefB->obj, g_skRefB); g_skRefB = NULL; }
+        if (g_skRefresh) { g_skRefresh = false; SkRefreshObj(g_skLastA); SkRefreshObj(g_skLastB); }   // after a live-walk hand-off
+        if (!g_skTab) { g_skFallbackWin++; return SkipFromLive(outer, cur); }
+        // outer record (cached per outer)
+        if (outer != g_skOuterObj) {
+            g_skOuterObj = outer; g_skOuterRec = NULL;
+            DWORD lo, jo;
+            if (IdxFindPos(outer, &lo, &jo) && lo < 32) { g_skOuterList = lo; g_skOuterIdx = jo; g_skOuterRec = &g_arr[lo][jo]; }
+            else g_skHashWin++;
+        }
+        if (!g_skOuterRec) { g_skFallbackWin++; g_skOuterObj = 0; return SkipFromLive(outer, cur); }
+        const ColSnap* a = g_skOuterRec;
+        // position of cur in the copy: successor of the last handed object, a list head, the outer's successor, else hash
+        DWORD list = 0xFFFFFFFF, j = 0;
+        if (g_skHandList < 32 && g_skHandIdx + 1 < g_arr[g_skHandList].size() && g_arr[g_skHandList][g_skHandIdx + 1].obj == cur) { list = g_skHandList; j = g_skHandIdx + 1; }
+        else if (g_skOuterIdx + 1 < g_arr[g_skOuterList].size() && g_arr[g_skOuterList][g_skOuterIdx + 1].obj == cur) { list = g_skOuterList; j = g_skOuterIdx + 1; }
+        else {
+            for (DWORD c = 0; c < 32; c++) if (g_skHead[c] == cur) { list = c; j = 0; break; }
+            if (list >= 32) { g_skHashWin++; if (!IdxFindPos(cur, &list, &j) || list >= 32) { g_skFallbackWin++; return SkipFromLive(outer, cur); } }
+        }
         const ColSnap* base = &g_arr[list][0];
         const DWORD size = (DWORD)g_arr[list].size();
-        DWORD k = j;
-        for (; k < size; k++) {
+        for (DWORD k = j; k < size; k++) {
             int pr = PredictPairI(*a, base[k]);
             if (pr == 1 || pr == 2) continue;
-            if (k == j) { result = cur; goto handover; }                       // nothing skipped
-            DWORD obj = base[k].obj;
-            if (RD(obj + 4) != base[k - 1].obj) { g_skFallPrevWin++; g_skFallbackWin++; return SkipFromLive(outer, cur); }
-            g_skTrustWin += k - j; g_skSkippedWin += k - j;
-            result = obj; goto handover;
+            if (k != j) {
+                if (RD(base[k].obj + 4) != base[k - 1].obj) { g_skFallPrevWin++; g_skFallbackWin++; return SkipFromLive(outer, cur); }
+                g_skTrustWin += k - j; g_skSkippedWin += k - j;
+            }
+            g_skHandedWin++;
+            g_skHandList = list; g_skHandIdx = k;
+            g_skRefA = g_skOuterRec; g_skRefB = &g_arr[list][k];
+            return base[k].obj;
         }
-        {                                                                      // end of the copy's list
-            DWORD hdr = g_skTab + list * 0xC;
-            DWORD endMarker = hdr + 4;
-            DWORD last = size ? base[size - 1].obj : 0;
-            if (!size || RD(hdr + 8) != g_skTail[list] || RD(last) != endMarker) { g_skFallTailWin++; g_skFallbackWin++; return SkipFromLive(outer, cur); }
-            g_skTrustWin += size - j; g_skSkippedWin += size - j; g_skEndWin++;
-            return endMarker;
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) { result = cur; }
-handover:
+        DWORD hdr = g_skTab + list * 0xC, endMarker = hdr + 4;                       // end of the copy's list
+        if (!size || RD(hdr + 8) != g_skTail[list] || RD(base[size - 1].obj) != endMarker) { g_skFallTailWin++; g_skFallbackWin++; return SkipFromLive(outer, cur); }
+        g_skTrustWin += size - j; g_skSkippedWin += size - j; g_skEndWin++;
+        return endMarker;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { result = cur; g_skOuterObj = 0; g_skRefA = g_skRefB = NULL; }
     g_skHandedWin++;
     g_skLastA = outer; g_skLastB = result; g_skRefresh = true;
     return result;
@@ -2980,6 +3021,7 @@ static void __stdcall Hook_Collide(DWORD obj)
         g_snapCurGen++; ArrTake(obj); g_colSkipOn = 1;
         __try { g_skTab = RD(obj + 0x50); for (int c = 0; c < 32; c++) g_skTail[c] = RD(g_skTab + c * 0xC + 8); }   // v1.17
         __except (EXCEPTION_EXECUTE_HANDLER) { g_skTab = 0; }
+        SkResetPass();                                                                        // v1.17.1
         DWORD t = 0; for (int c = 0; c < 32; c++) t += (DWORD)g_arr[c].size(); g_colLastObjs = t;   // v1.15.3
     }
     LARGE_INTEGER t0, t1;
@@ -3161,7 +3203,7 @@ static void FlushWindow(ULONGLONG now)
                "%lu,%.3f,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,"
                "%d,%lu,%.3f,%lu,%lu,%lu,%lu,%lu,"
                "%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,"
-               "%lu,%lu,%lu,%lu\n",
+               "%lu,%lu,%lu,%lu,%lu\n",
         secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
         (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
         g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks,
@@ -3200,8 +3242,8 @@ static void FlushWindow(ULONGLONG now)
         g_colMode, g_skCallsWin, g_skCallsWin ? g_skMsSum / g_skCallsWin : 0.0,              // v1.15
         g_skSkippedWin, g_skHandedWin, g_skEndWin, g_skResyncWin, g_skLiveWin,
         g_ocLoopsWin, g_ocMatchWin, g_ocStartMissWin, g_ocNewTailWin, g_ocNewMidWin, g_ocAheadWin, g_ocBehindWin, g_ocOtherWin,   // v1.16
-        g_skTrustWin, g_skFallbackWin, g_skFallPrevWin, g_skFallTailWin);                                                        // v1.17
-    g_skTrustWin = g_skFallbackWin = g_skFallPrevWin = g_skFallTailWin = 0;
+        g_skTrustWin, g_skFallbackWin, g_skFallPrevWin, g_skFallTailWin, g_skHashWin);                                           // v1.17, v1.17.1
+    g_skTrustWin = g_skFallbackWin = g_skFallPrevWin = g_skFallTailWin = g_skHashWin = 0;
     g_ocLoopsWin = g_ocMatchWin = g_ocStartMissWin = g_ocNewTailWin = g_ocNewMidWin = g_ocAheadWin = g_ocBehindWin = g_ocOtherWin = 0;
     g_skCallsWin = g_skSkippedWin = g_skHandedWin = g_skEndWin = g_skResyncWin = g_skLiveWin = 0; g_skMsSum = 0;
     g_spCallsWin = g_spPairsWin = g_spGeoWin = g_spFlagWin = g_spNoPredWin = g_spUnknownWin = 0;   // v1.14
@@ -3419,7 +3461,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 17 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 17 point 1 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
@@ -3709,14 +3751,14 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_colLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.17 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.17.1 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.17 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.17.1 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.17 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.17.1 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_colLog, "# X3Perf 1.17 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
+    Log(g_colLog, "# X3Perf 1.17.1 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
     if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) { Log(g_log, "# ABORT: game image not at 0x400000\n"); return 0; }
@@ -3800,7 +3842,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.17 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.17.1 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
@@ -3904,7 +3946,7 @@ static DWORD WINAPI InstallThread(LPVOID)
                "snap_diff,snap_unsafe,model_unsafe,generic_accepts,snap_unsafe_refresh,"
                "col_mode,skip_calls,skip_ms_per_call,pairs_skipped,pairs_handed,list_ends,resyncs,live_reads,"
                "order_loops,order_match,order_loop_start_miss,order_new_at_tail,order_new_elsewhere,order_skipped_copy,order_backwards,order_other_list,"
-               "trusted_skips,fallbacks,fallback_prev,fallback_tail\n");   // v1.11, v1.12, v1.13   // v1.10   // v1.9 / v1.9.2 / v1.9.4 / v1.9.5 / v1.9.7
+               "trusted_skips,fallbacks,fallback_prev,fallback_tail,hash_lookups\n");   // v1.11, v1.12, v1.13   // v1.10   // v1.9 / v1.9.2 / v1.9.4 / v1.9.5 / v1.9.7
     return 0;
 }
 
