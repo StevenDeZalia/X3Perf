@@ -51,11 +51,11 @@ static void __stdcall Hook_Collide(DWORD obj) {
     ArrTake(obj);
     g_col_skip_on = 1;
     __try {
-      g_sk_tab = GameDword(obj + 0x50);
+      g_sk.tab = GameDword(obj + 0x50);
       for (int c = 0; c < 32; c++)
-        g_sk_tail[c] = GameDword(g_sk_tab + c * 0xC + 8);
+        g_sk.tail[c] = GameDword(g_sk.tab + c * 0xC + 8);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-      g_sk_tab = 0;
+      g_sk.tab = 0;
     }
     SkResetPass();
     DWORD t = 0;
@@ -76,8 +76,8 @@ static void __stdcall Hook_Collide(DWORD obj) {
     g_sp_ms_sum += ms;
     g_tot_model_unsafe += g_col_model_unsafe_win - u0;
   } else if (skip) {
-    g_sk_calls_win++;
-    g_sk_ms_sum += ms;
+    g_sk.calls_win++;
+    g_sk.ms_sum += ms;
   }  // v1.15 (timing includes the copy)
   else {
     g_col_calls_win++;

@@ -206,20 +206,20 @@ static void FlushWindow(ULONGLONG now) {
       g_sp_calls_win ? g_sp_ms_sum / g_sp_calls_win : 0.0, g_sp_pairs_win,
       g_sp_geo_win, g_sp_flag_win, g_sp_no_pred_win, g_sp_unknown_win,
       g_sp_stale_diff_win, g_sp_stale_unsafe_win, g_col_model_unsafe_win,
-      g_col_gen_pass_win, g_sp_unsafe1_win, g_col_mode, g_sk_calls_win,
-      g_sk_calls_win ? g_sk_ms_sum / g_sk_calls_win : 0.0, g_sk_skipped_win,
-      g_sk_handed_win, g_sk_end_win, g_sk_resync_win, g_sk_live_win,
+      g_col_gen_pass_win, g_sp_unsafe1_win, g_col_mode, g_sk.calls_win,
+      g_sk.calls_win ? g_sk.ms_sum / g_sk.calls_win : 0.0, g_sk.skipped_win,
+      g_sk.handed_win, g_sk.end_win, g_sk.resync_win, g_sk.live_win,
       g_oc_loops_win, g_oc_match_win, g_oc_start_miss_win, g_oc_new_tail_win,
       g_oc_new_mid_win, g_oc_ahead_win, g_oc_behind_win, g_oc_other_win,
-      g_sk_trust_win, g_sk_fallback_win, g_sk_fall_prev_win, g_sk_fall_tail_win,
-      g_sk_hash_win);  // v1.17, v1.17.1
-  g_sk_trust_win = g_sk_fallback_win = g_sk_fall_prev_win = g_sk_fall_tail_win =
-      g_sk_hash_win = 0;
+      g_sk.trust_win, g_sk.fallback_win, g_sk.fall_prev_win, g_sk.fall_tail_win,
+      g_sk.hash_win);  // v1.17, v1.17.1
+  g_sk.trust_win = g_sk.fallback_win = g_sk.fall_prev_win = g_sk.fall_tail_win =
+      g_sk.hash_win = 0;
   g_oc_loops_win = g_oc_match_win = g_oc_start_miss_win = g_oc_new_tail_win =
       g_oc_new_mid_win = g_oc_ahead_win = g_oc_behind_win = g_oc_other_win = 0;
-  g_sk_calls_win = g_sk_skipped_win = g_sk_handed_win = g_sk_end_win =
-      g_sk_resync_win = g_sk_live_win = 0;
-  g_sk_ms_sum = 0;
+  g_sk.calls_win = g_sk.skipped_win = g_sk.handed_win = g_sk.end_win =
+      g_sk.resync_win = g_sk.live_win = 0;
+  g_sk.ms_sum = 0;
   g_sp_calls_win = g_sp_pairs_win = g_sp_geo_win = g_sp_flag_win =
       g_sp_no_pred_win = g_sp_unknown_win = 0;
   g_sp_stale_diff_win = g_sp_stale_unsafe_win = g_col_model_unsafe_win =

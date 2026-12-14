@@ -199,11 +199,33 @@ static DWORD
     g_col_last_objs;  // v1.15.3: last known number of objects in the 32 lists
 static BYTE g_col_skip_on;
 static DWORD g_back_loop_end = 0x0045E9E1;
-static DWORD g_sk_last_a, g_sk_last_b;
-static bool g_sk_refresh;
-static DWORD g_sk_calls_win, g_sk_skipped_win, g_sk_handed_win, g_sk_resync_win,
-    g_sk_live_win, g_sk_end_win;
-static double g_sk_ms_sum;
+// State of the skip pass (SkipFrom, SkipFromLive and their helpers), kept in
+// one 64-byte-aligned block. 1.19.7: before this the fields were separate
+// globals, and link-time code generation (1.19.6) scattered them from 10 cache
+// lines over 25, next to unrelated data; battles got slower. Grouping them
+// makes the layout independent of how the compiler and linker order globals.
+// The fields SkipFrom reads on every call come first.
+struct alignas(64) SkipState {
+  // Current hand-off and outer object (v1.17.1).
+  DWORD hand_list = 0xFFFFFFFF;  // last handed position: copy list
+  DWORD hand_idx;                // last handed position: index
+  DWORD tab;                     // list header table of the copied pass
+  DWORD outer_obj, outer_list, outer_idx;
+  ColSnap* outer_rec;  // outer cache
+  // Records to refresh (v1.17.1) and their positions (v1.17.3).
+  ColSnap* ref_a;
+  ColSnap* ref_b;
+  DWORD ref_al, ref_aj, ref_bl, ref_bj;
+  DWORD last_a, last_b;
+  bool refresh;
+  // Per-window counters (read by the frame window once a second).
+  DWORD calls_win, skipped_win, handed_win, resync_win, live_win, end_win;
+  DWORD trust_win, fallback_win, fall_prev_win, fall_tail_win, hash_win;
+  double ms_sum;
+  DWORD tail[32];  // list headers' tail-pred at the copy
+  DWORD head[32];  // v1.17.1: first object of each copied list
+};
+static SkipState g_sk;
 // Index from object address to its position in the per-pass copy (list << 24 |
 // index).
 static void IdxPut(DWORD o, DWORD v) {
@@ -282,7 +304,7 @@ static void ArrTake(DWORD obj)  // after SnapTake (same generation)
       MakeCRec(g_arr[c][j], &g_cmp[c][j]);
     }
   }
-  g_sk_refresh = false;
+  g_sk.refresh = false;
 }
 static __forceinline int PredictPairI(const ColSnap& a, const ColSnap& b);
 static bool IdxFindPos(DWORD o, DWORD* list, DWORD* j);
@@ -314,15 +336,13 @@ static bool IdxFindPos(DWORD o, DWORD* list, DWORD* j) {
 // Returns the first object, from cur on along the live list, whose pair with
 // outer the game must look at; or the list's end marker (an object whose next
 // pointer is 0).
-static DWORD g_sk_hand_list = 0xFFFFFFFF,
-             g_sk_hand_idx;  // v1.17.1 last handed position (copy list / index)
 static DWORD SkipFromLive(DWORD outer,
                           DWORD cur)  // v1.15.1 live walk (1.17: fallback)
 {
-  if (g_sk_refresh) {
-    SkRefreshObj(g_sk_last_a);
-    SkRefreshObj(g_sk_last_b);
-    g_sk_refresh = false;
+  if (g_sk.refresh) {
+    SkRefreshObj(g_sk.last_a);
+    SkRefreshObj(g_sk.last_b);
+    g_sk.refresh = false;
   }
   DWORD result = cur;
   __try {
@@ -331,7 +351,7 @@ static DWORD SkipFromLive(DWORD outer,
     if (!a) {
       if (!ReadObj(outer, &la)) goto handover;
       a = &la;
-      g_sk_live_win++;
+      g_sk.live_win++;
     }
     DWORD list = 0xFFFFFFFF, j = 0;
     if (!IdxFindPos(cur, &list, &j)) list = 0xFFFFFFFF;
@@ -346,8 +366,8 @@ static DWORD SkipFromLive(DWORD outer,
     for (DWORD guard = 0; guard < 1000000; guard++) {
       DWORD nxt = GameDword(cur);
       if (nxt == 0) {
-        g_sk_end_win++;
-        g_sk_skipped_win += skipped;
+        g_sk.end_win++;
+        g_sk.skipped_win += skipped;
         result = cur;
         return result;
       }  // end marker
@@ -360,7 +380,7 @@ static DWORD SkipFromLive(DWORD outer,
       } else {
         DWORD l2, j2;
         if (IdxFindPos(cur, &l2, &j2)) {
-          g_sk_resync_win++;
+          g_sk.resync_win++;
           list = l2;
           j = j2;
           base = g_arr[list].empty() ? NULL : &g_arr[list][0];
@@ -368,19 +388,19 @@ static DWORD SkipFromLive(DWORD outer,
           bb = &base[j];
         } else {
           if (!ReadObj(cur, &lb)) {
-            g_sk_skipped_win += skipped;
+            g_sk.skipped_win += skipped;
             result = cur;
             goto handover;
           }
           bb = &lb;
-          g_sk_live_win++;
+          g_sk.live_win++;
           base = NULL;
           size = 0;
         }
       }
       int pr = PredictPairI(*a, *bb);
       if (pr != 1 && pr != 2) {
-        g_sk_skipped_win += skipped;
+        g_sk.skipped_win += skipped;
         result = cur;
         goto handover;
       }
@@ -388,37 +408,27 @@ static DWORD SkipFromLive(DWORD outer,
       cur = nxt;
       j++;
     }
-    g_sk_skipped_win += skipped;
+    g_sk.skipped_win += skipped;
     result = cur;
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     result = cur;
   }
 handover:
-  g_sk_handed_win++;
-  g_sk_last_a = outer;
-  g_sk_last_b = result;
-  g_sk_refresh = true;
-  g_sk_hand_list = 0xFFFFFFFF;
+  g_sk.handed_win++;
+  g_sk.last_a = outer;
+  g_sk.last_b = result;
+  g_sk.refresh = true;
+  g_sk.hand_list = 0xFFFFFFFF;
   return result;
 }
 // v1.17: trusted-order skipping (v1.17.1: cheaper hand-offs)
-static DWORD g_sk_trust_win, g_sk_fallback_win, g_sk_fall_prev_win,
-    g_sk_fall_tail_win, g_sk_hash_win;
-static DWORD g_sk_tab, g_sk_tail[32];  // list headers' tail-pred at the copy
-static DWORD g_sk_head[32];  // v1.17.1: first object of each copied list
-static DWORD g_sk_outer_obj, g_sk_outer_list, g_sk_outer_idx;
-static ColSnap* g_sk_outer_rec;  // v1.17.1 outer cache
-static ColSnap* g_sk_ref_a;
-static ColSnap* g_sk_ref_b;  // v1.17.1 records to refresh
-static DWORD g_sk_ref_al, g_sk_ref_aj, g_sk_ref_bl,
-    g_sk_ref_bj;  // v1.17.3 their positions
 static void SkResetPass(void) {
-  g_sk_outer_obj = 0;
-  g_sk_outer_rec = NULL;
-  g_sk_hand_list = 0xFFFFFFFF;
-  g_sk_ref_a = g_sk_ref_b = NULL;
+  g_sk.outer_obj = 0;
+  g_sk.outer_rec = NULL;
+  g_sk.hand_list = 0xFFFFFFFF;
+  g_sk.ref_a = g_sk.ref_b = NULL;
   for (int c = 0; c < 32; c++)
-    g_sk_head[c] = g_arr[c].empty() ? 0 : g_arr[c][0].obj;
+    g_sk.head[c] = g_arr[c].empty() ? 0 : g_arr[c][0].obj;
 }
 static __forceinline void ReadObjRaw(DWORD o,
                                      ColSnap* s)  // no SEH: caller holds one
@@ -445,66 +455,66 @@ static __forceinline void ReadObjRaw(DWORD o,
 static DWORD __cdecl SkipFrom(DWORD outer, DWORD cur) {
   DWORD result = cur;
   __try {
-    if (g_sk_ref_a) {
-      ReadObjRaw(g_sk_ref_a->obj, g_sk_ref_a);
-      MakeCRec(*g_sk_ref_a, &g_cmp[g_sk_ref_al][g_sk_ref_aj]);
-      g_sk_ref_a = NULL;
+    if (g_sk.ref_a) {
+      ReadObjRaw(g_sk.ref_a->obj, g_sk.ref_a);
+      MakeCRec(*g_sk.ref_a, &g_cmp[g_sk.ref_al][g_sk.ref_aj]);
+      g_sk.ref_a = NULL;
     }  // refresh the last handed pair
-    if (g_sk_ref_b) {
-      ReadObjRaw(g_sk_ref_b->obj, g_sk_ref_b);
-      MakeCRec(*g_sk_ref_b, &g_cmp[g_sk_ref_bl][g_sk_ref_bj]);
-      g_sk_ref_b = NULL;
+    if (g_sk.ref_b) {
+      ReadObjRaw(g_sk.ref_b->obj, g_sk.ref_b);
+      MakeCRec(*g_sk.ref_b, &g_cmp[g_sk.ref_bl][g_sk.ref_bj]);
+      g_sk.ref_b = NULL;
     }
-    if (g_sk_refresh) {
-      g_sk_refresh = false;
-      SkRefreshObj(g_sk_last_a);
-      SkRefreshObj(g_sk_last_b);
+    if (g_sk.refresh) {
+      g_sk.refresh = false;
+      SkRefreshObj(g_sk.last_a);
+      SkRefreshObj(g_sk.last_b);
     }  // after a live-walk hand-off
-    if (!g_sk_tab) {
-      g_sk_fallback_win++;
+    if (!g_sk.tab) {
+      g_sk.fallback_win++;
       return SkipFromLive(outer, cur);
     }
     // outer record (cached per outer)
-    if (outer != g_sk_outer_obj) {
-      g_sk_outer_obj = outer;
-      g_sk_outer_rec = NULL;
+    if (outer != g_sk.outer_obj) {
+      g_sk.outer_obj = outer;
+      g_sk.outer_rec = NULL;
       DWORD lo, jo;
       if (IdxFindPos(outer, &lo, &jo) && lo < 32) {
-        g_sk_outer_list = lo;
-        g_sk_outer_idx = jo;
-        g_sk_outer_rec = &g_arr[lo][jo];
+        g_sk.outer_list = lo;
+        g_sk.outer_idx = jo;
+        g_sk.outer_rec = &g_arr[lo][jo];
       } else
-        g_sk_hash_win++;
+        g_sk.hash_win++;
     }
-    if (!g_sk_outer_rec) {
-      g_sk_fallback_win++;
-      g_sk_outer_obj = 0;
+    if (!g_sk.outer_rec) {
+      g_sk.fallback_win++;
+      g_sk.outer_obj = 0;
       return SkipFromLive(outer, cur);
     }
-    const ColSnap* a = g_sk_outer_rec;
+    const ColSnap* a = g_sk.outer_rec;
     // position of cur in the copy: successor of the last handed object, a list
     // head, the outer's successor, else hash
     DWORD list = 0xFFFFFFFF, j = 0;
-    if (g_sk_hand_list < 32 &&
-        g_sk_hand_idx + 1 < g_arr[g_sk_hand_list].size() &&
-        g_arr[g_sk_hand_list][g_sk_hand_idx + 1].obj == cur) {
-      list = g_sk_hand_list;
-      j = g_sk_hand_idx + 1;
-    } else if (g_sk_outer_idx + 1 < g_arr[g_sk_outer_list].size() &&
-               g_arr[g_sk_outer_list][g_sk_outer_idx + 1].obj == cur) {
-      list = g_sk_outer_list;
-      j = g_sk_outer_idx + 1;
+    if (g_sk.hand_list < 32 &&
+        g_sk.hand_idx + 1 < g_arr[g_sk.hand_list].size() &&
+        g_arr[g_sk.hand_list][g_sk.hand_idx + 1].obj == cur) {
+      list = g_sk.hand_list;
+      j = g_sk.hand_idx + 1;
+    } else if (g_sk.outer_idx + 1 < g_arr[g_sk.outer_list].size() &&
+               g_arr[g_sk.outer_list][g_sk.outer_idx + 1].obj == cur) {
+      list = g_sk.outer_list;
+      j = g_sk.outer_idx + 1;
     } else {
       for (DWORD c = 0; c < 32; c++)
-        if (g_sk_head[c] == cur) {
+        if (g_sk.head[c] == cur) {
           list = c;
           j = 0;
           break;
         }
       if (list >= 32) {
-        g_sk_hash_win++;
+        g_sk.hash_win++;
         if (!IdxFindPos(cur, &list, &j) || list >= 32) {
-          g_sk_fallback_win++;
+          g_sk.fallback_win++;
           return SkipFromLive(outer, cur);
         }
       }
@@ -555,45 +565,45 @@ static DWORD __cdecl SkipFrom(DWORD outer, DWORD cur) {
     not_certain:
       if (k != j) {
         if (GameDword(base[k].obj + 4) != base[k - 1].obj) {
-          g_sk_fall_prev_win++;
-          g_sk_fallback_win++;
+          g_sk.fall_prev_win++;
+          g_sk.fallback_win++;
           return SkipFromLive(outer, cur);
         }
-        g_sk_trust_win += k - j;
-        g_sk_skipped_win += k - j;
+        g_sk.trust_win += k - j;
+        g_sk.skipped_win += k - j;
       }
-      g_sk_handed_win++;
-      g_sk_hand_list = list;
-      g_sk_hand_idx = k;
-      g_sk_ref_a = g_sk_outer_rec;
-      g_sk_ref_b = &g_arr[list][k];
-      g_sk_ref_al = g_sk_outer_list;
-      g_sk_ref_aj = g_sk_outer_idx;
-      g_sk_ref_bl = list;
-      g_sk_ref_bj = k;
+      g_sk.handed_win++;
+      g_sk.hand_list = list;
+      g_sk.hand_idx = k;
+      g_sk.ref_a = g_sk.outer_rec;
+      g_sk.ref_b = &g_arr[list][k];
+      g_sk.ref_al = g_sk.outer_list;
+      g_sk.ref_aj = g_sk.outer_idx;
+      g_sk.ref_bl = list;
+      g_sk.ref_bj = k;
       return base[k].obj;
     }
-    DWORD hdr = g_sk_tab + list * 0xC,
+    DWORD hdr = g_sk.tab + list * 0xC,
           end_marker = hdr + 4;  // end of the copy's list
-    if (!size || GameDword(hdr + 8) != g_sk_tail[list] ||
+    if (!size || GameDword(hdr + 8) != g_sk.tail[list] ||
         GameDword(base[size - 1].obj) != end_marker) {
-      g_sk_fall_tail_win++;
-      g_sk_fallback_win++;
+      g_sk.fall_tail_win++;
+      g_sk.fallback_win++;
       return SkipFromLive(outer, cur);
     }
-    g_sk_trust_win += size - j;
-    g_sk_skipped_win += size - j;
-    g_sk_end_win++;
+    g_sk.trust_win += size - j;
+    g_sk.skipped_win += size - j;
+    g_sk.end_win++;
     return end_marker;
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     result = cur;
-    g_sk_outer_obj = 0;
-    g_sk_ref_a = g_sk_ref_b = NULL;
+    g_sk.outer_obj = 0;
+    g_sk.ref_a = g_sk.ref_b = NULL;
   }
-  g_sk_handed_win++;
-  g_sk_last_a = outer;
-  g_sk_last_b = result;
-  g_sk_refresh = true;
+  g_sk.handed_win++;
+  g_sk.last_a = outer;
+  g_sk.last_b = result;
+  g_sk.refresh = true;
   return result;
 }
 static __forceinline int Abs32(
