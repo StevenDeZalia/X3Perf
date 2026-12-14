@@ -1,16 +1,10 @@
-# X3Perf 1.18.1: the controller check
+# X3Perf 1.18.2: weekend build
 
-Same as 1.18 (trusted-order collision skipping on, profiler on, export map) plus a wrapper around
-the game's XInputGetState calls. 1.18's profile: with no controller connected, each call makes
-XInput scan the registry and devices (~0.15-0.2 ms per frame in calm), and while the game was in
-the background its loop spun on that same call. Every call is now counted and timed in
-X3Perf-input.log, one line per second.
+No code change from 1.18.1. Settings for an unattended weekend run with the 72-hour battle loop:
+- Controller check On (1.18.1: never wrong in Shadow; ~0.2 ms per frame saved).
+- Collision switches On <-> Off by itself every 210 s (ColABSeconds=210), for a long on/off
+  comparison of trusted-order skipping (1.17.3) matched by object count.
+- Profiler off.
 
-Starts in SHADOW: every call still goes to XInput; the log shows how many calls a "not connected"
-cache would have answered and whether it would ever have been wrong. ON: after XInput says "not
-connected" for a slot, that slot answers "not connected" itself for 1 s (XInputRetryMs), then asks
-XInput again. Ctrl+Shift+Insert cycles Shadow -> On -> Off.
-
-On load: "X 3 Perf 1 point 18 point 1 ready. ... Collision: on. Controller: shadow."
-Test (stay put, calm): ~1 minute in Shadow, Ctrl+Shift+Insert once (On) ~1 minute, once more
-(Off) ~1 minute. Optional: with Controller on, alt-tab out for ~30 seconds and back.
+On load: "X 3 Perf 1 point 18 point 2 ready. ... Collision: on. Controller: on."
+Run: load the save, inject, start x3perf.battleloop-72hour from the script editor, leave it.

@@ -544,6 +544,13 @@
 //                    parameter at X3Perf.dll+0x1876C): the longer spoken "ready" line passed the
 //                    200-character speech buffer; buffer now 512 and the text is cut to fit.
 //                    Tagged "v1.18.1".
+//   1.18.2 2026-12-11 1.18.1 result (calm): one XInputGetState call per frame (0x4D5DE4), ~0.21 ms each
+//                    with no controller; Shadow: cache never wrong, failed calls never write the state;
+//                    On vs Off: frame 9.66 vs 9.87 ms, game-thread CPU 884 vs 904 ms per second (On ran
+//                    ~20 s). 1.18.2 = WEEKEND BUILD, no code change: XInputMode default 2 (On) for a
+//                    long On run, profiler off, ColABSeconds=210 (collision switches On <-> Off every
+//                    210 s, the 1.15.2 method) for a long trusted-order on/off comparison with the
+//                    72-hour battle loop. Tagged "v1.18.2".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -3465,7 +3472,7 @@ static const char* XIN_NAMES[3]        = { "OFF", "SHADOW", "ON" };
 typedef DWORD (WINAPI *XInputGetState_t)(DWORD, void*);
 static XInputGetState_t g_xinReal;
 static bool      g_xinOk;
-static int       g_xinMode = 1, g_xinRetryMs = 1000;
+static int       g_xinMode = 2, g_xinRetryMs = 1000;
 static FILE*     g_xinLog;
 static ULONGLONG g_xinLastAsk[4];      // tick of the last real call that said "not connected"
 static bool      g_xinAbsent[4];       // last real answer for the slot was "not connected"
@@ -3704,7 +3711,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 18 point 1 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 18 point 2 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
@@ -3969,7 +3976,7 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_d3dxCount       = GetPrivateProfileIntA("X3Perf", "D3DXCount", 0, ini);                  // v1.13 (v1.14: default 0)
     g_colShadowEvery  = GetPrivateProfileIntA("X3Perf", "ColShadowEvery", 8, ini);             // v1.14
     g_colMode         = GetPrivateProfileIntA("X3Perf", "ColMode", 2, ini);                    // v1.15
-    g_xinMode         = GetPrivateProfileIntA("X3Perf", "XInputMode", 1, ini);                 // v1.18.1
+    g_xinMode         = GetPrivateProfileIntA("X3Perf", "XInputMode", 2, ini);                 // v1.18.1 (v1.18.2: default 2)
     g_xinRetryMs      = GetPrivateProfileIntA("X3Perf", "XInputRetryMs", 1000, ini);           // v1.18.1
     if (g_xinMode < 0 || g_xinMode > 2) g_xinMode = 1;
     if (g_xinRetryMs < 1) g_xinRetryMs = 1;
@@ -4002,16 +4009,16 @@ static DWORD WINAPI InstallThread(LPVOID)
     g_xinLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.18.1 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.18.2 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.18.1 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.18.2 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.18.1 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.18.2 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_colLog, "# X3Perf 1.18.1 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
+    Log(g_colLog, "# X3Perf 1.18.2 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_xinLog, "# X3Perf 1.18.1 input session %04d-%02d-%02d %02d:%02d:%02d\n"
+    Log(g_xinLog, "# X3Perf 1.18.2 input session %04d-%02d-%02d %02d:%02d:%02d\n"
                   "seconds,mode,calls,real_calls,cached,connected,not_connected,other_result,real_ms,real_us_max,"
                   "would_cache,would_be_wrong,failed_call_wrote_state,site_4CE458,site_4D420B,site_4D5DE4,site_other,bad_index\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
@@ -4101,7 +4108,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.18.1 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.18.2 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;

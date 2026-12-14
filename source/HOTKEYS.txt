@@ -1,4 +1,4 @@
-X3Perf 1.18.1 - KEYBOARD SHORTCUTS
+X3Perf 1.18.2 - KEYBOARD SHORTCUTS
 ==================================
 All shortcuts are Ctrl + Shift + a key (a function key, or Insert), pressed while the game is in front.
 Each press is announced by voice and written to X3Perf.log ("# <time> s: ...").
@@ -8,9 +8,10 @@ The settings are not saved: re-injecting starts again from X3Perf.ini.
 
 Key                What it switches                Start       Order of each press                 Presses from start
 -----------------  ------------------------------  ----------  ----------------------------------  ----------------------------------
-Ctrl+Shift+Insert  Controller check (1.18.1)       Shadow      Shadow -> On -> Off -> Shadow ...   On 1, Off 2, back to Shadow 3
+Ctrl+Shift+Insert  Controller check (1.18.1)       On          On -> Off -> Shadow -> On ...       Off 1, Shadow 2, back to On 3
                    (On = skip XInput for 1 s
-                   after "not connected")
+                   after "not connected";
+                   on the 7430 hold Fn too)
 Ctrl+Shift+F12     Collision pair skipping         On          On -> Shadow -> Off -> On ...       Shadow 1, Off 2, back to On 3
                    (1.15+; Shadow = checks only,
                    Off = game's own loop)
@@ -31,8 +32,9 @@ Ctrl+Shift+F11     Math path (rotations)           Auto (AVX)  Auto -> x87 -> Ex
                                                                                                    cannot run are skipped)
 Ctrl+Shift+F8      Math compare (check mode)       Off         Off <-> On                          On 1, back to Off 2
 
-Automatic switching (no key): ColABSeconds in X3Perf.ini (0 here = off). When set, Collision
-switches On <-> Off by itself every that many seconds (used for unattended A/B runs).
+Automatic switching (no key): ColABSeconds in X3Perf.ini (210 here = ON). Collision switches
+On <-> Off by itself every 210 seconds (unattended weekend A/B run). Pressing Ctrl+Shift+F12 still
+works, but the next automatic switch flips it again.
 
 For normal play leave everything at its start setting. The Shadow / Compare / Check settings are
 test modes: they cost speed and exist only to verify the faster code.
