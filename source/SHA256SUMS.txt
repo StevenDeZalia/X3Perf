@@ -1,17 +1,38 @@
-# X3Perf 1.19.3 - SHA-256 of the files in C:\X3Logs\X3Perf\1.19.3\ (written by build.bat Mon 12/14/2026 12:00:41.71)
-# Check with: ..\verify.bat 1.19.3
+# X3Perf 1.19.4 - SHA-256 of the files in C:\X3Logs\X3Perf\1.19.4\ (written by build.bat Mon 12/14/2026 12:11:34.35)
+# Check with: ..\verify.bat 1.19.4
 d08c2350570d6f87bedc527044c3eae8fa643315140c4d1e6c971ac8221c00fc  .clang-format
-3cc9c635b0572b7250a2036547d70f135eaa565f4b6d704576d2cd6bcb746908  build.bat
-e51bf9c02af8f4170a37bbaaf9b3cee154a964fc5e4dd57158909d2eadbd9836  HOTKEYS.txt
-41d61645d342a8a8fd1b5ac9d22a106ef5f7fe99674e810887b8eb5aa3c22b68  README.md
+7819ccfdc9a69c2eeeab4fc4bb4686b223d5448f56426deee3e5e24a3a6ff9a0  build.bat
+c36909cb8c6fe794d54046463e585ada0ea594964496f13f25e75ba1e5343a10  HOTKEYS.txt
+199ae05b2964ecad87a5a29a4d3bfb7c35c1c3ccaa8baeed538c575b190e5ddb  README.md
 3c4e16fdd0091ad86071978ea481627036ef59a3845560bf00c509e82f49f122  Slerp.h
 14f40aeefac1e6a37fc6186c9ba9d9530cd836140dcac1b5d780a3d7801c8214  SlerpAVX.cpp
 3e0e55806f512788e853dfdaf6c8ea21a11526994fe64e4bab76424ec482fbae  SlerpFast.inl
 980d715b06b2b6d132c8e3bb1ec4d663e5a4f28985135afbbb354d3d87580d97  SlerpPort.cpp
 c5ef0a71601c72d572ea1fa03c29610d0664bdbfb3f76c63d8d0a7613facb49f  SlerpSSE2.cpp
-9f3648ef39a5aed9f1e08b1abab2df03a32927425cf86ce03659dfdcee308893  X3Perf.cpp
-8e1bb20071c1cd7122ab935f739821a3d9bdda617d34869ba9de874890ec4516  X3Perf.dll
+0d5b4cdd4d72effd605ded0498d63910919fc2e0f370a1433bdbe25f78842fb8  X3Perf.cpp
+ed03054b4935e2bd82cdb8b25ae7a68c1dbdab8538a48d3c87351cab5bf9470f  X3Perf.dll
 fec108fcf97718b0522e596d8696c7de83e5b114cdbbbedd79e713f651d8cc45  X3Perf.ini
 6671f9d7a41caab4f37f7dea3b27cd9857f01117e73c658389d52c3c2943b19e  X3PerfInject.cpp
-b157c702a742edc8bd10b923ab9d6a3c555aee2777e2ca641c8b04379c7719d9  X3PerfInject.exe
-# Sealed 2026-12-14 after checking: macros-to-constants build, no game test. compare.bat 1.19.3 1.19.2: X3Perf.dll and X3PerfInject.exe .text and .reloc IDENTICAL; .rdata 10 bytes = version text + time stamp. No logs.
+ae6beebabf5536014c466eca53b7321795a8725aaca409f71340db1dc467d450  X3PerfInject.exe
+c844d940f069afb119d8af444c8e29859d534da1a3a61f75a78180d29e7e2bc3  src\cached_walk.inc
+0bf2bf61f9fe6f4c1740a800b8b948dbd2ed52ec3a33e4e8be5f15ded8404c3d  src\census.inc
+5535f8f0e926011fa33fa12e317dc22b27fe38e346f131bd9ed52b95bd3aef55  src\change_hooks.inc
+3c80f8729bd58c110686016470aa23366b9aedbdcb91228c7bb1d716a45a4e11  src\collide_hook.inc
+8daf8d5307533e99c5b58a1bf696e822b7033aec951bdd7c25c36c4b2a2cbed2  src\collision.inc
+9aea69369764d0771c7bf34c84e7da8cd4e5a5f12e840370d162dc1d482c0ba4  src\controller.inc
+25053795e017a0a26128b361e365aaeb2fda4100d4c6c8a6b3695981312352ac  src\d3dx_exports.inc
+030b26e00413c53cea24d32d4958906b87fc7689cf509713652a93f8e7fbc158  src\driver.inc
+1e2b0b82b7922acd5a9ec2383b85cc70ee57e5039887fdf6274dce4b3c8d333f  src\frame_timing.inc
+4e2ac5bb03a3cb07747143f3b5ceb85c261e6d3233d9d4d4ea9ee60a96f653c1  src\frame_window.inc
+21edd166f6228db098b9a49966c538f40b9469f4186e1fd39d76c845a880cdc5  src\install.inc
+17593eafe25cf52d98b78ba08bc3575749c795d3a1c34a15a23b9a82e53a854d  src\key_hints.inc
+062dbcf8c9390b644f2989633d939474295d83f84ab030a83e6a28ddb658100e  src\math_speech.inc
+d6a334055728a43c8ad41df0fe03d043bef030635b2ee304e2d57646d94685e7  src\patching.inc
+1d8765afded670eb363970f1154824608e06ea51037202b8f9f1469d80910572  src\profiler.inc
+fce6fb86825bd440cbcae59c0260056868f88ca794b12333c1fdd9224528945d  src\shots.inc
+ffd0335d03d75e40722b278305fc0dede5bb776228df60e6fce9ece4398a023f  src\state.inc
+ec7b32fe1d49f881844c1558d4e6aa46d859e90166686945345b8f0744984673  src\ui.inc
+3b9d0428b2263e12927415c6449cf0f698c9cf024f8c6f5a8ed15675798e0fa6  src\walk.inc
+cdae4a8cd2fc1eca541e22ca965d9a0fade45e76a39aba0fd891be48b9d67daa  src\walk_extras.inc
+4c701b8a8898b718f842fd21192b5d02341e114c1aa7746d24982e4a761d2fc2  src\writer_trace.inc
+# Sealed 2026-12-14 after checking: file split (one compilation unit), no game test. compare.bat 1.19.3 1.19.4: X3Perf.dll and X3PerfInject.exe .text and .reloc IDENTICAL; .rdata 10 bytes = version text + time stamp. No logs.

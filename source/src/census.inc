@@ -1,0 +1,212 @@
+// X3Perf - src/census.inc (part of X3Perf.cpp; included once, in order, by
+// X3Perf.cpp). Cache checks after full walks: SimulateCached, CensusCheck,
+// DumpHooks. Not a standalone file: it relies on the declarations of the files
+// included before it.
+
+// v1.7.5: what the cached walk (per root) would have done this full frame with
+// the old cache. Returns the index in g_actual of the first uncovered node, or
+// -1 if correct.
+static bool
+    g_sim_fallback;  // the cached walk would have switched to full walking
+static long SimulateCached(void) {
+  size_t k = 0;
+  g_sim_fallback = false;
+  for (size_t q = 0; q < g_frame_roots.size(); q++) {
+    const RootRec& L = g_frame_roots[q];
+    if (g_resume_idx >= 0 && (DWORD)g_resume_idx <= L.b)
+      return -1;                        // already resumed: full from here
+    if (!L.rel) {                       // root unknown to the cache
+      if (L.e > L.b) return (long)L.b;  // ...but it did work: missed
+      continue;
+    }
+    if (k >= g_croots.size() || g_croots[k].root != L.root) {
+      g_sim_fallback = true;
+      return -1;
+    }  // root order changed
+    const RootRec& C = g_croots[k++];
+    DWORD lim = (g_resume_idx >= 0 && (DWORD)g_resume_idx < L.e)
+                    ? (DWORD)g_resume_idx
+                    : L.e;
+    DWORD j = C.b;
+    for (DWORD i = L.b; i < lim; i++) {
+      DWORD a = g_actual[i];
+      while (j < C.e && g_cache[j] != a) j++;
+      if (j == C.e) return (long)i;
+      j++;
+    }
+    if (lim < L.e) return -1;  // resumed inside this root
+  }
+  if (k != g_croots.size()) g_sim_fallback = true;  // expected roots not seen
+  return -1;
+}
+
+// After a full walk in REPLACEMENT (census on): compares what actually did work
+// with the current cache and with what a cached walk would have done; counts
+// covered / uncovered frames, logs details, rebuilds the cache from this walk,
+// and arms the writer trace on a problem.
+static void CensusCheck(DWORD dirty_mask, DWORD called_mask, bool safety) {
+  FollowStartSamples();
+  g_cen_frames++;
+  g_tot_frames++;
+  g_cen_actual_sum += g_actual.size();
+  if (g_frame_fallback) {
+    InvalidateCache();
+    g_cen_skipped++;
+    return;
+  }
+  if (!g_cache_valid || dirty_mask) {  // full walk frame: rebuild from it
+    if (dirty_mask == kShadowBit &&
+        g_cache_valid) {  // v1.10: creations were the only reason: would the
+                          // cache have been right?
+      long si = SimulateCached();
+      if (si < 0 && !g_sim_fallback) {
+        g_shadow_ok_win++;
+        g_tot_shadow_ok++;
+      } else if (si < 0) {
+        g_shadow_fb_win++;
+        g_tot_shadow_fb++;
+      } else {
+        g_shadow_bad_win++;
+        g_tot_shadow_bad++;
+        if (g_shadow_details < 50) {
+          g_shadow_details++;
+          DWORD nd = g_actual[si];
+          Log(g_cache_log,
+              "SHADOW-MISS frame %lu: creation-only frame, did-work #%ld of %u "
+              "not in cache: node %08lX link %08lX flags %08lX parent %08lX\n",
+              g_frame_no, si, (unsigned)g_actual.size(), nd,
+              GameDword(nd + 0x258), GameDword(nd + 0x1F4),
+              GameDword(nd + 0x18));
+        }
+      }
+    }
+    for (int k = 0; k < kNumChg; k++)
+      if (dirty_mask & (1u << k)) g_chg_dirty_frames[k]++;
+    g_cen_rebuilds++;
+    g_tot_rebuilds++;
+    RebuildCache();
+    g_cen_cache_sum += g_cache.size();
+    return;
+  }
+  g_cen_cache_sum += g_cache.size();
+  if (safety) {
+    g_safety_checks++;
+    g_tot_safety++;
+  }
+  long i = SimulateCached();
+  if (i < 0) {
+    if (g_resume_idx >= 0) {
+      g_cen_resumes++;
+      g_tot_resumes++;
+    } else if (g_sim_fallback) {
+      g_cf_root_fallbacks++;
+      g_tot_cf_fallbacks++;
+    } else {
+      g_cen_hits++;
+      g_tot_hits++;
+    }
+    if (g_sim_fallback)
+      g_force_dirty = 1;  // as CACHED would: rebuild on the next frame
+    if (safety)
+      RebuildCache();  // safety frame: refresh the cache from this full walk
+    return;
+  }
+  // UNCOVERED: the rules said "no change", but a node that did work would have
+  // been missed.
+  g_cen_uncovered++;
+  g_tot_uncovered++;
+  if (safety) {
+    g_safety_fails++;
+    g_tot_safety_fails++;
+    g_cache_broken = true;
+    Log(g_cache_log,
+        "CACHE OFF frame %lu: safety check found a node the cache would have "
+        "missed\n",
+        g_frame_no);
+    Announce("Cache off. Safety check failed.", kModeReplacement);
+  }
+  if (g_cache_details < g_max_cache_details) {
+    g_cache_details++;
+    size_t n = g_cache.size();
+    DWORD nd = g_actual[i];
+    long pos = -1;
+    for (size_t k = 0; k < n; k++)
+      if (g_cache[k] == nd) {
+        pos = (long)k;
+        break;
+      }
+    char names[400];
+    HookNames(called_mask, names, sizeof(names));
+    Log(g_cache_log,
+        "UNCOVERED frame %lu%s: did-work #%ld of %u not covered by cache (%u): "
+        "node %08lX link %08lX flags %08lX parent %08lX owner %08lX, in cache "
+        "at %ld (%s); hooks called since last walk: %s\n",
+        g_frame_no, safety ? " (safety check)" : "", i,
+        (unsigned)g_actual.size(), (unsigned)n, nd, GameDword(nd + 0x258),
+        GameDword(nd + 0x1F4), GameDword(nd + 0x18), GameDword(nd + 0x1C), pos,
+        pos < 0 ? "missing" : "out of order", names);
+    for (long k = i - 3; k <= i + 3; k++)
+      if (k >= 0 && k < (long)g_actual.size())
+        Log(g_cache_log, "   actual[%ld] %08lX parent %08lX owner %08lX\n", k,
+            g_actual[k], GameDword(g_actual[k] + 0x18),
+            GameDword(g_actual[k] + 0x1C));
+  }
+  if (i > 0) WatchSwap(g_actual[i], g_actual[i - 1]);
+  RebuildCache();
+}
+
+// Writes the session totals of the cache, change hooks and walk features to the
+// cache log.
+static void DumpHooks(double secs) {
+  if (!g_chg_ok) return;
+  Log(g_cache_log,
+      "# %.0f s: census frames %I64u, cache usable %I64u, resumed %I64u, "
+      "rebuilt %I64u, UNCOVERED %I64u, "
+      "stack checks %I64u, STACK MISMATCHES %I64u, PARENT MISMATCHES %I64u, "
+      "relevant-set overflows %lu (pending %u)\n",
+      secs, g_tot_frames, g_tot_hits, g_tot_resumes, g_tot_rebuilds,
+      g_tot_uncovered, g_tot_stack_checks, g_tot_stack_mismatches,
+      g_tot_parent_mismatches, g_rel_overflows, (unsigned)g_pend_list.size());
+  Log(g_cache_log,
+      "#   CACHED: frames %I64u, root-order fallbacks %I64u, resumes %I64u, "
+      "safety checks %I64u, SAFETY FAILURES %I64u%s\n",
+      g_tot_cf, g_tot_cf_fallbacks, g_tot_cf_resumes, g_tot_safety,
+      g_tot_safety_fails, g_cache_broken ? " (CACHE OFF)" : "");
+  Log(g_cache_log,
+      "#   root check (v1.8.1): expected root %I64u, filter says idle %I64u, "
+      "filter hit %I64u (false hits %I64u)\n",
+      g_tot_root_direct, g_tot_filt_skip, g_tot_filt_pass, g_tot_filt_false);
+  Log(g_cache_log,
+      "#   key search (v1.9): calls %I64u, hint used %I64u, searched %I64u, "
+      "compare checks %I64u, KEY MISMATCHES %I64u\n",
+      g_tot_ks_calls, g_tot_ks_hit, g_tot_ks_miss, g_tot_ks_cmp,
+      g_tot_ks_cmp_bad);
+  Log(g_cache_log,
+      "#   ms event loop (v1.9.4): increments %I64u, milliseconds skipped "
+      "%I64u\n",
+      g_tot_ms_steps, g_tot_ms_skipped);
+  Log(g_cache_log,
+      "#   new nodes (v1.10): %I64u; frames with an active new node %I64u, "
+      "creation-only frames %I64u; shadow ok %I64u, SHADOW BAD %I64u, shadow "
+      "fallback %I64u\n",
+      g_tot_new, g_tot_new_active, g_tot_create_only, g_tot_shadow_ok,
+      g_tot_shadow_bad, g_tot_shadow_fb);
+  Log(g_cache_log,
+      "#   ListSort: relevant order changed %I64u, unchanged %I64u; StartAnim: "
+      "new active %I64u (in tree %I64u, not in tree %I64u), "
+      "already cached %I64u, stopped at once %I64u; pending set %lu%s\n",
+      g_sort_changed, g_sort_same, g_start_new, g_start_in_tree,
+      g_start_off_tree, g_start_cached, g_start_stopped, g_pend.count,
+      g_pend_all ? " (overflow: all attach/detach dirty)"
+                 : "");  // v1.7.3/v1.7.4
+  Log(g_cache_log,
+      "#   hook            address        calls  during walk  dirty frames    "
+      "relevant  not relevant  last caller  rule\n");
+  for (int i = 0; i < kNumChg; i++)
+    Log(g_cache_log,
+        "#   %-15s %08lX  %10lu  %11I64u  %12I64u  %10I64u  %12I64u     %08lX  "
+        "%s\n",
+        kChgHooks[i].name, kChgHooks[i].addr, g_chg_calls[i],
+        g_chg_during_walk[i], g_chg_dirty_frames[i], g_chg_relevant[i],
+        g_chg_irrelevant[i], g_chg_caller[i], kRuleNames[kChgHooks[i].rule]);
+}

@@ -1,4 +1,4 @@
-X3Perf 1.19.3 - KEYBOARD SHORTCUTS
+X3Perf 1.19.4 - KEYBOARD SHORTCUTS
 ==================================
 All shortcuts are Ctrl + Shift + a key (a function key, or Insert), pressed while the game is in front.
 Each press is announced by voice and written to X3Perf.log ("# <time> s: ...").
@@ -35,8 +35,8 @@ Ctrl+Shift+F8      Math compare (check mode)       Off         Off <-> On       
 Automatic switching (no key): ColABSeconds in X3Perf.ini (0 here = off). When set, Collision
 switches On <-> Off by itself every that many seconds (used for unattended A/B runs).
 
-1.19.3 is a style-only build (macros to constants): same behaviour and same shortcuts as
-1.18.3 and the other 1.19 builds. It announces itself as "1 point 19 point 3".
+1.19.4 is a style-only build (the source split into component files): same behaviour and same
+shortcuts as 1.18.3 and the other 1.19 builds. It announces itself as "1 point 19 point 4".
 
 The shot counter (1.18.3) has no shortcut: it is on from the start (ShotCount=1 in X3Perf.ini).
 
