@@ -1,22 +1,19 @@
-# X3Perf 1.19.5 (stage 6): C++ casts
+# X3Perf 1.19.6 (stage 7a): link-time code generation
 
-The sixth stage of the style pass (see STYLE_GUIDE.md). No behaviour change:
-- Every C-style cast replaced: 280 in X3Perf.cpp and `src\*.inc`, 5 in X3PerfInject.cpp,
-  8 in SlerpPort.cpp, 6 in SlerpFast.inl.
-  - `static_cast` for number conversions and `void*` to typed pointers (calloc, VirtualAllocEx).
-  - `reinterpret_cast` for game addresses to pointers (`reinterpret_cast<volatile DWORD*>(y)`),
-    function addresses to DWORD, and pointer-type changes (`const __m128i*` in the SIMD loads).
-  - The kind for each cast came from clang-tidy (google-readability-casting); where it could not
-    decide, reinterpret_cast was used. A wrong choice (for example one that drops const) does not
-    compile, so the syntax check catches it.
-- Runtime text says 1.19.5 (same length as before).
-
-Checked before handing over:
-- clang-tidy now reports 0 C-style casts (32-bit Windows target).
-- Syntax check clean, including the three `__try` blocks.
-- clang-format changed only whitespace; no lines over 80 characters were added.
+The first half of the last style-pass stage (separate compilation). Build change only; the source
+is 1.19.5's apart from the version text:
+- `X3Perf.cpp` is compiled with `/GL` and the DLL is linked with `/LTCG` (link-time code
+  generation). This lets the optimiser inline across files once the code is split into separately
+  compiled files in 1.19.7. Doing it on its own first shows what LTCG alone changes.
+- The Slerp files are compiled as before (no `/GL`), so each keeps its own instruction set
+  (IA32, SSE2, AVX2).
+- The injector is unchanged.
+- Runtime text says 1.19.6 (same length as before).
 
 Check on the laptop:
-1. Run build.bat in this folder (the src folder must be next to X3Perf.cpp).
-2. From C:\X3Logs\X3Perf run:  .\compare.bat 1.19.4 1.19.5
-   Expected: .text IDENTICAL, or "SAME INSTRUCTIONS ..., different order".
+1. Run build.bat in this folder.
+2. From C:\X3Logs\X3Perf run:  .\compare.bat 1.19.5 1.19.6
+   - .text IDENTICAL or "SAME INSTRUCTIONS ..., different order": no game test needed.
+   - "some global variables are at different addresses" or "instructions DIFFER": LTCG has
+     changed the generated code, so a short calm + battle A/B against 1.19.5 decides whether it
+     stays.
