@@ -27,10 +27,11 @@
 //
 // SECTION MAP (in file order)
 //   Target addresses, state ............. kAddrDriver / kSigVisit, g_* walk
-//   state, Log Calling into the game ............... RD, IsActive, VisitSelf,
-//   CallSelf, CallOriginal Relevant set and filters ............ RelLookup /
-//   RelInsert / FiltMaybe / RelAddActive Pending "seen" check ................
-//   PseenBuild / PseenVisit / PseenWasSeen Walker (REPLACEMENT / COMPARE)
+//   state, Log Calling into the game ............... GameDword, IsActive,
+//   VisitSelf, CallSelf, CallOriginal Relevant set and filters ............
+//   RelLookup / RelInsert / FiltMaybe / RelAddActive Pending "seen" check
+//   ................ PseenBuild / PseenVisit / PseenWasSeen Walker (REPLACEMENT
+//   / COMPARE)
 //   ...... Walk, WalkLoop, WalkResume, StackCheck Keyframe search hints
 //   ............... KeySearchC, KeyStub0-2, PrefetchKeys Millisecond loop,
 //   transform timing .. Hook_MsInc, Hook_Tf0 / Hook_Tf1 Cached walk
@@ -65,14 +66,16 @@
 //   now, and in the sealed 1.18.3 folder). Development standards:
 //   STYLE_GUIDE.md.
 //
-// Version 1.19.2 (stage 3 of the style pass). 1.19: comments. 1.19.1:
+// Version 1.19.3 (stage 4 of the style pass). 1.19: comments. 1.19.1:
 // clang-format (Google, 80 columns) and Google names for globals
-// (g_snake_case), constants and enumerators (kName). 1.19.2: local variables,
-// parameters and struct members in snake_case (names taken from the compiler's
-// own list of declarations in this file, so Windows and game structure fields
-// keep their names). Inline assembly, the byte-signature tables and the
+// (g_snake_case), constants and enumerators (kName). 1.19.2: locals, parameters
+// and struct members in snake_case. 1.19.3: macros replaced by typed constants
+// (constexpr, same types as the old literals) and inline functions (GameDword
+// for the old RD(), KeyTime for KT()). Kept as macros on purpose:
+// WIN32_LEAN_AND_MEAN, KEY_STUB and CHG_STUB (they generate naked assembly
+// stubs, which templates cannot). Inline assembly, the signature tables and the
 // assembly macros are excluded from formatting (clang-format off). Runtime text
-// says 1.19.2 (same length, so no data moves).
+// says 1.19.3 (same length, so no data moves).
 // ===========================================================================================
 
 #include <windows.h>
@@ -204,14 +207,19 @@ static void Log(FILE* f, const char* fmt, ...) {
 // ---------------------------------------------------------------------------
 // v1.2: calling into the game
 // ---------------------------------------------------------------------------
-#define RD(a) (*(volatile DWORD*)(a))
+// Reads a 32-bit value from game memory. volatile: the game may change it at
+// any time, so every read really happens (same as the former GameDword()
+// macro). Callers that can meet a bad pointer hold an SEH frame (__try).
+static __forceinline volatile DWORD& GameDword(DWORD a) {
+  return *(volatile DWORD*)a;
+}
 
 // True if scene node n does animation work this frame: it has a cut (+0x258)
 // and is not paused (flag 0x200 in +0x1F4), or it is forced active (flag
 // 0x1000). Same test as the game's.
 static inline bool IsActive(DWORD n) {
-  DWORD flags = RD(n + 0x1F4);
-  return (RD(n + 0x258) != 0 && !(flags & 0x200)) || (flags & 0x1000);
+  DWORD flags = GameDword(n + 0x1F4);
+  return (GameDword(n + 0x258) != 0 && !(flags & 0x200)) || (flags & 0x1000);
 }
 
 // Self-only entry: the original prologue of 0x48FB50, byte-for-byte in effect,
@@ -268,12 +276,12 @@ __declspec(noinline) static void CallOriginal(DWORD node) {
 //   self(n)
 // dry = true: no calls, record active nodes in pre-order (for COMPARE).
 // ---------------------------------------------------------------------------
-#define MAX_DEPTH 4096
+constexpr int kMaxDepth = 4096;
 struct Frame {
   DWORD node;
   DWORD child;
 };
-static Frame g_stack[MAX_DEPTH];
+static Frame g_stack[kMaxDepth];
 
 // v1.6: census state (game main thread only)
 static int g_census = 1;  // ini Census
@@ -341,12 +349,12 @@ static int g_stack_details;
 // 2), built during every full walk from the walker's own stack (exact ancestors
 // in walk order) into a second table, swapped in when the cache is rebuilt from
 // that walk. ---
-#define REL_BITS 18
-#define REL_SIZE (1u << REL_BITS)
+constexpr int kRelBits = 18;
+constexpr unsigned kRelSize = 1u << kRelBits;
 struct RelTable {
-  DWORD key[REL_SIZE];
-  DWORD gen[REL_SIZE];
-  BYTE flag[REL_SIZE];
+  DWORD key[kRelSize];
+  DWORD gen[kRelSize];
+  BYTE flag[kRelSize];
   DWORD cur_gen, count;
   bool valid;
 };
@@ -356,7 +364,7 @@ static RelTable* g_rel_build = &g_rel_b;  // being built by this frame's walk
 static bool g_rel_valid;
 static DWORD g_rel_overflows;
 static inline DWORD RelHash(DWORD k) {
-  return ((k >> 3) * 2654435761u) >> (32 - REL_BITS);
+  return ((k >> 3) * 2654435761u) >> (32 - kRelBits);
 }
 // Relevant-set lookup (open addressing, generation-tagged so clearing is O(1)).
 // Returns the node's flags: 1 = cached node, 2 = ancestor of a cached node, 0 =
@@ -367,7 +375,7 @@ static BYTE RelLookup(DWORD k) {
   for (;;) {
     if (t->gen[h] != t->cur_gen) return 0;
     if (t->key[h] == k) return t->flag[h];
-    h = (h + 1) & (REL_SIZE - 1);
+    h = (h + 1) & (kRelSize - 1);
   }
 }
 // Inserts key k with flags f into relevant table t (flags are OR-ed if
@@ -387,22 +395,22 @@ static bool RelInsert(RelTable* t, DWORD k, BYTE f)  // true if new
       t->flag[h] |= f;
       return false;
     }
-    h = (h + 1) & (REL_SIZE - 1);
+    h = (h + 1) & (kRelSize - 1);
   }
 }
 // v1.8.1: bit filter over the relevant set (one bit per key, 2^20 bits = 128
 // KB, fits the L2 cache). Bit clear = key certainly not in the set; bit set =
 // maybe, do the real lookup. Double-buffered and swapped together with g_rel /
 // g_rel_build.
-#define FILT_BITS 20
-#define FILT_WORDS (1u << (FILT_BITS - 5))
-static DWORD g_filt_a[FILT_WORDS], g_filt_b[FILT_WORDS];
+constexpr int kFiltBits = 20;
+constexpr unsigned kFiltWords = 1u << (kFiltBits - 5);
+static DWORD g_filt_a[kFiltWords], g_filt_b[kFiltWords];
 static DWORD* g_filt = g_filt_a;        // matches g_rel
 static DWORD* g_filt_build = g_filt_b;  // matches g_rel_build
 static ULONGLONG g_tot_filt_skip, g_tot_filt_pass, g_tot_filt_false,
     g_tot_root_direct;  // v1.8.1 counters
 static inline DWORD FiltHash(DWORD k) {
-  return ((k >> 3) * 0x85EBCA6Bu) >> (32 - FILT_BITS);
+  return ((k >> 3) * 0x85EBCA6Bu) >> (32 - kFiltBits);
 }
 static inline void FiltSet(DWORD* f, DWORD k) {
   DWORD h = FiltHash(k);
@@ -432,7 +440,7 @@ static void RelAddActive(DWORD n, int sp) {
       break;  // already there: so are its ancestors
     FiltSet(g_filt_build, g_stack[j].node);
   }
-  if (t->count > REL_SIZE / 2) {
+  if (t->count > kRelSize / 2) {
     t->valid = false;
     g_rel_overflows++;
   }
@@ -451,7 +459,7 @@ static BYTE TreeLookup(DWORD k) {
   for (;;) {
     if (t->gen[h] != t->cur_gen) return 0;
     if (t->key[h] == k) return 1;
-    h = (h + 1) & (REL_SIZE - 1);
+    h = (h + 1) & (kRelSize - 1);
   }
 }
 // Adds a visited node to the tree set being built (gives up, marking it
@@ -460,7 +468,7 @@ static inline void TreeAdd(DWORD n) {
   RelTable* t = g_tree_build;
   if (!t->valid) return;
   RelInsert(t, n, 1);
-  if (t->count > REL_SIZE / 2) t->valid = false;
+  if (t->count > kRelSize / 2) t->valid = false;
 }
 static void TreeSwap(void) {
   RelTable* t = g_tree;
@@ -478,8 +486,8 @@ static void PendPrune(void);
 // in PendMode 1/2)
 static int g_pend_mode = 1;  // 0 old tree set, 1 new, 2 check (old decides)
 static int g_pend_mode_frame = 1;  // mode used by the current full walk
-#define PSEEN_FILT_BITS 16
-static DWORD g_pseen_filt[1u << (PSEEN_FILT_BITS - 5)];
+constexpr int kPseenFiltBits = 16;
+static DWORD g_pseen_filt[1u << (kPseenFiltBits - 5)];
 static std::vector<DWORD>
     g_pseen_key;  // open addressing, power of two, 0 = empty
 static std::vector<BYTE> g_pseen_seen;
@@ -490,7 +498,7 @@ static DWORD g_pend_pruned_win, g_pend_unsafe_win, g_pend_extra_win,
 static ULONGLONG g_tot_pend_unsafe, g_tot_pend_extra, g_tot_pend_pruned;
 static inline DWORD PseenHash(DWORD k) { return (k >> 3) * 2654435761u; }
 static inline DWORD PseenFiltHash(DWORD k) {
-  return ((k >> 3) * 0x85EBCA6Bu) >> (32 - PSEEN_FILT_BITS);
+  return ((k >> 3) * 0x85EBCA6Bu) >> (32 - kPseenFiltBits);
 }
 // Builds the per-walk "seen" table for the pending nodes (PendMode 1): a small
 // hash table plus an 8 KB bit filter, so each node the walk visits costs one
@@ -572,7 +580,7 @@ static int g_parent_details;
 // frames left). A cached walk resuming here would rebuild the stack from n's
 // parent chain (+0x18) up to the current root, each level pointing at the next
 // child to visit. Check that this equals the real walker's stack.
-static DWORD g_chain[MAX_DEPTH];
+static DWORD g_chain[kMaxDepth];
 static void StackCheck(DWORD n, int sp, const char* why) {
   g_cen_stack_checks++;
   g_tot_stack_checks++;
@@ -580,8 +588,8 @@ static void StackCheck(DWORD n, int sp, const char* why) {
   DWORD x = n;
   bool ok = true;
   while (x != g_cur_root) {
-    DWORD p = RD(x + 0x18);
-    if (!p || k >= MAX_DEPTH) {
+    DWORD p = GameDword(x + 0x18);
+    if (!p || k >= kMaxDepth) {
       ok = false;
       break;
     }
@@ -592,7 +600,7 @@ static void StackCheck(DWORD n, int sp, const char* why) {
   if (ok && k != sp) ok = false;
   for (int j = 0; ok && j < sp; j++) {
     DWORD en = g_chain[k - 1 - j];
-    DWORD ec = (j == sp - 1) ? RD(n) : g_chain[k - 2 - j];
+    DWORD ec = (j == sp - 1) ? GameDword(n) : g_chain[k - 2 - j];
     if (g_stack[j].node != en || g_stack[j].child != ec) ok = false;
   }
   if (!ok) {
@@ -624,7 +632,7 @@ static void WalkLoop(int sp, bool dry);
 // calls nothing in the game.
 static void Walk(DWORD root, bool dry) {
   g_stack[0].node = root;
-  g_stack[0].child = RD(root + 0x0C);
+  g_stack[0].child = GameDword(root + 0x0C);
   if (dry) {
     g_dry_visits++;
     if (IsActive(root)) g_dry.push_back(root);
@@ -644,10 +652,10 @@ static void WalkLoop(int sp, bool dry) {
   while (sp > 0) {
     Frame* f = &g_stack[sp - 1];
     DWORD c = f->child;
-    DWORD cnext = c ? RD(c) : 0;
+    DWORD cnext = c ? GameDword(c) : 0;
     if (cnext != 0) {  // c is a real child (not the sentinel)
       if (sp >=
-          MAX_DEPTH) {  // too deep: hand this subtree to the original code
+          kMaxDepth) {  // too deep: hand this subtree to the original code
         if (dry) {
           g_dry_aborted = true;
           return;
@@ -656,14 +664,14 @@ static void WalkLoop(int sp, bool dry) {
         g_frame_fallback = true;  // v1.6: subtree not recorded by the census
         CallOriginal(c);  // g_in_walk is set, so nested visits go straight to
                           // the original
-        f->child = RD(c);
+        f->child = GameDword(c);
         continue;
       }
       if (g_has_sse)
         Prefetch3(
             cnext);  // v1.4: prefetch is an SSE instruction: only if supported
       g_stack[sp].node = c;
-      g_stack[sp].child = RD(c + 0x0C);
+      g_stack[sp].child = GameDword(c + 0x0C);
       sp++;
       if (dry) {
         g_dry_visits++;
@@ -686,7 +694,7 @@ static void WalkLoop(int sp, bool dry) {
           if (g_diag_on) {  // v1.7.5: diagnostics only in CACHE-COMPARE
             DWORD wp = sp >= 2 ? g_stack[sp - 2].node
                                : 0;  // v1.7.1: parent as the walk sees it
-            DWORD pp = RD(n + 0x18);
+            DWORD pp = GameDword(n + 0x18);
             if (pp != wp) {
               g_cen_parent_mismatches++;
               g_tot_parent_mismatches++;
@@ -695,7 +703,8 @@ static void WalkLoop(int sp, bool dry) {
                 Log(g_cache_log,
                     "PARENT-MISMATCH frame %lu: node %08lX +18 %08lX walk "
                     "parent %08lX depth %d root %08lX owner %08lX\n",
-                    g_frame_no, n, pp, wp, sp - 1, g_cur_root, RD(n + 0x1C));
+                    g_frame_no, n, pp, wp, sp - 1, g_cur_root,
+                    GameDword(n + 0x1C));
               }
             }
           }
@@ -709,8 +718,8 @@ static void WalkLoop(int sp, bool dry) {
       sp--;
       if (sp > 0) {
         Frame* p = &g_stack[sp - 1];
-        p->child =
-            RD(p->child);  // next sibling, read after the subtree finished
+        p->child = GameDword(
+            p->child);  // next sibling, read after the subtree finished
       }
       if (did && g_census_on) {  // v1.7: resume point / sampled check
         if (g_walk_dirty_new && g_resume_idx < 0) {
@@ -733,14 +742,14 @@ static bool WalkResume(DWORD n, DWORD root) {
   int k = 0;
   DWORD x = n;
   while (x != root) {
-    DWORD p = RD(x + 0x18);
-    if (!p || k >= MAX_DEPTH) return false;
+    DWORD p = GameDword(x + 0x18);
+    if (!p || k >= kMaxDepth) return false;
     g_chain[k++] = p;
     x = p;
   }
   for (int j = 0; j < k; j++) {
     g_stack[j].node = g_chain[k - 1 - j];
-    g_stack[j].child = (j == k - 1) ? RD(n) : g_chain[k - 2 - j];
+    g_stack[j].child = (j == k - 1) ? GameDword(n) : g_chain[k - 2 - j];
   }
   WalkLoop(k, false);
   return true;
@@ -809,13 +818,15 @@ __declspec(naked) static int __cdecl OrigKeySearch(int /*n*/, const int* /*keys*
     }
 }
 // clang-format on
-#define KT(a, i) ((a)[(i) * 20])  // key i's time (keys are 0x50 bytes)
+static __forceinline int KeyTime(const int* a, int i) {
+  return a[i * 20];
+}  // key i's time (keys are 0x50 bytes)
 // Accept index i only if it is the answer by definition (see header). Under
 // non-decreasing key times this is the index the binary search returns.
 static inline bool KeyFits(const int* a, int n, int i, int t) {
   if (i < 0 || i > n - 1) return false;
-  if (i == n - 1) return t >= KT(a, i);
-  return KT(a, i) < t && t < KT(a, i + 1);
+  if (i == n - 1) return t >= KeyTime(a, i);
+  return KeyTime(a, i) < t && t < KeyTime(a, i + 1);
 }
 // v1.9.1: record the path record and the last-key addresses FUN_0048D760 reads
 static void SlotRecord(KeyHint* h, const int* rec) {
@@ -1571,8 +1582,8 @@ __declspec(naked) static void Hook_Slerp(void)
 // ---
 static HANDLE g_speech_event;
 static CRITICAL_SECTION g_speech_cs;
-#define SPEECH_CHARS 512  // v1.18.1: was 200 (see Announce)
-static wchar_t g_speech_text[SPEECH_CHARS];
+constexpr int kSpeechChars = 512;  // v1.18.1: was 200 (see Announce)
+static wchar_t g_speech_text[kSpeechChars];
 static volatile LONG g_speech_state;  // 0 starting, 1 ready, -1 unavailable
 
 static DWORD WINAPI SpeechThread(LPVOID) {
@@ -1591,9 +1602,9 @@ static DWORD WINAPI SpeechThread(LPVOID) {
   g_speech_state = 1;
   for (;;) {
     WaitForSingleObject(g_speech_event, INFINITE);
-    wchar_t txt[SPEECH_CHARS];
+    wchar_t txt[kSpeechChars];
     EnterCriticalSection(&g_speech_cs);
-    wcsncpy_s(txt, SPEECH_CHARS, g_speech_text,
+    wcsncpy_s(txt, kSpeechChars, g_speech_text,
               _TRUNCATE);  // v1.18.1: never fails
     LeaveCriticalSection(&g_speech_cs);
     v->Speak(txt, SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_NOT_XML,
@@ -1634,11 +1645,11 @@ static void Announce(const char* text, int beep_kind) {
     // MultiByteToWideChar wrote no ending zero, and wcscpy_s in the speech
     // thread stopped the process. Now the text is cut to fit first and the
     // buffer always ends in a zero.
-    char cut[SPEECH_CHARS];
+    char cut[kSpeechChars];
     _snprintf_s(cut, sizeof(cut), _TRUNCATE, "%s", text);
-    if (!MultiByteToWideChar(CP_ACP, 0, cut, -1, g_speech_text, SPEECH_CHARS))
+    if (!MultiByteToWideChar(CP_ACP, 0, cut, -1, g_speech_text, kSpeechChars))
       g_speech_text[0] = 0;
-    g_speech_text[SPEECH_CHARS - 1] = 0;
+    g_speech_text[kSpeechChars - 1] = 0;
     LeaveCriticalSection(&g_speech_cs);
     SetEvent(g_speech_event);
   } else {
@@ -1665,7 +1676,7 @@ typedef void(__cdecl* DriverFn)(void);
 // DESIGN.md section 2) and marks the cache dirty only if it can change the
 // cached list; then the game's own code runs, unchanged.
 // ===========================================================================
-#define NUM_CHG 18  // v1.7.3: + ListSort
+constexpr int kNumChg = 18;  // v1.7.3: + ListSort
 enum {
   kRuleNever,
   kRuleAlways,
@@ -1687,18 +1698,18 @@ static const char* kRuleNames[] = {"count only / special",
                                    "if relevant",
                                    "if relevant non-root / pending",
                                    "new node active at walk (v1.10)"};
-static volatile ULONG g_chg_calls[NUM_CHG];  // total calls since load
+static volatile ULONG g_chg_calls[kNumChg];  // total calls since load
 static volatile BYTE
-    g_chg_dirty[NUM_CHG];  // said "dirty" since the last walk start
+    g_chg_dirty[kNumChg];  // said "dirty" since the last walk start
 static volatile BYTE
-    g_chg_called[NUM_CHG];  // v1.7: called at all since the last walk start
-static volatile DWORD g_chg_caller[NUM_CHG];  // last return address seen
-static DWORD g_chg_tramp[NUM_CHG];
+    g_chg_called[kNumChg];  // v1.7: called at all since the last walk start
+static volatile DWORD g_chg_caller[kNumChg];  // last return address seen
+static DWORD g_chg_tramp[kNumChg];
 static ULONGLONG
-    g_chg_during_walk[NUM_CHG];  // calls made while the walk was running
+    g_chg_during_walk[kNumChg];  // calls made while the walk was running
 static ULONGLONG
-    g_chg_dirty_frames[NUM_CHG];  // census frames this hook made dirty
-static ULONGLONG g_chg_relevant[NUM_CHG], g_chg_irrelevant[NUM_CHG];
+    g_chg_dirty_frames[kNumChg];  // census frames this hook made dirty
+static ULONGLONG g_chg_relevant[kNumChg], g_chg_irrelevant[kNumChg];
 static ULONG g_chg_window_base;  // total calls at the last log line
 static ULONGLONG g_rel_window_base, g_irr_window_base;
 
@@ -1721,9 +1732,10 @@ static void __cdecl ChgCheck(int i, DWORD* r);
 // clang-format on
 CHG_STUB(2)
 CHG_STUB(3)
-CHG_STUB(4) CHG_STUB(5) CHG_STUB(6) CHG_STUB(7) CHG_STUB(8) CHG_STUB(9)
-    CHG_STUB(10) CHG_STUB(11) CHG_STUB(12) CHG_STUB(13) CHG_STUB(14)
-        CHG_STUB(15) CHG_STUB(16)
+CHG_STUB(4)
+CHG_STUB(5) CHG_STUB(6) CHG_STUB(7) CHG_STUB(8) CHG_STUB(9) CHG_STUB(10)
+    CHG_STUB(11) CHG_STUB(12) CHG_STUB(13) CHG_STUB(14) CHG_STUB(15)
+        CHG_STUB(16)
 
     // HOOK CONTRACT  0x47D250 (per-object root-list sort, cdecl, one argument =
     // list header).
@@ -1747,7 +1759,7 @@ struct ChgHook {
 // MakeTramp48A890). Node locations from the disassembly / Ghidra (DESIGN.md
 // section 2, R5).
 // clang-format off
-static const ChgHook kChgHooks[NUM_CHG] = {
+static const ChgHook kChgHooks[kNumChg] = {
  {0x0048F1E0,5,kRuleNever,     kNodeInEsi, "StartAnimA",     Hook_StartA,  {0x51,0x8B,0x44,0x24,0x08,0x53,0x55,0x8B,0xAE,0xE8,0x01,0x00,0x00,0x57,0x8B,0x38}},
  {0x0048F3E0,9,kRuleNever,     kNodeInEsi, "StartAnimB",     Hook_StartB,  {0x51,0x8B,0x0F,0x89,0x86,0x5C,0x02,0x00,0x00,0x6B,0xC0,0x58,0x89,0x8E,0x58,0x02}},
  {0x0048F460,6,kRuleNever,     kNodeInEsi, "StopAnim",       ChgStub2,  {0x8B,0x86,0xF4,0x01,0x00,0x00,0xA9,0x00,0x02,0x00,0x00,0x75,0x3E,0xA8,0x40,0x74}},
@@ -1824,11 +1836,11 @@ static void PendAdd(DWORD n) {
 }
 static void PendChain(DWORD n) {
   if (!g_pend.cur_gen) g_pend.cur_gen = 1;
-  for (int d = 0; n && d < MAX_DEPTH; d++) {
+  for (int d = 0; n && d < kMaxDepth; d++) {
     if (!RelInsert(&g_pend, n, 1)) break;
-    n = RD(n + 0x18);
+    n = GameDword(n + 0x18);
   }
-  if (g_pend.count > REL_SIZE / 2) g_pend_all = true;
+  if (g_pend.count > kRelSize / 2) g_pend_all = true;
 }
 // Is node k in the pending set (animation started while not in the scene tree)?
 // Overflow of the set makes every node count as pending (safe direction: more
@@ -1840,7 +1852,7 @@ static BYTE PendLookup(DWORD k) {
   for (;;) {
     if (g_pend.gen[h] != g_pend.cur_gen) return 0;
     if (g_pend.key[h] == k) return 1;
-    h = (h + 1) & (REL_SIZE - 1);
+    h = (h + 1) & (kRelSize - 1);
   }
 }
 // v1.7.5: at every rebuild, drop pending nodes that are now in the scene tree
@@ -1852,7 +1864,7 @@ static BYTE TreeBuildLookup(DWORD k) {
   for (;;) {
     if (t->gen[h] != t->cur_gen) return 0;
     if (t->key[h] == k) return 1;
-    h = (h + 1) & (REL_SIZE - 1);
+    h = (h + 1) & (kRelSize - 1);
   }
 }
 // At each cache rebuild: drops pending nodes the walk has now seen in the tree,
@@ -1978,8 +1990,8 @@ __declspec(naked) static void Hook_StartB(void)
 
 // v1.10: nodes created since the last walk (recorded at the creation functions'
 // success return)
-#define NEW_MAX 4096
-static DWORD g_new_nodes[NEW_MAX];
+constexpr int kNewMax = 4096;
+static DWORD g_new_nodes[kNewMax];
 static volatile LONG g_new_n;
 static volatile LONG g_new_overflow;
 static int g_partial_create = 1;  // 0 off, 1 shadow, 2 on
@@ -1988,20 +2000,20 @@ static DWORD g_new_win, g_new_active_win, g_create_only_win, g_shadow_ok_win,
 static ULONGLONG g_tot_new, g_tot_new_active, g_tot_create_only,
     g_tot_shadow_ok, g_tot_shadow_bad, g_tot_shadow_fb;
 static int g_shadow_details;
-#define SHADOW_BIT 0x40000000u
+constexpr unsigned kShadowBit = 0x40000000u;
 // Remembers a node created since the last walk (called at the creation
 // functions' success returns). The next walk decides whether it matters
 // (AnyNewActive).
 static void __cdecl NewNodeRecord(DWORD n) {
   LONG k = InterlockedIncrement(&g_new_n) - 1;
-  if (k < NEW_MAX)
+  if (k < kNewMax)
     g_new_nodes[k] = n;
   else
     g_new_overflow = 1;
 }
 static void NewNodeForget(DWORD n)  // destroyed before the walk looked at it
 {
-  LONG c = g_new_n < NEW_MAX ? g_new_n : NEW_MAX;
+  LONG c = g_new_n < kNewMax ? g_new_n : kNewMax;
   for (LONG k = 0; k < c; k++)
     if (g_new_nodes[k] == n) g_new_nodes[k] = 0;
 }
@@ -2140,7 +2152,8 @@ static void __cdecl ChgCheck(int i, DWORD* r) {
       // subtree: the cached walk checks the root order itself. DetachFromObj
       // (11) only moves ROOT nodes (to the loose list); for a child node it
       // just clears the owner field.
-      hit = PendLookup(node) || (i != 11 && f != 0 && RD(node + 0x18) != 0);
+      hit = PendLookup(node) ||
+            (i != 11 && f != 0 && GameDword(node + 0x18) != 0);
     } else
       hit = f != 0 || PendLookup(node);  // v1.7.4: + pending
     if (hit)
@@ -2158,8 +2171,8 @@ static void __cdecl ChgCheck(int i, DWORD* r) {
 // v1.7.3: wrapper for the game's root-list sort 0x47D250 (cdecl, one argument:
 // the list). Before: record the relevant nodes of the list in order; after:
 // compare.
-#define SORT_MAX 4096
-static DWORD g_sort_before[SORT_MAX];
+constexpr int kSortMax = 4096;
+static DWORD g_sort_before[kSortMax];
 static int g_sort_n;
 static bool g_sort_too_long;
 static ULONGLONG g_sort_changed, g_sort_same;
@@ -2171,9 +2184,9 @@ static void __cdecl SortPre(DWORD list) {
   g_sort_n = 0;
   g_sort_too_long = false;
   if (!g_rel_valid || !list) return;
-  for (DWORD x = RD(list); x && RD(x); x = RD(x)) {
+  for (DWORD x = GameDword(list); x && GameDword(x); x = GameDword(x)) {
     if (RelLookup(x)) {
-      if (g_sort_n < SORT_MAX)
+      if (g_sort_n < kSortMax)
         g_sort_before[g_sort_n++] = x;
       else {
         g_sort_too_long = true;
@@ -2188,7 +2201,8 @@ static void __cdecl SortPost(DWORD list) {
   if (!g_rel_valid || !list) return;
   bool changed = g_sort_too_long;
   int k = 0;
-  for (DWORD x = RD(list); !changed && x && RD(x); x = RD(x)) {
+  for (DWORD x = GameDword(list); !changed && x && GameDword(x);
+       x = GameDword(x)) {
     if (RelLookup(x)) {
       if (k >= g_sort_n || g_sort_before[k] != x) changed = true;
       k++;
@@ -2227,7 +2241,7 @@ __declspec(naked) static void Hook_ListSort(void)
 static DWORD TakeMask(volatile BYTE* a)  // bit i = flag i set; clears the flags
 {
   DWORD m = 0;
-  for (int i = 0; i < NUM_CHG; i++)
+  for (int i = 0; i < kNumChg; i++)
     if (a[i]) {
       m |= 1u << i;
       a[i] = 0;
@@ -2238,7 +2252,7 @@ static DWORD TakeMask(volatile BYTE* a)  // bit i = flag i set; clears the flags
 // string for the logs.
 static void HookNames(DWORD m, char* buf, size_t n) {
   buf[0] = 0;
-  for (int i = 0; i < NUM_CHG; i++)
+  for (int i = 0; i < kNumChg; i++)
     if (m & (1u << i)) {
       if (buf[0]) strncat_s(buf, n, "+", _TRUNCATE);
       strncat_s(buf, n, kChgHooks[i].name, _TRUNCATE);
@@ -2274,7 +2288,7 @@ static void ProjectPass(void) {
       _mm_prefetch((const char*)(p + 0x258), _MM_HINT_T0);
     }
     DWORD nd = c[i];
-    sink += RD(nd + 0x258) ^ RD(nd + 0x1F4);
+    sink += GameDword(nd + 0x258) ^ GameDword(nd + 0x1F4);
   }
   g_proj_ticks += __rdtsc() - t0;
   g_proj_frames++;
@@ -2309,8 +2323,8 @@ static PVOID g_veh;
 struct WriteHit {
   DWORD eip, esp0, esp1, esp2, ebp_ret, which, frame, in_walk;
 };
-#define MAX_HITS 256
-static WriteHit g_hits[MAX_HITS];
+constexpr int kMaxHits = 256;
+static WriteHit g_hits[kMaxHits];
 static volatile LONG g_hit_count, g_hit_logged;
 static volatile LONG g_hit_total;
 
@@ -2326,7 +2340,7 @@ static LONG CALLBACK WriterVeh(PEXCEPTION_POINTERS ep) {
   if (!which || !g_dbg_armed) return EXCEPTION_CONTINUE_SEARCH;
   InterlockedIncrement(&g_hit_total);
   LONG k = g_hit_count;
-  if (k < MAX_HITS) {
+  if (k < kMaxHits) {
     WriteHit& h = g_hits[k];
     h.eip = (DWORD)ep->ExceptionRecord
                 ->ExceptionAddress;  // instruction after the write
@@ -2394,8 +2408,8 @@ static void WatchSwap(DWORD a, DWORD b) {
   if (!g_writer_trace || g_dbg_armed || g_dbg_arms >= 10 || !a || !b) return;
   DWORD ca[64], cb[64];
   int na = 0, nb = 0;
-  for (DWORD x = a; x && na < 64; x = RD(x + 0x18)) ca[na++] = x;
-  for (DWORD x = b; x && nb < 64; x = RD(x + 0x18)) cb[nb++] = x;
+  for (DWORD x = a; x && na < 64; x = GameDword(x + 0x18)) ca[na++] = x;
+  for (DWORD x = b; x && nb < 64; x = GameDword(x + 0x18)) cb[nb++] = x;
   int i = na - 1, j = nb - 1;  // compare from the roots down
   while (i >= 0 && j >= 0 && ca[i] == cb[j]) {
     i--;
@@ -2447,8 +2461,9 @@ static void FollowStartSamples(void)  // v1.7.3: right after the walk
         "%s; after next walk: did work %s, link %08lX flags %08lX parent %08lX "
         "owner %08lX\n",
         s.frame, kChgHooks[s.hook].name, s.node, s.caller,
-        s.in_tree ? "yes" : "no", active ? "yes" : "no", RD(s.node + 0x258),
-        RD(s.node + 0x1F4), RD(s.node + 0x18), RD(s.node + 0x1C));
+        s.in_tree ? "yes" : "no", active ? "yes" : "no",
+        GameDword(s.node + 0x258), GameDword(s.node + 0x1F4),
+        GameDword(s.node + 0x18), GameDword(s.node + 0x1C));
   }
   g_ss_n = 0;
 }
@@ -2465,12 +2480,12 @@ static int g_prof_every =
     30;  // v1.11.1: seconds per profile window (then reset)
 static FILE* g_prof_log;
 static void LogModules(FILE* f);
-#define PROF_BITS 16
-#define PROF_SIZE (1u << PROF_BITS)
+constexpr int kProfBits = 16;
+constexpr unsigned kProfSize = 1u << kProfBits;
 struct ProfTab {
-  DWORD key[PROF_SIZE];
-  DWORD all[PROF_SIZE];
-  DWORD walk[PROF_SIZE];
+  DWORD key[kProfSize];
+  DWORD all[kProfSize];
+  DWORD walk[kProfSize];
   DWORD used;
 };
 static ProfTab g_p_eip, g_p_ret1, g_p_ret2, g_p_xcall;  // v1.13: xcall
@@ -2488,29 +2503,29 @@ static volatile LONG g_prof_samples, g_prof_walk, g_prof_fails;
 // those inside the walk).
 static void ProfAdd(ProfTab& t, DWORD k, bool in_walk) {
   if (!k) return;
-  DWORD h = ((k >> 2) * 2654435761u) >> (32 - PROF_BITS);
-  for (DWORD probes = 0; probes < PROF_SIZE; probes++) {
+  DWORD h = ((k >> 2) * 2654435761u) >> (32 - kProfBits);
+  for (DWORD probes = 0; probes < kProfSize; probes++) {
     if (t.key[h] == k) {
       t.all[h]++;
       if (in_walk) t.walk[h]++;
       return;
     }
     if (t.key[h] == 0) {
-      if (t.used > PROF_SIZE * 3 / 4) return;  // full: drop (rare addresses)
+      if (t.used > kProfSize * 3 / 4) return;  // full: drop (rare addresses)
       t.key[h] = k;
       t.all[h] = 1;
       t.walk[h] = in_walk ? 1 : 0;
       t.used++;
       return;
     }
-    h = (h + 1) & (PROF_SIZE - 1);
+    h = (h + 1) & (kProfSize - 1);
   }
 }
 // Writes one profiler table, most-sampled addresses first, up to ProfileTop
 // entries.
 static void ProfDump(const char* name, ProfTab& t, double secs) {
   std::vector<DWORD> idx;
-  for (DWORD i = 0; i < PROF_SIZE; i++)
+  for (DWORD i = 0; i < kProfSize; i++)
     if (t.key[i]) idx.push_back(i);
   std::sort(idx.begin(), idx.end(), [&t](DWORD a, DWORD b) {
     return t.walk[a] + t.all[a] > t.walk[b] + t.all[b];
@@ -2664,7 +2679,7 @@ static void CensusCheck(DWORD dirty_mask, DWORD called_mask, bool safety) {
     return;
   }
   if (!g_cache_valid || dirty_mask) {  // full walk frame: rebuild from it
-    if (dirty_mask == SHADOW_BIT &&
+    if (dirty_mask == kShadowBit &&
         g_cache_valid) {  // v1.10: creations were the only reason: would the
                           // cache have been right?
       long si = SimulateCached();
@@ -2683,12 +2698,13 @@ static void CensusCheck(DWORD dirty_mask, DWORD called_mask, bool safety) {
           Log(g_cache_log,
               "SHADOW-MISS frame %lu: creation-only frame, did-work #%ld of %u "
               "not in cache: node %08lX link %08lX flags %08lX parent %08lX\n",
-              g_frame_no, si, (unsigned)g_actual.size(), nd, RD(nd + 0x258),
-              RD(nd + 0x1F4), RD(nd + 0x18));
+              g_frame_no, si, (unsigned)g_actual.size(), nd,
+              GameDword(nd + 0x258), GameDword(nd + 0x1F4),
+              GameDword(nd + 0x18));
         }
       }
     }
-    for (int k = 0; k < NUM_CHG; k++)
+    for (int k = 0; k < kNumChg; k++)
       if (dirty_mask & (1u << k)) g_chg_dirty_frames[k]++;
     g_cen_rebuilds++;
     g_tot_rebuilds++;
@@ -2750,13 +2766,14 @@ static void CensusCheck(DWORD dirty_mask, DWORD called_mask, bool safety) {
         "node %08lX link %08lX flags %08lX parent %08lX owner %08lX, in cache "
         "at %ld (%s); hooks called since last walk: %s\n",
         g_frame_no, safety ? " (safety check)" : "", i,
-        (unsigned)g_actual.size(), (unsigned)n, nd, RD(nd + 0x258),
-        RD(nd + 0x1F4), RD(nd + 0x18), RD(nd + 0x1C), pos,
+        (unsigned)g_actual.size(), (unsigned)n, nd, GameDword(nd + 0x258),
+        GameDword(nd + 0x1F4), GameDword(nd + 0x18), GameDword(nd + 0x1C), pos,
         pos < 0 ? "missing" : "out of order", names);
     for (long k = i - 3; k <= i + 3; k++)
       if (k >= 0 && k < (long)g_actual.size())
         Log(g_cache_log, "   actual[%ld] %08lX parent %08lX owner %08lX\n", k,
-            g_actual[k], RD(g_actual[k] + 0x18), RD(g_actual[k] + 0x1C));
+            g_actual[k], GameDword(g_actual[k] + 0x18),
+            GameDword(g_actual[k] + 0x1C));
   }
   if (i > 0) WatchSwap(g_actual[i], g_actual[i - 1]);
   RebuildCache();
@@ -2809,7 +2826,7 @@ static void DumpHooks(double secs) {
   Log(g_cache_log,
       "#   hook            address        calls  during walk  dirty frames    "
       "relevant  not relevant  last caller  rule\n");
-  for (int i = 0; i < NUM_CHG; i++)
+  for (int i = 0; i < kNumChg; i++)
     Log(g_cache_log,
         "#   %-15s %08lX  %10lu  %11I64u  %12I64u  %10I64u  %12I64u     %08lX  "
         "%s\n",
@@ -2835,7 +2852,7 @@ static long LiveNodeCount(void) {
 }
 // v1.11: frame timing (Present wrapper, frame interval, main-thread / process
 // CPU, core class)
-#define ADDR_PRESENT 0x004DA500
+constexpr DWORD kAddrPresent = 0x004DA500;
 static const BYTE kSigPresent[10] = {
     0xA1, 0x34, 0x4C, 0x60, 0x00,
     0x8B, 0x48, 0x18, 0x8B, 0x01};  // mov eax,[604C34] / mov ecx,[eax+18] / mov
@@ -2878,9 +2895,9 @@ static void CpuNow(ULONG64* cyc, ULONGLONG* thr,
 }
 
 // v1.13: collision pass measurement (0x45DC90) and D3DX import counts
-#define ADDR_COLLIDE 0x0045DC90
-#define SITE_COLLIDE_CALL 0x0043AF6F
-#define ADDR_PAIRNEXT 0x0045E9D0
+constexpr DWORD kAddrCollide = 0x0045DC90;
+constexpr DWORD kSiteCollideCall = 0x0043AF6F;
+constexpr DWORD kAddrPairNext = 0x0045E9D0;
 static const BYTE kSigCollide[12] = {0x55, 0x8B, 0xEC, 0x83, 0xE4, 0xF0,
                                      0x83, 0xEC, 0x74, 0x8B, 0x55, 0x08};
 static const BYTE kSigPairnext[13] = {0x8B, 0x74, 0x24, 0x3C, 0x83, 0x3E, 0x00,
@@ -2902,12 +2919,12 @@ typedef void(__stdcall* CollideFn)(DWORD);
 static DWORD CountColObjects(DWORD obj) {
   DWORD total = 0;
   __try {
-    DWORD tab = RD(obj + 0x50);
+    DWORD tab = GameDword(obj + 0x50);
     for (int c = 0; c < 32; c++) {
-      DWORD n = RD(tab + c * 0xC), k = 0;
-      while (n && RD(n) != 0 && k < 200000) {
+      DWORD n = GameDword(tab + c * 0xC), k = 0;
+      while (n && GameDword(n) != 0 && k < 200000) {
         k++;
-        n = RD(n);
+        n = GameDword(n);
       }
       total += k;
       if (k > g_col_class_max[c]) g_col_class_max[c] = k;
@@ -2918,8 +2935,8 @@ static DWORD CountColObjects(DWORD obj) {
   return total;
 }
 // v1.14: shadow pair filter
-#define ADDR_PAIRSTART 0x0045DE54
-#define ADDR_GENPASS 0x0045D250
+constexpr DWORD kAddrPairStart = 0x0045DE54;
+constexpr DWORD kAddrGenPass = 0x0045D250;
 static const BYTE kSigPairstart[11] = {0xF7, 0x46, 0x40, 0x04, 0x04, 0x20,
                                        0x08, 0x8B, 0x56, 0x04, 0x8B};
 static const BYTE kSigGenpass[7] = {0x55, 0x56, 0x57, 0x8B, 0x7C, 0x24, 0x10};
@@ -2939,30 +2956,30 @@ struct ColSnap {
   WORD type, sub;
   DWORD f40, f44;
 };
-#define COLSNAP_BITS 14
-#define COLSNAP_SIZE (1u << COLSNAP_BITS)
-static ColSnap g_snap[COLSNAP_SIZE],
-    g_snap1[COLSNAP_SIZE];  // v1.14.1: g_snap1 = copy with the refresh rule
-static DWORD g_snap_gen[COLSNAP_SIZE], g_snap_gen1[COLSNAP_SIZE],
+constexpr int kColSnapBits = 14;
+constexpr unsigned kColSnapSize = 1u << kColSnapBits;
+static ColSnap g_snap[kColSnapSize],
+    g_snap1[kColSnapSize];  // v1.14.1: g_snap1 = copy with the refresh rule
+static DWORD g_snap_gen[kColSnapSize], g_snap_gen1[kColSnapSize],
     g_snap_cur_gen;
-static DWORD g_touch_gen[COLSNAP_SIZE],
-    g_touch_key[COLSNAP_SIZE];  // v1.14.1: objects in a non-reject pair this
+static DWORD g_touch_gen[kColSnapSize],
+    g_touch_key[kColSnapSize];  // v1.14.1: objects in a non-reject pair this
                                 // pass
 static DWORD g_last_a, g_last_b;
 static bool g_last_refresh;
 static DWORD g_sp_unsafe1_win, g_sp_details;
 static ULONGLONG g_tot_unsafe1;
 static inline DWORD SnapHash(DWORD o) {
-  return ((o >> 3) * 2654435761u) >> (32 - COLSNAP_BITS);
+  return ((o >> 3) * 2654435761u) >> (32 - kColSnapBits);
 }
 // Snapshot table lookup by object address (generation-tagged open addressing).
 static const ColSnap* SnapFindIn(const ColSnap* tab, const DWORD* gen,
                                  DWORD o) {
   DWORD h = SnapHash(o);
-  for (DWORD i = 0; i < COLSNAP_SIZE; i++) {
+  for (DWORD i = 0; i < kColSnapSize; i++) {
     if (gen[h] != g_snap_cur_gen) return NULL;
     if (tab[h].obj == o) return &tab[h];
-    h = (h + 1) & (COLSNAP_SIZE - 1);
+    h = (h + 1) & (kColSnapSize - 1);
   }
   return NULL;
 }
@@ -2972,7 +2989,7 @@ static const ColSnap* SnapFind(DWORD o) {
 // Snapshot table insert / overwrite for one object's values.
 static void SnapPutIn(ColSnap* tab, DWORD* gen, const ColSnap& v) {
   DWORD h = SnapHash(v.obj);
-  for (DWORD i = 0; i < COLSNAP_SIZE; i++) {
+  for (DWORD i = 0; i < kColSnapSize; i++) {
     if (gen[h] != g_snap_cur_gen) {
       gen[h] = g_snap_cur_gen;
       tab[h] = v;
@@ -2982,30 +2999,30 @@ static void SnapPutIn(ColSnap* tab, DWORD* gen, const ColSnap& v) {
       tab[h] = v;
       return;
     }
-    h = (h + 1) & (COLSNAP_SIZE - 1);
+    h = (h + 1) & (kColSnapSize - 1);
   }
 }
 // Marks an object as part of a non-reject pair earlier in this pass
 // (stale-report details).
 static void TouchMark(DWORD o) {
   DWORD h = SnapHash(o);
-  for (DWORD i = 0; i < COLSNAP_SIZE; i++) {
+  for (DWORD i = 0; i < kColSnapSize; i++) {
     if (g_touch_gen[h] != g_snap_cur_gen) {
       g_touch_gen[h] = g_snap_cur_gen;
       g_touch_key[h] = o;
       return;
     }
     if (g_touch_key[h] == o) return;
-    h = (h + 1) & (COLSNAP_SIZE - 1);
+    h = (h + 1) & (kColSnapSize - 1);
   }
 }
 // Was the object part of a non-reject pair earlier in this pass?
 static bool Touched(DWORD o) {
   DWORD h = SnapHash(o);
-  for (DWORD i = 0; i < COLSNAP_SIZE; i++) {
+  for (DWORD i = 0; i < kColSnapSize; i++) {
     if (g_touch_gen[h] != g_snap_cur_gen) return false;
     if (g_touch_key[h] == o) return true;
-    h = (h + 1) & (COLSNAP_SIZE - 1);
+    h = (h + 1) & (kColSnapSize - 1);
   }
   return false;
 }
@@ -3013,20 +3030,20 @@ static bool ReadObj(DWORD o, ColSnap* s)  // live values (SEH-guarded)
 {
   __try {
     s->obj = o;
-    s->f40 = RD(o + 0x40);
-    s->f44 = RD(o + 0x44);
+    s->f40 = GameDword(o + 0x40);
+    s->f44 = GameDword(o + 0x44);
     s->type = *(volatile WORD*)(o + 0x48);
     s->sub = *(volatile WORD*)(o + 0x4A);
-    s->r = (int)RD(o + 0xA4);
+    s->r = (int)GameDword(o + 0xA4);
     // v1.14.2: positions are read even for flagged objects. 1.14 / 1.14.1 set
     // them to 0, but the game keeps testing an outer object that was destroyed
     // earlier in the same pass (after a handler it only leaves the current
     // class list, 0x45E0E2 -> 0x45E9E1), reading its real position; the zeros
     // made those pairs look "changed" (all 11 1.14.1 stale reports).
-    DWORD p = RD(o + 0x70);
-    s->x = (int)RD(p + 0x30);
-    s->y = (int)RD(p + 0x34);
-    s->z = (int)RD(p + 0x38);
+    DWORD p = GameDword(o + 0x70);
+    s->x = (int)GameDword(p + 0x30);
+    s->y = (int)GameDword(p + 0x34);
+    s->z = (int)GameDword(p + 0x38);
     return true;
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     return false;
@@ -3043,14 +3060,14 @@ static void SnapTake(DWORD obj) {
   g_snap_cur_gen++;
   g_last_refresh = false;
   __try {
-    DWORD tab = RD(obj + 0x50);
+    DWORD tab = GameDword(obj + 0x50);
     for (int c = 0; c < 32; c++) {
-      DWORD n = RD(tab + c * 0xC), k = 0;
-      while (n && RD(n) != 0 && k < 200000 && k < COLSNAP_SIZE / 2) {
+      DWORD n = GameDword(tab + c * 0xC), k = 0;
+      while (n && GameDword(n) != 0 && k < 200000 && k < kColSnapSize / 2) {
         ColSnap v;
         if (ReadObj(n, &v)) SnapPut(v);
         k++;
-        n = RD(n);
+        n = GameDword(n);
       }
     }
   } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -3061,8 +3078,8 @@ struct ColRec {
   ColSnap v;
 };
 static std::vector<ColSnap> g_arr[32];
-static DWORD g_idx_key[COLSNAP_SIZE], g_idx_val[COLSNAP_SIZE],
-    g_idx_gen[COLSNAP_SIZE];  // obj -> (list << 24) | index
+static DWORD g_idx_key[kColSnapSize], g_idx_val[kColSnapSize],
+    g_idx_gen[kColSnapSize];  // obj -> (list << 24) | index
 static int g_col_mode = 2;    // 0 off, 1 shadow, 2 on
 static int g_col_ab_secs =
     0;  // v1.15.2: automatic on <-> off period (0 = never)
@@ -3081,7 +3098,7 @@ static double g_sk_ms_sum;
 // index).
 static void IdxPut(DWORD o, DWORD v) {
   DWORD h = SnapHash(o);
-  for (DWORD i = 0; i < COLSNAP_SIZE; i++) {
+  for (DWORD i = 0; i < kColSnapSize; i++) {
     if (g_idx_gen[h] != g_snap_cur_gen) {
       g_idx_gen[h] = g_snap_cur_gen;
       g_idx_key[h] = o;
@@ -3092,20 +3109,20 @@ static void IdxPut(DWORD o, DWORD v) {
       g_idx_val[h] = v;
       return;
     }
-    h = (h + 1) & (COLSNAP_SIZE - 1);
+    h = (h + 1) & (kColSnapSize - 1);
   }
 }
 // Returns the copy record of an object, or NULL if the object was not in the
 // copy.
 static ColSnap* IdxFind(DWORD o) {
   DWORD h = SnapHash(o);
-  for (DWORD i = 0; i < COLSNAP_SIZE; i++) {
+  for (DWORD i = 0; i < kColSnapSize; i++) {
     if (g_idx_gen[h] != g_snap_cur_gen) return NULL;
     if (g_idx_key[h] == o) {
       DWORD v = g_idx_val[h];
       return &g_arr[v >> 24][v & 0xFFFFFF];
     }
-    h = (h + 1) & (COLSNAP_SIZE - 1);
+    h = (h + 1) & (kColSnapSize - 1);
   }
   return NULL;
 }
@@ -3133,16 +3150,16 @@ static void ArrTake(DWORD obj)  // after SnapTake (same generation)
 {
   for (int c = 0; c < 32; c++) g_arr[c].clear();
   __try {
-    DWORD tab = RD(obj + 0x50);
+    DWORD tab = GameDword(obj + 0x50);
     for (int c = 0; c < 32; c++) {
-      DWORD n = RD(tab + c * 0xC), k = 0;
-      while (n && RD(n) != 0 && k < 200000 && k < COLSNAP_SIZE / 2) {
+      DWORD n = GameDword(tab + c * 0xC), k = 0;
+      while (n && GameDword(n) != 0 && k < 200000 && k < kColSnapSize / 2) {
         ColSnap v;
         if (ReadObj(n, &v)) {
           g_arr[c].push_back(v);
         }
         k++;
-        n = RD(n);
+        n = GameDword(n);
       }
     }
   } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -3172,14 +3189,14 @@ static void SkRefreshObj(DWORD o) {
 }
 static bool IdxFindPos(DWORD o, DWORD* list, DWORD* j) {
   DWORD h = SnapHash(o);
-  for (DWORD i = 0; i < COLSNAP_SIZE; i++) {
+  for (DWORD i = 0; i < kColSnapSize; i++) {
     if (g_idx_gen[h] != g_snap_cur_gen) return false;
     if (g_idx_key[h] == o) {
       *list = g_idx_val[h] >> 24;
       *j = g_idx_val[h] & 0xFFFFFF;
       return true;
     }
-    h = (h + 1) & (COLSNAP_SIZE - 1);
+    h = (h + 1) & (kColSnapSize - 1);
   }
   return false;
 }
@@ -3216,7 +3233,7 @@ static DWORD SkipFromLive(DWORD outer,
         _mm_prefetch((const char*)base[k].obj, _MM_HINT_T0);
     DWORD skipped = 0;
     for (DWORD guard = 0; guard < 1000000; guard++) {
-      DWORD nxt = RD(cur);
+      DWORD nxt = GameDword(cur);
       if (nxt == 0) {
         g_sk_end_win++;
         g_sk_skipped_win += skipped;
@@ -3296,15 +3313,15 @@ static __forceinline void ReadObjRaw(DWORD o,
                                      ColSnap* s)  // no SEH: caller holds one
 {
   s->obj = o;
-  s->f40 = RD(o + 0x40);
-  s->f44 = RD(o + 0x44);
+  s->f40 = GameDword(o + 0x40);
+  s->f44 = GameDword(o + 0x44);
   s->type = *(volatile WORD*)(o + 0x48);
   s->sub = *(volatile WORD*)(o + 0x4A);
-  s->r = (int)RD(o + 0xA4);
-  DWORD p = RD(o + 0x70);
-  s->x = (int)RD(p + 0x30);
-  s->y = (int)RD(p + 0x34);
-  s->z = (int)RD(p + 0x38);
+  s->r = (int)GameDword(o + 0xA4);
+  DWORD p = GameDword(o + 0x70);
+  s->x = (int)GameDword(p + 0x30);
+  s->y = (int)GameDword(p + 0x34);
+  s->z = (int)GameDword(p + 0x38);
 }
 // Trusted-order pair skipping (1.17): called at each pair start with the outer
 // object and the game's current inner object. Scans the copy's compact records
@@ -3421,7 +3438,7 @@ static DWORD __cdecl SkipFrom(DWORD outer, DWORD cur) {
       }
     not_certain:
       if (k != j) {
-        if (RD(base[k].obj + 4) != base[k - 1].obj) {
+        if (GameDword(base[k].obj + 4) != base[k - 1].obj) {
           g_sk_fall_prev_win++;
           g_sk_fallback_win++;
           return SkipFromLive(outer, cur);
@@ -3442,8 +3459,8 @@ static DWORD __cdecl SkipFrom(DWORD outer, DWORD cur) {
     }
     DWORD hdr = g_sk_tab + list * 0xC,
           end_marker = hdr + 4;  // end of the copy's list
-    if (!size || RD(hdr + 8) != g_sk_tail[list] ||
-        RD(base[size - 1].obj) != end_marker) {
+    if (!size || GameDword(hdr + 8) != g_sk_tail[list] ||
+        GameDword(base[size - 1].obj) != end_marker) {
       g_sk_fall_tail_win++;
       g_sk_fallback_win++;
       return SkipFromLive(outer, cur);
@@ -3563,11 +3580,11 @@ static void OcLog(const char* kind, DWORD list, DWORD exp_idx, DWORD got_idx,
   }
   DWORD prv = 0, nxt = 0, head = 0, tail = 0;
   __try {
-    prv = RD(inner + 4);
-    nxt = RD(inner);
+    prv = GameDword(inner + 4);
+    nxt = GameDword(inner);
     if (list < 32 && g_col_tab) {
-      head = RD(g_col_tab + list * 0xC);
-      tail = RD(g_col_tab + list * 0xC + 8);
+      head = GameDword(g_col_tab + list * 0xC);
+      tail = GameDword(g_col_tab + list * 0xC + 8);
     }
   } __except (EXCEPTION_EXECUTE_HANDLER) {
   }
@@ -3849,9 +3866,9 @@ static DWORD ShotWalk(DWORD obj)  // SEH only, no C++ objects
 {
   DWORD n = 0;
   __try {
-    DWORD hdr = RD(obj + 0x50);  // list 0 header: {Head, 0, TailPred}
-    DWORD node = RD(hdr);
-    while (node && RD(node) != 0) {  // end marker = header+4 (next == 0)
+    DWORD hdr = GameDword(obj + 0x50);  // list 0 header: {Head, 0, TailPred}
+    DWORD node = GameDword(hdr);
+    while (node && GameDword(node) != 0) {  // end marker = header+4 (next == 0)
       if (n >= 16384) {
         g_sh_truncated++;
         break;
@@ -3860,7 +3877,7 @@ static DWORD ShotWalk(DWORD obj)  // SEH only, no C++ objects
       g_sh_type[n] = *(volatile WORD*)(node + 0x48);
       g_sh_sub[n] = *(volatile WORD*)(node + 0x4A);
       n++;
-      node = RD(node);
+      node = GameDword(node);
     }
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     n = 0;
@@ -4024,10 +4041,10 @@ static void __stdcall Hook_Collide(DWORD obj) {
     g_col_shadow_on = 1;
     g_cur_pred_reject = 0;
     __try {
-      g_col_tab = RD(obj + 0x50);
+      g_col_tab = GameDword(obj + 0x50);
       for (int c = 0; c < 32; c++) {
-        g_copy_head[c] = RD(g_col_tab + c * 0xC);
-        g_copy_tail[c] = RD(g_col_tab + c * 0xC + 8);
+        g_copy_head[c] = GameDword(g_col_tab + c * 0xC);
+        g_copy_tail[c] = GameDword(g_col_tab + c * 0xC + 8);
       }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
       g_col_tab = 0;
@@ -4038,8 +4055,9 @@ static void __stdcall Hook_Collide(DWORD obj) {
     ArrTake(obj);
     g_col_skip_on = 1;
     __try {
-      g_sk_tab = RD(obj + 0x50);
-      for (int c = 0; c < 32; c++) g_sk_tail[c] = RD(g_sk_tab + c * 0xC + 8);
+      g_sk_tab = GameDword(obj + 0x50);
+      for (int c = 0; c < 32; c++)
+        g_sk_tail[c] = GameDword(g_sk_tab + c * 0xC + 8);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
       g_sk_tab = 0;
     }
@@ -4050,7 +4068,7 @@ static void __stdcall Hook_Collide(DWORD obj) {
   }
   LARGE_INTEGER t0, t1;
   QueryPerformanceCounter(&t0);
-  ((CollideFn)ADDR_COLLIDE)(obj);
+  ((CollideFn)kAddrCollide)(obj);
   QueryPerformanceCounter(&t1);
   g_col_shadow_on = 0;
   g_cur_pred_reject = 0;
@@ -4381,7 +4399,7 @@ static void FlushWindow(ULONGLONG now) {
       g_tsc_per_ms > 0 ? (double)g_self_ticks_sum / g_tsc_per_ms / g_frames : 0;
   ULONG chg_total = 0;
   ULONGLONG rel_tot = 0, irr_tot = 0;  // v1.6/v1.7
-  for (int i = 0; i < NUM_CHG; i++) {
+  for (int i = 0; i < kNumChg; i++) {
     chg_total += g_chg_calls[i];
     rel_tot += g_chg_relevant[i];
     irr_tot += g_chg_irrelevant[i];
@@ -4963,7 +4981,7 @@ static void __cdecl Hook_Driver(void) {
     MathSpoken(math, sizeof(math));
     _snprintf_s(
         say, sizeof(say), _TRUNCATE,
-        "X 3 Perf 1 point 19 point 2 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s",
+        "X 3 Perf 1 point 19 point 3 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s",
         kWalkSpoken[g_mode], g_math_ok ? math : "Math: off",
         g_math_ok && g_math_compare_active ? " Compare on." : "",
         (g_census && g_chg_ok) ? " Cache compare on." : " Cache compare off.",
@@ -5024,8 +5042,8 @@ static void __cdecl Hook_Driver(void) {
   {
     LONG c = g_new_n;
     bool over = g_new_overflow != 0;
-    if (c > NEW_MAX) {
-      c = NEW_MAX;
+    if (c > kNewMax) {
+      c = kNewMax;
       over = true;
     }
     if (c > 0 || over) {
@@ -5048,7 +5066,7 @@ static void __cdecl Hook_Driver(void) {
   }
   DWORD dirty_mask = g_chg_ok ? TakeMask(g_chg_dirty) : 0;
   if (shadow_frame)
-    dirty_mask |= SHADOW_BIT;  // v1.10: full frame, checked in CensusCheck
+    dirty_mask |= kShadowBit;  // v1.10: full frame, checked in CensusCheck
   DWORD called_mask = g_chg_ok ? TakeMask(g_chg_called) : 0;
   if (g_force_dirty) {
     dirty_mask |= 0x80000000u;
@@ -5090,8 +5108,8 @@ static void __cdecl Hook_Driver(void) {
     ProjectPass();  // before the walk, so memory is as cold as the walk sees it
     proj = true;  // this frame's walk is not timed (the pass warmed the cache)
   }
-  ULONG before[NUM_CHG];
-  for (int i = 0; i < NUM_CHG; i++) before[i] = g_chg_calls[i];
+  ULONG before[kNumChg];
+  for (int i = 0; i < kNumChg; i++) before[i] = g_chg_calls[i];
 
   g_visits = 0;
   g_active = 0;
@@ -5102,7 +5120,7 @@ static void __cdecl Hook_Driver(void) {
        g_tramp_driver)();  // the driver; top-level visits go through Hook_Visit
   QueryPerformanceCounter(&t1);
 
-  for (int i = 0; i < NUM_CHG; i++)
+  for (int i = 0; i < kNumChg; i++)
     g_chg_during_walk[i] += g_chg_calls[i] - before[i];
   if (g_frame_cached) {
     g_cf_frames++;
@@ -5200,8 +5218,8 @@ static bool WriteJump(DWORD addr, int steal, DWORD target) {
   return true;
 }
 
-#define MAX_THREADS 512
-static HANDLE g_suspended[MAX_THREADS];
+constexpr int kMaxThreads = 512;
+static HANDLE g_suspended[kMaxThreads];
 static int g_num_suspended;
 
 static void ResumeAll(void) {
@@ -5234,7 +5252,7 @@ static bool SuspendOthersSafely(void) {
         CloseHandle(h);
         continue;
       }
-      if (g_num_suspended >= MAX_THREADS) {
+      if (g_num_suspended >= kMaxThreads) {
         ResumeThread(h);
         CloseHandle(h);
         ok = false;
@@ -5262,13 +5280,13 @@ static bool SuspendOthersSafely(void) {
         if (g_new_ok)
           for (int k = 0; k < 3 && ok; k++)
             if (InRange(c.Eip, kNewSites[k], 5)) ok = false;
-        if (g_pres_ok && InRange(c.Eip, ADDR_PRESENT, 5)) ok = false;
-        if (g_col_ok && (InRange(c.Eip, SITE_COLLIDE_CALL, 5) ||
-                         InRange(c.Eip, ADDR_PAIRSTART, 7) ||
-                         InRange(c.Eip, ADDR_GENPASS, 7)))
+        if (g_pres_ok && InRange(c.Eip, kAddrPresent, 5)) ok = false;
+        if (g_col_ok && (InRange(c.Eip, kSiteCollideCall, 5) ||
+                         InRange(c.Eip, kAddrPairStart, 7) ||
+                         InRange(c.Eip, kAddrGenPass, 7)))
           ok = false;  // v1.13 / v1.14
         if (g_chg_ok)
-          for (int k = 0; k < NUM_CHG && ok; k++)
+          for (int k = 0; k < kNumChg && ok; k++)
             if (InRange(c.Eip, kChgHooks[k].addr, kChgHooks[k].steal))
               ok = false;
         if (!ok) break;
@@ -5407,31 +5425,31 @@ static DWORD WINAPI InstallThread(LPVOID) {
   SYSTEMTIME st;
   GetLocalTime(&st);
   Log(g_log,
-      "# X3Perf 1.19.2 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, "
+      "# X3Perf 1.19.3 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, "
       "AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, "
       "ProjectEvery=%d\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
       kModeNames[g_mode], g_allow_replacement, math_str, g_math_compare,
       g_voice, g_census, g_project_every);
   Log(g_cmp_log,
-      "# X3Perf 1.19.2 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+      "# X3Perf 1.19.3 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_cache_log,
-      "# X3Perf 1.19.2 cache session %04d-%02d-%02d %02d:%02d:%02d\n", st.wYear,
+      "# X3Perf 1.19.3 cache session %04d-%02d-%02d %02d:%02d:%02d\n", st.wYear,
       st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_col_log,
-      "# X3Perf 1.19.2 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: "
+      "# X3Perf 1.19.3 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: "
       "seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and "
       "seconds,d3dx_calls_per_s,name=calls/s\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_shot_log,
-      "# X3Perf 1.19.2 shots session %04d-%02d-%02d %02d:%02d:%02d (collision "
+      "# X3Perf 1.19.3 shots session %04d-%02d-%02d %02d:%02d:%02d (collision "
       "list 0, read once per pass)\n"
       "seconds,in_flight_max,new_per_s,ended_per_s,avg_lifetime_ms,max_"
       "lifetime_ms,own_ms_per_pass,new_by_type:subtype\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_xin_log,
-      "# X3Perf 1.19.2 input session %04d-%02d-%02d %02d:%02d:%02d\n"
+      "# X3Perf 1.19.3 input session %04d-%02d-%02d %02d:%02d:%02d\n"
       "seconds,mode,calls,real_calls,cached,connected,not_connected,other_"
       "result,real_ms,real_us_max,"
       "would_cache,would_be_wrong,failed_call_wrote_state,site_4CE458,site_"
@@ -5503,18 +5521,18 @@ static DWORD WINAPI InstallThread(LPVOID) {
       : g_partial_create == 1 ? "SHADOW"
                               : "OFF");
   g_pres_ok = g_frame_timing &&
-              BytesMatch(ADDR_PRESENT, kSigPresent, sizeof(kSigPresent));
+              BytesMatch(kAddrPresent, kSigPresent, sizeof(kSigPresent));
   {
     BYTE call_sig[5];
     call_sig[0] = 0xE8;
-    *(DWORD*)(call_sig + 1) = ADDR_COLLIDE - (SITE_COLLIDE_CALL + 5);
+    *(DWORD*)(call_sig + 1) = kAddrCollide - (kSiteCollideCall + 5);
     g_col_ok =
-        g_collide_measure && BytesMatch(SITE_COLLIDE_CALL, call_sig, 5) &&
-        BytesMatch(ADDR_COLLIDE, kSigCollide, sizeof(kSigCollide)) &&
+        g_collide_measure && BytesMatch(kSiteCollideCall, call_sig, 5) &&
+        BytesMatch(kAddrCollide, kSigCollide, sizeof(kSigCollide)) &&
         BytesMatch(
-            ADDR_PAIRSTART, kSigPairstart,
+            kAddrPairStart, kSigPairstart,
             sizeof(kSigPairstart))  // v1.14 (1.13's 0x45E9D0 counter removed)
-        && BytesMatch(ADDR_GENPASS, kSigGenpass, sizeof(kSigGenpass));
+        && BytesMatch(kAddrGenPass, kSigGenpass, sizeof(kSigGenpass));
     int nd = g_d3dx_count ? PrepareD3DXCounters() : 0;
     Log(g_log, "# collision pass 0x45DC90: %s; D3DX import counters: %d\n",
         !g_collide_measure ? "off (ini)"
@@ -5553,7 +5571,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
   // v1.6: change hooks, all-or-nothing (a partial set would report false
   // "unexplained" changes)
   g_chg_ok = g_census != 0;
-  for (int i = 0; i < NUM_CHG && g_chg_ok; i++)
+  for (int i = 0; i < kNumChg && g_chg_ok; i++)
     if (!BytesMatch(kChgHooks[i].addr, kChgHooks[i].sig,
                     sizeof(kChgHooks[i].sig))) {
       Log(g_log,
@@ -5562,7 +5580,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
           kChgHooks[i].addr, kChgHooks[i].name);
       g_chg_ok = false;
     }
-  for (int i = 0; i < NUM_CHG && g_chg_ok; i++) {
+  for (int i = 0; i < kNumChg && g_chg_ok; i++) {
     g_chg_tramp[i] =
         kChgHooks[i].addr == 0x0048A890
             ? MakeTramp48A890()
@@ -5602,7 +5620,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
     g_prof_log = _fsopen(path, "a", _SH_DENYWR);
     if (g_prof_log) {
       fprintf(g_prof_log,
-              "# X3Perf 1.19.2 profile session %04d-%02d-%02d %02d:%02d:%02d; "
+              "# X3Perf 1.19.3 profile session %04d-%02d-%02d %02d:%02d:%02d; "
               "columns: table,address,samples_all,samples_in_walk\n",
               st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
       HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
@@ -5660,7 +5678,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
 
   if (g_pres_ok) {
     g_tramp_present = MakeTrampoline(
-        ADDR_PRESENT, 5);  // mov eax,[0x604C34]: absolute, safe to copy
+        kAddrPresent, 5);  // mov eax,[0x604C34]: absolute, safe to copy
     if (!g_tramp_present) {
       g_pres_ok = false;
       Log(g_log, "# frame timing off: no trampoline\n");
@@ -5688,7 +5706,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
     g_tramp_slerp = slerp_tramp;
     ok = WriteJump(kAddrSlerp, kStealSlerp, (DWORD)&Hook_Slerp);
   }
-  for (int i = 0; ok && g_chg_ok && i < NUM_CHG; i++)
+  for (int i = 0; ok && g_chg_ok && i < kNumChg; i++)
     ok = WriteJump(kChgHooks[i].addr, kChgHooks[i].steal,
                    (DWORD)kChgHooks[i].stub);
   for (int k = 0; ok && g_key_ok && k < 3; k++)
@@ -5717,11 +5735,11 @@ static DWORD WINAPI InstallThread(LPVOID) {
   if (ok && g_scenes_ok) ok = WriteJump(kAddrScenes, 6, (DWORD)&Hook_Scenes);
   for (int k = 0; ok && g_new_ok && k < 3; k++)
     ok = WriteJump(kNewSites[k], 5, (DWORD)kNewStubs[k]);
-  if (ok && g_pres_ok) ok = WriteJump(ADDR_PRESENT, 5, (DWORD)&Hook_Present);
+  if (ok && g_pres_ok) ok = WriteJump(kAddrPresent, 5, (DWORD)&Hook_Present);
   if (ok && g_col_ok)
-    ok = WriteJump(ADDR_PAIRSTART, 7, (DWORD)&Hook_PairStart) &&
-         WriteJump(ADDR_GENPASS, 7, (DWORD)&Hook_GenPass) &&
-         WriteCall(SITE_COLLIDE_CALL, (DWORD)&Hook_Collide);
+    ok = WriteJump(kAddrPairStart, 7, (DWORD)&Hook_PairStart) &&
+         WriteJump(kAddrGenPass, 7, (DWORD)&Hook_GenPass) &&
+         WriteCall(kSiteCollideCall, (DWORD)&Hook_Collide);
   if (ok && g_dx_n) ok = PatchD3DXSlots();
   if (ok && g_xin_ok) ok = XinPatch();
   ResumeAll();

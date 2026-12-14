@@ -1,17 +1,17 @@
-# X3Perf 1.19.2 - SHA-256 of the files in C:\X3Logs\X3Perf\1.19.2\ (written by build.bat Mon 12/14/2026 11:53:19.04)
-# Check with: ..\verify.bat 1.19.2
+# X3Perf 1.19.3 - SHA-256 of the files in C:\X3Logs\X3Perf\1.19.3\ (written by build.bat Mon 12/14/2026 12:00:41.71)
+# Check with: ..\verify.bat 1.19.3
 d08c2350570d6f87bedc527044c3eae8fa643315140c4d1e6c971ac8221c00fc  .clang-format
-6cfb73d26d36d71f0c98fcc16ceaf4007d2c266a87df7b825b3b43775cf26f45  build.bat
-04d868c23ba6f9c4010d918229766b4f19fe7841ae3d3b57135dde44409427f4  HOTKEYS.txt
-16ac0cc04fda29d717dd2da76e84855ac078f7d020f26ecc4f2d8456b73c3580  README.md
+3cc9c635b0572b7250a2036547d70f135eaa565f4b6d704576d2cd6bcb746908  build.bat
+e51bf9c02af8f4170a37bbaaf9b3cee154a964fc5e4dd57158909d2eadbd9836  HOTKEYS.txt
+41d61645d342a8a8fd1b5ac9d22a106ef5f7fe99674e810887b8eb5aa3c22b68  README.md
 3c4e16fdd0091ad86071978ea481627036ef59a3845560bf00c509e82f49f122  Slerp.h
 14f40aeefac1e6a37fc6186c9ba9d9530cd836140dcac1b5d780a3d7801c8214  SlerpAVX.cpp
 3e0e55806f512788e853dfdaf6c8ea21a11526994fe64e4bab76424ec482fbae  SlerpFast.inl
 980d715b06b2b6d132c8e3bb1ec4d663e5a4f28985135afbbb354d3d87580d97  SlerpPort.cpp
 c5ef0a71601c72d572ea1fa03c29610d0664bdbfb3f76c63d8d0a7613facb49f  SlerpSSE2.cpp
-c17af0f01487e3cf2e4e5d55b72f998ec4c708c1ea22574781107479327accf0  X3Perf.cpp
-8255c45b662db70a7a791cde5e6a8423e2ffb0c0908c77c86c3d3c1c0d22ecff  X3Perf.dll
+9f3648ef39a5aed9f1e08b1abab2df03a32927425cf86ce03659dfdcee308893  X3Perf.cpp
+8e1bb20071c1cd7122ab935f739821a3d9bdda617d34869ba9de874890ec4516  X3Perf.dll
 fec108fcf97718b0522e596d8696c7de83e5b114cdbbbedd79e713f651d8cc45  X3Perf.ini
 6671f9d7a41caab4f37f7dea3b27cd9857f01117e73c658389d52c3c2943b19e  X3PerfInject.cpp
-e81b51fefcf64727421b5448952e7129aa76a0fbed2c8d7cdd31d6371d4763c9  X3PerfInject.exe
-# Sealed 2026-12-14 after checking: names-only build, no game test. compare.bat 1.19.1 1.19.2: X3Perf.dll and X3PerfInject.exe .text and .reloc IDENTICAL; .rdata 10 bytes = version text (8 strings, one character each) + time stamp. No logs.
+b157c702a742edc8bd10b923ab9d6a3c555aee2777e2ca641c8b04379c7719d9  X3PerfInject.exe
+# Sealed 2026-12-14 after checking: macros-to-constants build, no game test. compare.bat 1.19.3 1.19.2: X3Perf.dll and X3PerfInject.exe .text and .reloc IDENTICAL; .rdata 10 bytes = version text + time stamp. No logs.

@@ -1,10 +1,10 @@
 @echo off
-rem X3Perf 1.19.2. Run from "x86 Native Tools Command Prompt for VS" (32-bit tools).
+rem X3Perf 1.19.3. Run from "x86 Native Tools Command Prompt for VS" (32-bit tools).
 rem Each file gets only the instruction set it may use:
 rem   X3Perf.cpp, SlerpPort.cpp : /arch:IA32 (plain x87, runs on any CPU)
 rem   SlerpSSE2.cpp : /arch:SSE2 (called only if CPUID reports SSE2)
 rem   SlerpAVX.cpp  : /arch:AVX2 (called only if CPUID + Windows report AVX, AVX2 and FMA)
-rem v1.6: after a successful build, writes SHA256SUMS.txt (check later with ..\verify.bat 1.19.2).
+rem v1.6: after a successful build, writes SHA256SUMS.txt (check later with ..\verify.bat 1.19.3).
 where cl >nul 2>nul || (echo cl.exe not found. Open the "x86 Native Tools Command Prompt for VS" and run this again. & exit /b 1)
 cd /d "%~dp0"
 set CF=/nologo /O2 /MT /W3 /EHsc /c
@@ -16,8 +16,8 @@ cl /nologo /O2 /MT /W3 X3PerfInject.cpp /link /OUT:X3PerfInject.exe || exit /b 1
 del /q *.obj *.exp *.lib 2>nul
 
 rem v1.6: hash list of this build (logs are added when the version is sealed)
-> SHA256SUMS.txt echo # X3Perf 1.19.2 - SHA-256 of the files in %~dp0 (written by build.bat %date% %time%)
->> SHA256SUMS.txt echo # Check with: ..\verify.bat 1.19.2
+> SHA256SUMS.txt echo # X3Perf 1.19.3 - SHA-256 of the files in %~dp0 (written by build.bat %date% %time%)
+>> SHA256SUMS.txt echo # Check with: ..\verify.bat 1.19.3
 for %%F in (.clang-format build.bat HOTKEYS.txt README.md Slerp.h SlerpAVX.cpp SlerpFast.inl SlerpPort.cpp SlerpSSE2.cpp X3Perf.cpp X3Perf.dll X3Perf.ini X3PerfInject.cpp X3PerfInject.exe) do (
   for /f "delims=" %%H in ('certutil -hashfile "%%F" SHA256 ^| findstr /v ":"') do >> SHA256SUMS.txt echo %%H  %%F
 )
