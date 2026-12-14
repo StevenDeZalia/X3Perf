@@ -65,12 +65,14 @@
 //   now, and in the sealed 1.18.3 folder). Development standards:
 //   STYLE_GUIDE.md.
 //
-// Version 1.19.1 (stage 2 of the style pass): clang-format (Google, 80 columns)
-// and Google names for globals (g_snake_case), constants and enumerators
-// (kName). Machine code is meant to be the same as 1.19; runtime text
-// says 1.19.1 (same length as 1.18.3, so no data moves). Inline assembly, the
-// byte-signature tables and the assembly macros are excluded from formatting
-// (clang-format off).
+// Version 1.19.2 (stage 3 of the style pass). 1.19: comments. 1.19.1:
+// clang-format (Google, 80 columns) and Google names for globals
+// (g_snake_case), constants and enumerators (kName). 1.19.2: local variables,
+// parameters and struct members in snake_case (names taken from the compiler's
+// own list of declarations in this file, so Windows and game structure fields
+// keep their names). Inline assembly, the byte-signature tables and the
+// assembly macros are excluded from formatting (clang-format off). Runtime text
+// says 1.19.2 (same length, so no data moves).
 // ===========================================================================================
 
 #include <windows.h>
@@ -345,7 +347,7 @@ struct RelTable {
   DWORD key[REL_SIZE];
   DWORD gen[REL_SIZE];
   BYTE flag[REL_SIZE];
-  DWORD curGen, count;
+  DWORD cur_gen, count;
   bool valid;
 };
 static RelTable g_rel_a, g_rel_b;
@@ -363,7 +365,7 @@ static BYTE RelLookup(DWORD k) {
   RelTable* t = g_rel;
   DWORD h = RelHash(k);
   for (;;) {
-    if (t->gen[h] != t->curGen) return 0;
+    if (t->gen[h] != t->cur_gen) return 0;
     if (t->key[h] == k) return t->flag[h];
     h = (h + 1) & (REL_SIZE - 1);
   }
@@ -374,8 +376,8 @@ static bool RelInsert(RelTable* t, DWORD k, BYTE f)  // true if new
 {
   DWORD h = RelHash(k);
   for (;;) {
-    if (t->gen[h] != t->curGen) {
-      t->gen[h] = t->curGen;
+    if (t->gen[h] != t->cur_gen) {
+      t->gen[h] = t->cur_gen;
       t->key[h] = k;
       t->flag[h] = f;
       t->count++;
@@ -413,7 +415,7 @@ static inline bool FiltMaybe(DWORD k) {
 // Starts building the next relevant set and filter (double-buffered; swapped in
 // by RebuildCache).
 static void RelStartBuild(void) {
-  g_rel_build->curGen++;
+  g_rel_build->cur_gen++;
   g_rel_build->count = 0;
   g_rel_build->valid = true;
   memset(g_filt_build, 0, sizeof(g_filt_a));
@@ -447,7 +449,7 @@ static BYTE TreeLookup(DWORD k) {
   RelTable* t = g_tree;
   DWORD h = RelHash(k);
   for (;;) {
-    if (t->gen[h] != t->curGen) return 0;
+    if (t->gen[h] != t->cur_gen) return 0;
     if (t->key[h] == k) return 1;
     h = (h + 1) & (REL_SIZE - 1);
   }
@@ -586,7 +588,7 @@ static void StackCheck(DWORD n, int sp, const char* why) {
     g_chain[k++] = p;
     x = p;
   }
-  bool chainOk = ok;
+  bool chain_ok = ok;
   if (ok && k != sp) ok = false;
   for (int j = 0; ok && j < sp; j++) {
     DWORD en = g_chain[k - 1 - j];
@@ -602,7 +604,7 @@ static void StackCheck(DWORD n, int sp, const char* why) {
           "STACK-MISMATCH (%s) frame %lu: node %08lX root %08lX real depth %d, "
           "parent chain %s, chain length %d\n",
           why, g_frame_no, n, g_cur_root, sp,
-          chainOk ? "reached the root" : "did NOT reach the root", k);
+          chain_ok ? "reached the root" : "did NOT reach the root", k);
     }
   }
 }
@@ -672,7 +674,7 @@ static void WalkLoop(int sp, bool dry) {
           if (g_pend_mode_frame != 1) TreeAdd(c);
           if (g_pseen_on) PseenVisit(c);
         }
-      }       // v1.7.3; v1.12
+      }  // v1.7.3; v1.12
     } else {  // all children done: this node's own work
       DWORD n = f->node;
       bool did = false;
@@ -1179,12 +1181,12 @@ static void __cdecl TopLevelVisit(DWORD node) {
       return;
     }
     bool same = g_dry_visits == g_live_visits && g_dry.size() == g_live.size();
-    size_t firstDiff = (size_t)-1;
+    size_t first_diff = (size_t)-1;
     if (same) {
       for (size_t i = 0; i < g_dry.size(); i++)
         if (g_dry[i] != g_live[i]) {
           same = false;
-          firstDiff = i;
+          first_diff = i;
           break;
         }
     }
@@ -1196,9 +1198,9 @@ static void __cdecl TopLevelVisit(DWORD node) {
             "frame %lu root %08lX: visits new=%ld orig=%ld, active new=%u "
             "orig=%u, first difference at #%d (new %08lX, orig %08lX)\n",
             g_frame_no, node, g_dry_visits, g_live_visits,
-            (unsigned)g_dry.size(), (unsigned)g_live.size(), (int)firstDiff,
-            firstDiff != (size_t)-1 ? g_dry[firstDiff] : 0,
-            firstDiff != (size_t)-1 ? g_live[firstDiff] : 0);
+            (unsigned)g_dry.size(), (unsigned)g_live.size(), (int)first_diff,
+            first_diff != (size_t)-1 ? g_dry[first_diff] : 0,
+            first_diff != (size_t)-1 ? g_live[first_diff] : 0);
       }
     }
     g_active += (LONG)g_live.size();
@@ -1448,7 +1450,7 @@ static int g_voice = 1;
 static void DetectCpu(void) {
   int r[4];
   __cpuid(r, 0);
-  int maxLeaf = r[0];
+  int max_leaf = r[0];
   __cpuid(r, 1);
   g_has_sse = ((r[3] >> 25) & 1) != 0;
   g_has_sse2 = ((r[3] >> 26) & 1) != 0;
@@ -1458,7 +1460,7 @@ static void DetectCpu(void) {
   g_has_sse42 = ((r[2] >> 20) & 1) != 0;
   bool osxsave = ((r[2] >> 27) & 1) != 0;
   g_has_avx = ((r[2] >> 28) & 1) != 0;
-  if (maxLeaf >= 7) {
+  if (max_leaf >= 7) {
     __cpuidex(r, 7, 0);
     g_has_avx2 = ((r[1] >> 5) & 1) != 0;
     g_has_avx512_f = ((r[1] >> 16) & 1) != 0;
@@ -1624,7 +1626,7 @@ BeepThread(LPVOID p)  // fallback when speech is off or unavailable
 // Speaks a short status line on the speech thread (never blocks the game), or
 // beeps if speech is off or unavailable. The text is cut to fit the speech
 // buffer (see the 1.18.1 crash).
-static void Announce(const char* text, int beepKind) {
+static void Announce(const char* text, int beep_kind) {
   if (g_voice && g_speech_event && g_speech_state >= 0) {
     EnterCriticalSection(&g_speech_cs);
     // v1.18.1 fix: 1.18.1's first build crashed at injection (c0000409, invalid
@@ -1641,7 +1643,7 @@ static void Announce(const char* text, int beepKind) {
     SetEvent(g_speech_event);
   } else {
     HANDLE h =
-        CreateThread(NULL, 0, BeepThread, (LPVOID)(INT_PTR)beepKind, 0, NULL);
+        CreateThread(NULL, 0, BeepThread, (LPVOID)(INT_PTR)beep_kind, 0, NULL);
     if (h) CloseHandle(h);
   }
 }
@@ -1718,8 +1720,9 @@ static void __cdecl ChgCheck(int i, DWORD* r);
     __asm jmp  dword ptr [g_chg_tramp + 4*IDX] } }
 // clang-format on
 CHG_STUB(2)
-CHG_STUB(3) CHG_STUB(4) CHG_STUB(5) CHG_STUB(6) CHG_STUB(7) CHG_STUB(8)
-    CHG_STUB(9) CHG_STUB(10) CHG_STUB(11) CHG_STUB(12) CHG_STUB(13) CHG_STUB(14)
+CHG_STUB(3)
+CHG_STUB(4) CHG_STUB(5) CHG_STUB(6) CHG_STUB(7) CHG_STUB(8) CHG_STUB(9)
+    CHG_STUB(10) CHG_STUB(11) CHG_STUB(12) CHG_STUB(13) CHG_STUB(14)
         CHG_STUB(15) CHG_STUB(16)
 
     // HOOK CONTRACT  0x47D250 (per-object root-list sort, cdecl, one argument =
@@ -1775,17 +1778,17 @@ static bool g_chg_ok;  // all 17 hooked (all-or-nothing)
 // by the last walk) or not, and a few samples followed up after the next walk.
 static ULONGLONG g_start_in_tree, g_start_off_tree;
 struct StartSampleRec {
-  DWORD node, hook, caller, frame, inTree;
+  DWORD node, hook, caller, frame, in_tree;
 };
 static StartSampleRec g_ss[8];
 static int g_ss_n, g_ss_logged;
 // Records a few animation starts on non-cached nodes (and whether they were in
 // the tree) for the follow-up check after the next walk (diagnostics, 1.7.3).
 static void StartSample(DWORD node, int hook, DWORD caller) {
-  bool inTree = g_pend_mode_frame != 1 && g_tree_valid &&
-                TreeLookup(node);  // v1.12: not known in PendMode 1
+  bool in_tree = g_pend_mode_frame != 1 && g_tree_valid &&
+                 TreeLookup(node);  // v1.12: not known in PendMode 1
   if (g_pend_mode_frame != 1) {
-    if (inTree)
+    if (in_tree)
       g_start_in_tree++;
     else
       g_start_off_tree++;
@@ -1796,7 +1799,7 @@ static void StartSample(DWORD node, int hook, DWORD caller) {
     s.hook = hook;
     s.caller = caller;
     s.frame = g_frame_no;
-    s.inTree = inTree;
+    s.in_tree = in_tree;
   }
 }
 
@@ -1820,7 +1823,7 @@ static void PendAdd(DWORD n) {
   PendChain(n);
 }
 static void PendChain(DWORD n) {
-  if (!g_pend.curGen) g_pend.curGen = 1;
+  if (!g_pend.cur_gen) g_pend.cur_gen = 1;
   for (int d = 0; n && d < MAX_DEPTH; d++) {
     if (!RelInsert(&g_pend, n, 1)) break;
     n = RD(n + 0x18);
@@ -1832,10 +1835,10 @@ static void PendChain(DWORD n) {
 // cache rebuilds).
 static BYTE PendLookup(DWORD k) {
   if (g_pend_all) return 1;
-  if (!g_pend.curGen) return 0;
+  if (!g_pend.cur_gen) return 0;
   DWORD h = RelHash(k);
   for (;;) {
-    if (g_pend.gen[h] != g_pend.curGen) return 0;
+    if (g_pend.gen[h] != g_pend.cur_gen) return 0;
     if (g_pend.key[h] == k) return 1;
     h = (h + 1) & (REL_SIZE - 1);
   }
@@ -1847,7 +1850,7 @@ static BYTE TreeBuildLookup(DWORD k) {
   if (!t->valid) return 1;  // unknown: keep everything
   DWORD h = RelHash(k);
   for (;;) {
-    if (t->gen[h] != t->curGen) return 0;
+    if (t->gen[h] != t->cur_gen) return 0;
     if (t->key[h] == k) return 1;
     h = (h + 1) & (REL_SIZE - 1);
   }
@@ -1867,12 +1870,12 @@ static void PendPrune(void) {
     else {
       keep = !TreeBuildLookup(n);  // 1.7.5 rule (modes 0, 2)
       if (g_pend_mode_frame == 2) {
-        bool newKeep = !PseenWasSeen(n);
-        if (keep && !newKeep) {
+        bool new_keep = !PseenWasSeen(n);
+        if (keep && !new_keep) {
           g_pend_unsafe_win++;
           g_tot_pend_unsafe++;
         }
-        if (!keep && newKeep) {
+        if (!keep && new_keep) {
           g_pend_extra_win++;
           g_tot_pend_extra++;
         }
@@ -1886,7 +1889,7 @@ static void PendPrune(void) {
     }
   }
   g_pend_list.resize(w);
-  g_pend.curGen++;
+  g_pend.cur_gen++;
   g_pend.count = 0;
   for (size_t i = 0; i < w; i++) PendChain(g_pend_list[i]);
 }
@@ -2304,7 +2307,7 @@ static volatile LONG g_dbg_armed, g_dbg_arms;  // currently armed / times armed
 static ULONGLONG g_dbg_armed_at;
 static PVOID g_veh;
 struct WriteHit {
-  DWORD eip, esp0, esp1, esp2, ebpRet, which, frame, inWalk;
+  DWORD eip, esp0, esp1, esp2, ebp_ret, which, frame, in_walk;
 };
 #define MAX_HITS 256
 static WriteHit g_hits[MAX_HITS];
@@ -2329,14 +2332,14 @@ static LONG CALLBACK WriterVeh(PEXCEPTION_POINTERS ep) {
                 ->ExceptionAddress;  // instruction after the write
     h.which = which;
     h.frame = g_frame_no;
-    h.inWalk = (DWORD)g_in_walk;
-    h.esp0 = h.esp1 = h.esp2 = h.ebpRet = 0;
+    h.in_walk = (DWORD)g_in_walk;
+    h.esp0 = h.esp1 = h.esp2 = h.ebp_ret = 0;
     __try {
       const DWORD* sp = (const DWORD*)c->Esp;
       h.esp0 = sp[0];
       h.esp1 = sp[1];
       h.esp2 = sp[2];
-      if (c->Ebp) h.ebpRet = ((const DWORD*)c->Ebp)[1];
+      if (c->Ebp) h.ebp_ret = ((const DWORD*)c->Ebp)[1];
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
     g_hit_count = k + 1;
@@ -2417,7 +2420,7 @@ static void FlushHits(ULONGLONG now)  // main thread, outside the handler
     Log(g_cache_log,
         "WRITE-HIT frame %lu: after-eip %08lX watch %lu in-walk %lu  stack "
         "%08lX %08lX %08lX  [ebp+4] %08lX\n",
-        h.frame, h.eip, h.which, h.inWalk, h.esp0, h.esp1, h.esp2, h.ebpRet);
+        h.frame, h.eip, h.which, h.in_walk, h.esp0, h.esp1, h.esp2, h.ebp_ret);
   }
   if (g_dbg_armed &&
       (now - g_dbg_armed_at > 120000 ||
@@ -2444,7 +2447,7 @@ static void FollowStartSamples(void)  // v1.7.3: right after the walk
         "%s; after next walk: did work %s, link %08lX flags %08lX parent %08lX "
         "owner %08lX\n",
         s.frame, kChgHooks[s.hook].name, s.node, s.caller,
-        s.inTree ? "yes" : "no", active ? "yes" : "no", RD(s.node + 0x258),
+        s.in_tree ? "yes" : "no", active ? "yes" : "no", RD(s.node + 0x258),
         RD(s.node + 0x1F4), RD(s.node + 0x18), RD(s.node + 0x1C));
   }
   g_ss_n = 0;
@@ -2483,20 +2486,20 @@ static inline bool AfterCall(
 static volatile LONG g_prof_samples, g_prof_walk, g_prof_fails;
 // Profiler table insert: counts one sample for address k (all samples, and
 // those inside the walk).
-static void ProfAdd(ProfTab& t, DWORD k, bool inWalk) {
+static void ProfAdd(ProfTab& t, DWORD k, bool in_walk) {
   if (!k) return;
   DWORD h = ((k >> 2) * 2654435761u) >> (32 - PROF_BITS);
   for (DWORD probes = 0; probes < PROF_SIZE; probes++) {
     if (t.key[h] == k) {
       t.all[h]++;
-      if (inWalk) t.walk[h]++;
+      if (in_walk) t.walk[h]++;
       return;
     }
     if (t.key[h] == 0) {
       if (t.used > PROF_SIZE * 3 / 4) return;  // full: drop (rare addresses)
       t.key[h] = k;
       t.all[h] = 1;
-      t.walk[h] = inWalk ? 1 : 0;
+      t.walk[h] = in_walk ? 1 : 0;
       t.used++;
       return;
     }
@@ -2526,11 +2529,11 @@ static void ProfDump(const char* name, ProfTab& t, double secs) {
 // a guide; timers are the measure.
 static DWORD WINAPI ProfThread(LPVOID) {
   timeBeginPeriod(1);
-  ULONGLONG lastDump = GetTickCount64();
+  ULONGLONG last_dump = GetTickCount64();
   for (;;) {
     Sleep(1);
     if (!g_main_thread) continue;
-    bool inWalk = g_in_walk != 0;
+    bool in_walk = g_in_walk != 0;
     DWORD eip = 0, r1 = 0, r2 = 0, xc = 0;
     if (SuspendThread(g_main_thread) == (DWORD)-1) {
       g_prof_fails++;
@@ -2566,24 +2569,24 @@ static DWORD WINAPI ProfThread(LPVOID) {
         }
       }
     }
-    inWalk = inWalk && g_in_walk != 0;
+    in_walk = in_walk && g_in_walk != 0;
     ResumeThread(g_main_thread);
     if (!eip) {
       g_prof_fails++;
       continue;
     }
     g_prof_samples++;
-    if (inWalk) g_prof_walk++;
-    ProfAdd(g_p_eip, eip, inWalk);
-    ProfAdd(g_p_ret1, r1, inWalk);
-    ProfAdd(g_p_ret2, r2, inWalk);
-    if (xc) ProfAdd(g_p_xcall, xc, inWalk);
+    if (in_walk) g_prof_walk++;
+    ProfAdd(g_p_eip, eip, in_walk);
+    ProfAdd(g_p_ret1, r1, in_walk);
+    ProfAdd(g_p_ret2, r2, in_walk);
+    if (xc) ProfAdd(g_p_xcall, xc, in_walk);
     ULONGLONG now = GetTickCount64();
-    if (now - lastDump >= (ULONGLONG)g_prof_every * 1000 && g_prof_log) {
-      double from = lastDump > g_start_tick
-                        ? (lastDump - g_start_tick) / 1000.0
+    if (now - last_dump >= (ULONGLONG)g_prof_every * 1000 && g_prof_log) {
+      double from = last_dump > g_start_tick
+                        ? (last_dump - g_start_tick) / 1000.0
                         : 0.0;  // v1.11.1; v1.11.2: no underflow
-      lastDump = now;
+      last_dump = now;
       double secs = (now - g_start_tick) / 1000.0;
       fprintf(g_prof_log,
               "# window %.1f-%.1f s: samples %ld, in walk %ld, failed %ld, "
@@ -2594,9 +2597,9 @@ static DWORD WINAPI ProfThread(LPVOID) {
       ProfDump("ret1", g_p_ret1, secs);
       ProfDump("ret2", g_p_ret2, secs);
       ProfDump("xcall", g_p_xcall, secs);
-      static bool modsLogged;
-      if (!modsLogged) {
-        modsLogged = true;
+      static bool mods_logged;
+      if (!mods_logged) {
+        mods_logged = true;
         LogModules(g_prof_log);
       }
       memset(&g_p_eip, 0, sizeof(g_p_eip));
@@ -2650,7 +2653,7 @@ static long SimulateCached(void) {
 // with the current cache and with what a cached walk would have done; counts
 // covered / uncovered frames, logs details, rebuilds the cache from this walk,
 // and arms the writer trace on a problem.
-static void CensusCheck(DWORD dirtyMask, DWORD calledMask, bool safety) {
+static void CensusCheck(DWORD dirty_mask, DWORD called_mask, bool safety) {
   FollowStartSamples();
   g_cen_frames++;
   g_tot_frames++;
@@ -2660,8 +2663,8 @@ static void CensusCheck(DWORD dirtyMask, DWORD calledMask, bool safety) {
     g_cen_skipped++;
     return;
   }
-  if (!g_cache_valid || dirtyMask) {  // full walk frame: rebuild from it
-    if (dirtyMask == SHADOW_BIT &&
+  if (!g_cache_valid || dirty_mask) {  // full walk frame: rebuild from it
+    if (dirty_mask == SHADOW_BIT &&
         g_cache_valid) {  // v1.10: creations were the only reason: would the
                           // cache have been right?
       long si = SimulateCached();
@@ -2686,7 +2689,7 @@ static void CensusCheck(DWORD dirtyMask, DWORD calledMask, bool safety) {
       }
     }
     for (int k = 0; k < NUM_CHG; k++)
-      if (dirtyMask & (1u << k)) g_chg_dirty_frames[k]++;
+      if (dirty_mask & (1u << k)) g_chg_dirty_frames[k]++;
     g_cen_rebuilds++;
     g_tot_rebuilds++;
     RebuildCache();
@@ -2741,7 +2744,7 @@ static void CensusCheck(DWORD dirtyMask, DWORD calledMask, bool safety) {
         break;
       }
     char names[400];
-    HookNames(calledMask, names, sizeof(names));
+    HookNames(called_mask, names, sizeof(names));
     Log(g_cache_log,
         "UNCOVERED frame %lu%s: did-work #%ld of %u not covered by cache (%u): "
         "node %08lX link %08lX flags %08lX parent %08lX owner %08lX, in cache "
@@ -2834,9 +2837,9 @@ static long LiveNodeCount(void) {
 // CPU, core class)
 #define ADDR_PRESENT 0x004DA500
 static const BYTE kSigPresent[10] = {
-    0xA1, 0x34, 0x4C, 0x60, 0x00, 0x8B,
-    0x48, 0x18, 0x8B, 0x01};  // mov eax,[604C34] / mov ecx,[eax+18] / mov
-                              // eax,[ecx]
+    0xA1, 0x34, 0x4C, 0x60, 0x00,
+    0x8B, 0x48, 0x18, 0x8B, 0x01};  // mov eax,[604C34] / mov ecx,[eax+18] / mov
+                                    // eax,[ecx]
 typedef void(__cdecl* PresentFn)(void);
 static int g_frame_timing = 1;  // ini FrameTiming
 static bool g_pres_ok;          // hook installed
@@ -3438,9 +3441,9 @@ static DWORD __cdecl SkipFrom(DWORD outer, DWORD cur) {
       return base[k].obj;
     }
     DWORD hdr = g_sk_tab + list * 0xC,
-          endMarker = hdr + 4;  // end of the copy's list
+          end_marker = hdr + 4;  // end of the copy's list
     if (!size || RD(hdr + 8) != g_sk_tail[list] ||
-        RD(base[size - 1].obj) != endMarker) {
+        RD(base[size - 1].obj) != end_marker) {
       g_sk_fall_tail_win++;
       g_sk_fallback_win++;
       return SkipFromLive(outer, cur);
@@ -3448,7 +3451,7 @@ static DWORD __cdecl SkipFrom(DWORD outer, DWORD cur) {
     g_sk_trust_win += size - j;
     g_sk_skipped_win += size - j;
     g_sk_end_win++;
-    return endMarker;
+    return end_marker;
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     result = cur;
     g_sk_outer_obj = 0;
@@ -3541,13 +3544,13 @@ static bool IdxFindPos(DWORD o, DWORD* list, DWORD* j);
 // Writes one ORDER detail line (order shadow, 1.16): the expected and actual
 // position of the inner object, its neighbours and the list header now and at
 // copy time. Per-kind line limits.
-static void OcLog(const char* kind, DWORD list, DWORD expIdx, DWORD gotIdx,
+static void OcLog(const char* kind, DWORD list, DWORD exp_idx, DWORD got_idx,
                   DWORD size, DWORD outer, DWORD inner) {
-  static DWORD tailLines;  // v1.16.2: per-kind limits
+  static DWORD tail_lines;  // v1.16.2: per-kind limits
   if (!g_col_log) return;
   if (kind[0] == 'N' && kind[4] == 'A') {
-    if (tailLines >= 20) return;
-    tailLines++;
+    if (tail_lines >= 20) return;
+    tail_lines++;
   }  // "NEW-AT-TAIL"
   else {
     if (g_oc_details >= 150) return;
@@ -3577,7 +3580,7 @@ static void OcLog(const char* kind, DWORD list, DWORD expIdx, DWORD gotIdx,
     ln = 99;
     jn = 0;
   }
-  DWORD endMarker = list < 32 && g_col_tab ? g_col_tab + list * 0xC + 4 : 0;
+  DWORD end_marker = list < 32 && g_col_tab ? g_col_tab + list * 0xC + 4 : 0;
   fprintf(
       g_col_log,
       "ORDER %s frame %lu pair %lu list %lu expected %lu got %ld size %lu | "
@@ -3585,10 +3588,10 @@ static void OcLog(const char* kind, DWORD list, DWORD expIdx, DWORD gotIdx,
       " | inner.prev %08lX (list %lu idx %lu)%s inner.next %08lX (list %lu idx "
       "%lu)%s"
       " | header now head %08lX tail %08lX, at copy head %08lX tail %08lX\n",
-      kind, g_frame_no, g_oc_pair_no, list, expIdx, (long)gotIdx, size, outer,
+      kind, g_frame_no, g_oc_pair_no, list, exp_idx, (long)got_idx, size, outer,
       lo, jo, inner, prv, lp, jp,
       (list < 32 && prv == g_col_tab + list * 0xC) ? " (=header)" : "", nxt, ln,
-      jn, nxt == endMarker ? " (=end)" : "", head, tail,
+      jn, nxt == end_marker ? " (=end)" : "", head, tail,
       list < 32 ? g_copy_head[list] : 0, list < 32 ? g_copy_tail[list] : 0);
   fflush(g_col_log);
 }
@@ -3601,10 +3604,10 @@ static void OrderCheck(DWORD outer, DWORD inner) {
   DWORD li = 0, ji = 0, lo = 0, jo = 0;
   bool known = IdxFindPos(inner, &li, &ji);
   bool oknown = IdxFindPos(outer, &lo, &jo);
-  bool newLoop =
+  bool new_loop =
       !g_oc_valid || outer != g_oc_outer || (known && li != g_oc_list);
-  DWORD expList, expIdx;
-  if (newLoop) {
+  DWORD exp_list, exp_idx;
+  if (new_loop) {
     g_oc_loops_win++;
     if (!known) {
       g_oc_new_mid_win++;
@@ -3614,12 +3617,12 @@ static void OrderCheck(DWORD outer, DWORD inner) {
       g_oc_outer = outer;
       return;
     }
-    expList = li;
-    expIdx = (oknown && lo == li) ? jo + 1 : 0;
-    if (ji != expIdx) {
+    exp_list = li;
+    exp_idx = (oknown && lo == li) ? jo + 1 : 0;
+    if (ji != exp_idx) {
       g_oc_start_miss_win++;
       g_tot_oc_mismatch++;
-      OcLog("LOOP-START", li, expIdx, ji, (DWORD)g_arr[li].size(), outer,
+      OcLog("LOOP-START", li, exp_idx, ji, (DWORD)g_arr[li].size(), outer,
             inner);
     } else
       g_oc_match_win++;
@@ -3629,34 +3632,34 @@ static void OrderCheck(DWORD outer, DWORD inner) {
     g_oc_valid = true;
     return;
   }
-  expList = g_oc_list;
-  expIdx = g_oc_next;
-  DWORD size = expList < 32 ? (DWORD)g_arr[expList].size() : 0;
+  exp_list = g_oc_list;
+  exp_idx = g_oc_next;
+  DWORD size = exp_list < 32 ? (DWORD)g_arr[exp_list].size() : 0;
   if (!known) {
-    if (expIdx >= size) {
+    if (exp_idx >= size) {
       g_oc_new_tail_win++;
-      OcLog("NEW-AT-TAIL", expList, expIdx, 0xFFFFFFFF, size, outer, inner);
+      OcLog("NEW-AT-TAIL", exp_list, exp_idx, 0xFFFFFFFF, size, outer, inner);
     } else {
       g_oc_new_mid_win++;
-      OcLog("NEW-IN-MIDDLE", expList, expIdx, 0xFFFFFFFF, size, outer, inner);
+      OcLog("NEW-IN-MIDDLE", exp_list, exp_idx, 0xFFFFFFFF, size, outer, inner);
     }
     g_tot_oc_mismatch++;
     return;  // expected position unchanged
   }
-  if (li != expList) {
+  if (li != exp_list) {
     g_oc_other_win++;
     g_tot_oc_mismatch++;
-    OcLog("OTHER-LIST", expList, expIdx, ji, size, outer, inner);
-  } else if (ji == expIdx)
+    OcLog("OTHER-LIST", exp_list, exp_idx, ji, size, outer, inner);
+  } else if (ji == exp_idx)
     g_oc_match_win++;
-  else if (ji > expIdx) {
+  else if (ji > exp_idx) {
     g_oc_ahead_win++;
     g_tot_oc_mismatch++;
-    OcLog("SKIPPED-COPY-OBJECTS", li, expIdx, ji, size, outer, inner);
+    OcLog("SKIPPED-COPY-OBJECTS", li, exp_idx, ji, size, outer, inner);
   } else {
     g_oc_behind_win++;
     g_tot_oc_mismatch++;
-    OcLog("BACKWARDS", li, expIdx, ji, size, outer, inner);
+    OcLog("BACKWARDS", li, exp_idx, ji, size, outer, inner);
   }
   g_oc_outer = outer;
   g_oc_list = li;
@@ -3883,7 +3886,7 @@ static void ShotTypeAdd(WORD t, WORD s) {
 // merges with the previous pass: new addresses = shots fired, missing ones =
 // shots ended (with lifetime). Also tracks battles (list 0 non-empty until
 // empty for 5 s). Times itself.
-static void ShotPass(DWORD obj, double nowMs) {
+static void ShotPass(DWORD obj, double now_ms) {
   unsigned __int64 t0 = __rdtsc();
   DWORD n = ShotWalk(obj);
   if (n || g_sh_prev_n) {
@@ -3902,13 +3905,13 @@ static void ShotPass(DWORD obj, double nowMs) {
     DWORD i = 0, j = 0;
     while (i < n || j < g_sh_prev_n) {
       if (j >= g_sh_prev_n || (i < n && a2[i] < g_sh_prev[j])) {  // new
-        g_sh_cur_birth[i] = nowMs;
+        g_sh_cur_birth[i] = now_ms;
         g_sh_new_s++;
         g_sh_b_new++;
         ShotTypeAdd(t2[i], s2[i]);
         i++;
       } else if (i >= n || g_sh_prev[j] < a2[i]) {  // gone
-        double life = nowMs - g_sh_birth[j];
+        double life = now_ms - g_sh_birth[j];
         g_sh_gone_s++;
         g_sh_b_gone++;
         g_sh_life_sum_s += life;
@@ -3933,9 +3936,9 @@ static void ShotPass(DWORD obj, double nowMs) {
     if (!g_sh_in_battle) {
       g_sh_in_battle = true;
       g_sh_battle_no++;
-      g_sh_battle_start = nowMs;
+      g_sh_battle_start = now_ms;
     }
-    g_sh_last_non_empty = nowMs;
+    g_sh_last_non_empty = now_ms;
   }
   g_sh_passes_s++;
   g_sh_ticks_s += __rdtsc() - t0;
@@ -3947,9 +3950,9 @@ static void ShotTick(ULONGLONG now)  // main thread, from FlushWindow
          t = (now - g_start_tick) / 1000.0;
   g_sh_last_log = now;
   if (g_sh_max_s || g_sh_new_s || g_sh_gone_s) {
-    double costMs = g_tsc_per_ms > 0 ? (double)g_sh_ticks_s / g_tsc_per_ms /
-                                           (g_sh_passes_s ? g_sh_passes_s : 1)
-                                     : 0;
+    double cost_ms = g_tsc_per_ms > 0 ? (double)g_sh_ticks_s / g_tsc_per_ms /
+                                            (g_sh_passes_s ? g_sh_passes_s : 1)
+                                      : 0;
     char types[400];
     size_t L = 0;
     types[0] = 0;
@@ -3960,7 +3963,7 @@ static void ShotTick(ULONGLONG now)  // main thread, from FlushWindow
     fprintf(g_shot_log, "%.1f,%lu,%.1f,%.1f,%.0f,%.0f,%.4f,%s\n", t, g_sh_max_s,
             g_sh_new_s / secs, g_sh_gone_s / secs,
             g_sh_life_ns ? g_sh_life_sum_s / g_sh_life_ns : 0.0,
-            g_sh_life_max_s, costMs, types);
+            g_sh_life_max_s, cost_ms, types);
   }
   if (g_sh_in_battle && g_sh_prev_n == 0 &&
       (double)(now - g_start_tick) - g_sh_last_non_empty >= 5000.0) {
@@ -4087,7 +4090,7 @@ static int PrepareD3DXCounters(
   if (!exe || !dx) return 0;
   PIMAGE_NT_HEADERS ntx =
       (PIMAGE_NT_HEADERS)(dx + ((PIMAGE_DOS_HEADER)dx)->e_lfanew);
-  DWORD dxEnd = (DWORD)dx + ntx->OptionalHeader.SizeOfImage;
+  DWORD dx_end = (DWORD)dx + ntx->OptionalHeader.SizeOfImage;
   PIMAGE_NT_HEADERS nt =
       (PIMAGE_NT_HEADERS)(exe + ((PIMAGE_DOS_HEADER)exe)->e_lfanew);
   IMAGE_DATA_DIRECTORY dir =
@@ -4105,7 +4108,7 @@ static int PrepareD3DXCounters(
     DWORD* iat = (DWORD*)(exe + d->FirstThunk);
     for (int i = 0; names[i].u1.AddressOfData && g_dx_n < 32; i++) {
       DWORD cur = iat[i];
-      if (cur < (DWORD)dx || cur >= dxEnd)
+      if (cur < (DWORD)dx || cur >= dx_end)
         continue;  // not pointing into d3dx9_37: leave it
       DxImp& m = g_dx[g_dx_n];
       if (names[i].u1.Ordinal & IMAGE_ORDINAL_FLAG32)
@@ -4178,10 +4181,10 @@ static void ColLogTick(ULONGLONG now)  // main thread, from FlushWindow
 }
 
 // v1.18: export tables of a few DLLs (to name profile addresses)
-static void DumpExports(FILE* f, const char* modName) {
-  HMODULE h = GetModuleHandleA(modName);
+static void DumpExports(FILE* f, const char* mod_name) {
+  HMODULE h = GetModuleHandleA(mod_name);
   if (!h || !f) {
-    if (f) fprintf(f, "# %s: not loaded\n", modName);
+    if (f) fprintf(f, "# %s: not loaded\n", mod_name);
     return;
   }
   __try {
@@ -4191,7 +4194,7 @@ static void DumpExports(FILE* f, const char* modName) {
     IMAGE_DATA_DIRECTORY dir =
         nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
     if (!dir.VirtualAddress) {
-      fprintf(f, "# %s: no exports\n", modName);
+      fprintf(f, "# %s: no exports\n", mod_name);
       return;
     }
     PIMAGE_EXPORT_DIRECTORY ed =
@@ -4200,17 +4203,17 @@ static void DumpExports(FILE* f, const char* modName) {
     DWORD* names = (DWORD*)(b + ed->AddressOfNames);
     WORD* ords = (WORD*)(b + ed->AddressOfNameOrdinals);
     fprintf(f, "# %s base %08lX size %08lX: %lu functions, %lu names\n",
-            modName, (DWORD)b, nt->OptionalHeader.SizeOfImage,
+            mod_name, (DWORD)b, nt->OptionalHeader.SizeOfImage,
             ed->NumberOfFunctions, ed->NumberOfNames);
     for (DWORD i = 0; i < ed->NumberOfNames; i++) {
       DWORD rva = funcs[ords[i]];
       if (rva >= dir.VirtualAddress && rva < dir.VirtualAddress + dir.Size)
         continue;  // forwarder
-      fprintf(f, "%s,%08lX,%s\n", modName, (DWORD)b + rva,
+      fprintf(f, "%s,%08lX,%s\n", mod_name, (DWORD)b + rva,
               (const char*)(b + names[i]));
     }
   } __except (EXCEPTION_EXECUTE_HANDLER) {
-    fprintf(f, "# %s: read failed\n", modName);
+    fprintf(f, "# %s: read failed\n", mod_name);
   }
 }
 static void PathNextToDll(char* out, size_t n, const char* name);
@@ -4301,18 +4304,19 @@ static void ReadCoreClasses(char* desc, size_t n) {
     strncpy_s(desc, n, "unavailable", _TRUNCATE);
     return;
   }
-  BYTE minC = 255, maxC = 0;
+  BYTE min_c = 255, max_c = 0;
   int cores = 0;
   for (DWORD off = 0; off < len;) {
     PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX e =
         (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)&buf[off];
     if (!e->Size) break;
     if (e->Relationship == RelationProcessorCore) {
-      BYTE cls = ((BYTE*)&e->Processor)[1];  // PROCESSOR_RELATIONSHIP.EfficiencyClass
-                                             // (byte 1)
+      BYTE cls =
+          ((BYTE*)&e->Processor)[1];  // PROCESSOR_RELATIONSHIP.EfficiencyClass
+                                      // (byte 1)
       cores++;
-      if (cls < minC) minC = cls;
-      if (cls > maxC) maxC = cls;
+      if (cls < min_c) min_c = cls;
+      if (cls > max_c) max_c = cls;
       for (WORD g = 0; g < e->Processor.GroupCount; g++) {
         if (e->Processor.GroupMask[g].Group != 0) continue;
         KAFFINITY m = e->Processor.GroupMask[g].Mask;
@@ -4322,8 +4326,8 @@ static void ReadCoreClasses(char* desc, size_t n) {
     }
     off += e->Size;
   }
-  g_cpu_class_max = maxC;
-  g_hybrid = cores > 0 && minC != maxC;
+  g_cpu_class_max = max_c;
+  g_hybrid = cores > 0 && min_c != max_c;
   char list[200];
   size_t L = 0;
   list[0] = 0;
@@ -4357,30 +4361,30 @@ static void FlushWindow(ULONGLONG now) {
     FrameTimingBase();
     return;
   }
-  double ftWin = -1, ftCyc = -1, ftThr = -1, ftProc = -1;
+  double ft_win = -1, ft_cyc = -1, ft_thr = -1, ft_proc = -1;
   if (g_frame_timing && g_cpu_base) {
     LARGE_INTEGER q;
     QueryPerformanceCounter(&q);
     ULONG64 cyc;
     ULONGLONG thr, prc;
     CpuNow(&cyc, &thr, &prc);
-    ftWin = (double)(q.QuadPart - g_win_qpc.QuadPart) * 1000.0 /
-            (double)g_qpf.QuadPart;
-    ftCyc = g_tsc_per_ms > 0 && cyc
-                ? (double)(cyc - g_win_cycles) / g_tsc_per_ms
-                : -1;
-    ftThr = thr ? (double)(thr - g_win_thread100ns) / 10000.0 : -1;
-    ftProc = prc ? (double)(prc - g_win_proc100ns) / 10000.0 : -1;
+    ft_win = (double)(q.QuadPart - g_win_qpc.QuadPart) * 1000.0 /
+             (double)g_qpf.QuadPart;
+    ft_cyc = g_tsc_per_ms > 0 && cyc
+                 ? (double)(cyc - g_win_cycles) / g_tsc_per_ms
+                 : -1;
+    ft_thr = thr ? (double)(thr - g_win_thread100ns) / 10000.0 : -1;
+    ft_proc = prc ? (double)(prc - g_win_proc100ns) / 10000.0 : -1;
   }
   double secs = (now - g_start_tick) / 1000.0;
-  double selfMs =
+  double self_ms =
       g_tsc_per_ms > 0 ? (double)g_self_ticks_sum / g_tsc_per_ms / g_frames : 0;
-  ULONG chgTotal = 0;
-  ULONGLONG relTot = 0, irrTot = 0;  // v1.6/v1.7
+  ULONG chg_total = 0;
+  ULONGLONG rel_tot = 0, irr_tot = 0;  // v1.6/v1.7
   for (int i = 0; i < NUM_CHG; i++) {
-    chgTotal += g_chg_calls[i];
-    relTot += g_chg_relevant[i];
-    irrTot += g_chg_irrelevant[i];
+    chg_total += g_chg_calls[i];
+    rel_tot += g_chg_relevant[i];
+    irr_tot += g_chg_irrelevant[i];
   }
   Log(g_log,
       "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f,%s,%d,%.0f,%"
@@ -4398,8 +4402,8 @@ static void FlushWindow(ULONGLONG now) {
       "%lu,%lu,%lu,%lu,%lu\n",
       secs, kModeNames[g_frame_mode], g_frames, g_ms_sum / g_frames, g_ms_max,
       (double)g_visits_sum / g_frames, (double)g_active_sum / g_frames,
-      g_cmp_frames, g_cmp_mismatch_frames, g_cmp_skipped, g_fallbacks, selfMs,
-      g_frame_mode == kModeReplacement ? g_ms_sum / g_frames - selfMs : 0.0,
+      g_cmp_frames, g_cmp_mismatch_frames, g_cmp_skipped, g_fallbacks, self_ms,
+      g_frame_mode == kModeReplacement ? g_ms_sum / g_frames - self_ms : 0.0,
       kMathNames[g_math_active], (int)g_math_compare_active,
       g_slerp_frames ? (double)g_slerp_sum / g_slerp_frames : 0.0, g_mc_calls,
       g_mc_diff_values, g_mc_max_diff, g_mc_over1, (int)(g_census && g_chg_ok),
@@ -4407,8 +4411,8 @@ static void FlushWindow(ULONGLONG now) {
       g_cen_skipped,
       g_cen_frames ? (double)g_cen_cache_sum / g_cen_frames : 0.0,
       g_cen_frames ? (double)g_cen_actual_sum / g_cen_frames : 0.0,
-      chgTotal - g_chg_window_base, relTot - g_rel_window_base,
-      irrTot - g_irr_window_base, g_cen_stack_checks, g_cen_stack_mismatches,
+      chg_total - g_chg_window_base, rel_tot - g_rel_window_base,
+      irr_tot - g_irr_window_base, g_cen_stack_checks, g_cen_stack_mismatches,
       g_proj_frames,
       (g_proj_frames && g_tsc_per_ms > 0)
           ? (double)g_proj_ticks / g_tsc_per_ms / g_proj_frames
@@ -4433,10 +4437,10 @@ static void FlushWindow(ULONGLONG now) {
       g_pres_ok && g_frame_timing ? 1 : 0, g_pres_win,
       g_frame_intervals ? g_frame_ms_sum / g_frame_intervals : 0.0,
       g_frame_ms_max, g_pres_win ? g_pres_ms_sum / g_pres_win : 0.0,
-      g_pres_ms_max, ftWin, ftCyc, ftThr, ftProc, g_ecore_win, (int)g_hybrid,
-      g_pres_other, g_pend_mode, g_pend_count_last, g_pend_pruned_win,
-      g_pend_unsafe_win, g_pend_extra_win, g_col_ok ? 1 : 0, g_col_calls_win,
-      g_col_calls_win ? g_col_ms_sum / g_col_calls_win : 0.0,
+      g_pres_ms_max, ft_win, ft_cyc, ft_thr, ft_proc, g_ecore_win,
+      (int)g_hybrid, g_pres_other, g_pend_mode, g_pend_count_last,
+      g_pend_pruned_win, g_pend_unsafe_win, g_pend_extra_win, g_col_ok ? 1 : 0,
+      g_col_calls_win, g_col_calls_win ? g_col_ms_sum / g_col_calls_win : 0.0,
       g_col_ms_max,  // v1.13 (v1.14: per normal call)
       g_sp_calls_win ? (double)g_sp_pairs_win / g_sp_calls_win
                      : 0.0,  // v1.14: pairs per shadow call
@@ -4495,9 +4499,9 @@ static void FlushWindow(ULONGLONG now) {
       g_safety_fails = 0;
   g_cf_ms_sum = g_full_ms_sum = 0;
   g_full_frames = 0;
-  g_chg_window_base = chgTotal;
-  g_rel_window_base = relTot;
-  g_irr_window_base = irrTot;
+  g_chg_window_base = chg_total;
+  g_rel_window_base = rel_tot;
+  g_irr_window_base = irr_tot;
   g_frames = 0;
   g_ms_sum = 0;
   g_ms_max = 0;
@@ -4674,14 +4678,14 @@ static DWORD WINAPI Hook_XInputGetState(DWORD idx, void* state) {
        : site == kXInputCalls[1] + 5 ? kXcS1
        : site == kXInputCalls[2] + 5 ? kXcS2
                                      : kXcSx]++;
-  bool cacheWouldAnswer = false;
+  bool cache_would_answer = false;
   if (idx < 4)
-    cacheWouldAnswer = g_xin_absent[idx] &&
-                       now - g_xin_last_ask[idx] < (ULONGLONG)g_xin_retry_ms;
+    cache_would_answer = g_xin_absent[idx] &&
+                         now - g_xin_last_ask[idx] < (ULONGLONG)g_xin_retry_ms;
   else
     g_xc[kXcBadidx]++;
   DWORD r;
-  if (cacheWouldAnswer && g_xin_mode == 2) {
+  if (cache_would_answer && g_xin_mode == 2) {
     g_xc[kXcCached]++;
     g_xc[kXcNc]++;
     r = ERROR_DEVICE_NOT_CONNECTED;
@@ -4709,7 +4713,7 @@ static DWORD WINAPI Hook_XInputGetState(DWORD idx, void* state) {
         if (memcmp(before, state, 16)) g_xc[kXcWrote]++;
       } __except (EXCEPTION_EXECUTE_HANDLER) {
       }
-    if (cacheWouldAnswer) {
+    if (cache_would_answer) {
       g_xc[kXcWould]++;  // SHADOW / OFF: the cache would have answered this one
       if (r != ERROR_DEVICE_NOT_CONNECTED)
         g_xc[kXcLate]++;  // ... and would have been wrong
@@ -4787,9 +4791,9 @@ static void PollHotkey(ULONGLONG now) {
                g_mode == kModeReplacement ? kModeOriginal : kModeReplacement);
   g_hotkey2_down = down2;
   if (g_xin_ok) {  // v1.18.1: controller check
-    static bool downInsPrev;
-    bool downIns = mods && (GetAsyncKeyState(VK_INSERT) & 0x8000);
-    if (downIns && !downInsPrev) {
+    static bool down_ins_prev;
+    bool down_ins = mods && (GetAsyncKeyState(VK_INSERT) & 0x8000);
+    if (down_ins && !down_ins_prev) {
       FlushWindow(now);
       XinFlush(now);
       g_xin_mode = g_xin_mode == 1 ? 2 : g_xin_mode == 2 ? 0 : 1;
@@ -4805,7 +4809,7 @@ static void PollHotkey(ULONGLONG now) {
                                  : "Controller: off",
                11);
     }
-    downInsPrev = downIns;
+    down_ins_prev = down_ins;
   }
   if (g_key_ok) {  // v1.9: key search
     static bool down6prev, down5prev;
@@ -4830,8 +4834,8 @@ static void PollHotkey(ULONGLONG now) {
     }
     down5prev = down5;
     static bool down4prev;  // v1.9.2: hint on/off inside Fast
-    bool downF4 = mods && (GetAsyncKeyState(VK_F4) & 0x8000);
-    if (downF4 && !down4prev) {
+    bool down_f4 = mods && (GetAsyncKeyState(VK_F4) & 0x8000);
+    if (down_f4 && !down4prev) {
       FlushWindow(now);
       g_partial_create = g_partial_create == 1   ? 2
                          : g_partial_create == 2 ? 0
@@ -4845,10 +4849,10 @@ static void PollHotkey(ULONGLONG now) {
                                        : "Create: off",
                11);
     }
-    down4prev = downF4;
+    down4prev = down_f4;
     static bool down1prev;  // v1.12: pending check mode
-    bool downF1 = mods && (GetAsyncKeyState(VK_F1) & 0x8000);
-    if (downF1 && !down1prev) {
+    bool down_f1 = mods && (GetAsyncKeyState(VK_F1) & 0x8000);
+    if (down_f1 && !down1prev) {
       FlushWindow(now);
       g_pend_mode = g_pend_mode == 1 ? 2 : g_pend_mode == 2 ? 0 : 1;
       Log(g_log, "# %.1f s: pending check %s\n", (now - g_start_tick) / 1000.0,
@@ -4860,10 +4864,10 @@ static void PollHotkey(ULONGLONG now) {
                                   : "Pending: old",
                11);
     }
-    down1prev = downF1;
+    down1prev = down_f1;
     static bool down12prev;  // v1.15: collision mode
-    bool downF12 = mods && (GetAsyncKeyState(VK_F12) & 0x8000);
-    if (downF12 && !down12prev && g_col_ok) {
+    bool down_f12 = mods && (GetAsyncKeyState(VK_F12) & 0x8000);
+    if (down_f12 && !down12prev && g_col_ok) {
       FlushWindow(now);
       g_col_mode = g_col_mode == 2 ? 1 : g_col_mode == 1 ? 0 : 2;
       Log(g_log, "# %.1f s: collision %s\n", (now - g_start_tick) / 1000.0,
@@ -4875,12 +4879,12 @@ static void PollHotkey(ULONGLONG now) {
                                  : "Collision: off",
                11);
     }
-    down12prev = downF12;
-    static ULONGLONG lastAB;  // v1.15.2: automatic on <-> off
+    down12prev = down_f12;
+    static ULONGLONG last_ab;  // v1.15.2: automatic on <-> off
     if (g_col_ab_secs > 0 && g_col_ok) {
-      if (!lastAB) lastAB = now;
-      if (now - lastAB >= (ULONGLONG)g_col_ab_secs * 1000) {
-        lastAB = now;
+      if (!last_ab) last_ab = now;
+      if (now - last_ab >= (ULONGLONG)g_col_ab_secs * 1000) {
+        last_ab = now;
         FlushWindow(now);
         g_col_mode = g_col_mode == 2 ? 0 : 2;
         Log(g_log, "# %.1f s: collision %s (automatic A/B)\n",
@@ -4892,8 +4896,8 @@ static void PollHotkey(ULONGLONG now) {
   if (g_loose_ok) {  // v1.9.8: loose list Skip <-> Walk (F2 was distance
                      // in 1.9.7)
     static bool down2prev;
-    bool downF2 = mods && (GetAsyncKeyState(VK_F2) & 0x8000);
-    if (downF2 && !down2prev) {
+    bool down_f2 = mods && (GetAsyncKeyState(VK_F2) & 0x8000);
+    if (down_f2 && !down2prev) {
       FlushWindow(now);
       g_loose_skip = g_loose_skip == 2   ? 1
                      : g_loose_skip == 1 ? 0
@@ -4908,12 +4912,12 @@ static void PollHotkey(ULONGLONG now) {
                                    : "Skip: off",
                11);
     }
-    down2prev = downF2;
+    down2prev = down_f2;
   }
   if (g_ms_ok) {  // v1.9.4: ms event loop
     static bool down3prev;
-    bool downF3 = mods && (GetAsyncKeyState(VK_F3) & 0x8000);
-    if (downF3 && !down3prev) {
+    bool down_f3 = mods && (GetAsyncKeyState(VK_F3) & 0x8000);
+    if (down_f3 && !down3prev) {
       FlushWindow(now);
       g_ms_fast = !g_ms_fast;
       Log(g_log, "# %.1f s: ms loop %s\n", (now - g_start_tick) / 1000.0,
@@ -4921,7 +4925,7 @@ static void PollHotkey(ULONGLONG now) {
       UpdateTitle();
       Announce(g_ms_fast ? "Loop: Fast" : "Loop: Original", 11);
     }
-    down3prev = downF3;
+    down3prev = down_f3;
   }
   if (!g_math_ok) return;
   bool down3 =
@@ -4959,7 +4963,7 @@ static void __cdecl Hook_Driver(void) {
     MathSpoken(math, sizeof(math));
     _snprintf_s(
         say, sizeof(say), _TRUNCATE,
-        "X 3 Perf 1 point 19 point 1 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s",
+        "X 3 Perf 1 point 19 point 2 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s",
         kWalkSpoken[g_mode], g_math_ok ? math : "Math: off",
         g_math_ok && g_math_compare_active ? " Compare on." : "",
         (g_census && g_chg_ok) ? " Cache compare on." : " Cache compare off.",
@@ -5014,9 +5018,9 @@ static void __cdecl Hook_Driver(void) {
   g_slerp_frames++;
   g_slerp_calls = 0;  // v1.5: rotation calls per frame
 
-  // v1.7: census set-up. dirtyMask = hooks that said "dirty" since the last
+  // v1.7: census set-up. dirty_mask = hooks that said "dirty" since the last
   // walk started.
-  bool shadowFrame = false;
+  bool shadow_frame = false;
   {
     LONG c = g_new_n;
     bool over = g_new_overflow != 0;
@@ -5035,26 +5039,26 @@ static void __cdecl Hook_Driver(void) {
         } else {
           g_create_only_win++;
           g_tot_create_only++;
-          if (g_partial_create == 1) shadowFrame = true;
+          if (g_partial_create == 1) shadow_frame = true;
         }
       }
     }
     g_new_n = 0;
     g_new_overflow = 0;
   }
-  DWORD dirtyMask = g_chg_ok ? TakeMask(g_chg_dirty) : 0;
-  if (shadowFrame)
-    dirtyMask |= SHADOW_BIT;  // v1.10: full frame, checked in CensusCheck
-  DWORD calledMask = g_chg_ok ? TakeMask(g_chg_called) : 0;
+  DWORD dirty_mask = g_chg_ok ? TakeMask(g_chg_dirty) : 0;
+  if (shadow_frame)
+    dirty_mask |= SHADOW_BIT;  // v1.10: full frame, checked in CensusCheck
+  DWORD called_mask = g_chg_ok ? TakeMask(g_chg_called) : 0;
   if (g_force_dirty) {
-    dirtyMask |= 0x80000000u;
+    dirty_mask |= 0x80000000u;
     g_force_dirty = 0;
   }  // v1.7.5: cached frame fell back
-  bool cachedMode = g_frame_mode == kModeCached && !g_cache_broken;
-  bool safety = cachedMode && g_safety_every > 0 &&
+  bool cached_mode = g_frame_mode == kModeCached && !g_cache_broken;
+  bool safety = cached_mode && g_safety_every > 0 &&
                 (g_safety_pending || (g_frame_no % g_safety_every) == 0);
-  g_frame_cached = cachedMode && g_chg_ok && g_cache_valid && g_rel_valid &&
-                   !dirtyMask && !safety;
+  g_frame_cached = cached_mode && g_chg_ok && g_cache_valid && g_rel_valid &&
+                   !dirty_mask && !safety;
   g_cf_fallback = false;
   g_c_root_idx = 0;
   g_census_on = g_census && g_chg_ok && !g_frame_cached &&
@@ -5074,14 +5078,14 @@ static void __cdecl Hook_Driver(void) {
   g_pend_mode_frame = g_pend_mode;
   g_pseen_on = false;
   if (g_census_on && g_pend_mode_frame != 1) {
-    g_tree_build->curGen++;
+    g_tree_build->cur_gen++;
     g_tree_build->count = 0;
     g_tree_build->valid = true;
   }
   if (g_census_on && g_pend_mode_frame != 0) PseenBuild(g_pend_list);
   g_pend_count_last = (DWORD)g_pend_list.size();
   bool proj = false;
-  if (g_diag_on && g_cache_valid && !dirtyMask && g_project_every > 0 &&
+  if (g_diag_on && g_cache_valid && !dirty_mask && g_project_every > 0 &&
       (g_frame_no % g_project_every) == 0) {
     ProjectPass();  // before the walk, so memory is as cold as the walk sees it
     proj = true;  // this frame's walk is not timed (the pass warmed the cache)
@@ -5106,8 +5110,8 @@ static void __cdecl Hook_Driver(void) {
     if (g_cf_fallback || g_c_root_idx != g_croots.size())
       g_force_dirty = 1;  // rebuild next frame
   } else if (g_census_on) {
-    CensusCheck(dirtyMask, calledMask, safety);
-    g_safety_pending = safety && (dirtyMask != 0 ||
+    CensusCheck(dirty_mask, called_mask, safety);
+    g_safety_pending = safety && (dirty_mask != 0 ||
                                   !g_cache_valid);  // retry until a clean frame
     if (g_pend_mode_frame != 1) {
       if (!g_frame_fallback)
@@ -5307,16 +5311,17 @@ static int ParseMathPath(const char* s) {
 }
 
 static DWORD WINAPI InstallThread(LPVOID) {
-  char ini[MAX_PATH], name[MAX_PATH], path[MAX_PATH], modeStr[32], mathStr[32];
+  char ini[MAX_PATH], name[MAX_PATH], path[MAX_PATH], mode_str[32],
+      math_str[32];
   PathNextToDll(ini, sizeof(ini), "X3Perf.ini");
-  GetPrivateProfileStringA("X3Perf", "Mode", "ORIGINAL", modeStr,
-                           sizeof(modeStr), ini);
+  GetPrivateProfileStringA("X3Perf", "Mode", "ORIGINAL", mode_str,
+                           sizeof(mode_str), ini);
   g_allow_replacement =
       GetPrivateProfileIntA("X3Perf", "AllowReplacement", 0, ini);
   g_max_mismatch_details =
       GetPrivateProfileIntA("X3Perf", "MaxMismatchDetails", 50, ini);
-  GetPrivateProfileStringA("X3Perf", "MathPath", "Auto", mathStr,
-                           sizeof(mathStr), ini);
+  GetPrivateProfileStringA("X3Perf", "MathPath", "Auto", math_str,
+                           sizeof(math_str), ini);
   g_math_compare = GetPrivateProfileIntA("X3Perf", "MathCompare", 1, ini);
   g_voice = GetPrivateProfileIntA("X3Perf", "Voice", 1, ini);
   g_census = GetPrivateProfileIntA("X3Perf", "Census", 1, ini);
@@ -5364,7 +5369,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
   if (g_loose_skip < 0 || g_loose_skip > 2) g_loose_skip = 2;
   if (g_pf_dist < 1 || g_pf_dist > 64) g_pf_dist = 6;
   g_key_compare = GetPrivateProfileIntA("X3Perf", "KeyCompare", 0, ini);
-  g_mode = ParseMode(modeStr);
+  g_mode = ParseMode(mode_str);
   if (g_mode == kModeReplacement && !g_allow_replacement)
     g_mode = kModeOriginal;
   if (g_mode == kModeCached && !(g_allow_cache && g_allow_replacement))
@@ -5402,31 +5407,31 @@ static DWORD WINAPI InstallThread(LPVOID) {
   SYSTEMTIME st;
   GetLocalTime(&st);
   Log(g_log,
-      "# X3Perf 1.19.1 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, "
+      "# X3Perf 1.19.2 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, "
       "AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, "
       "ProjectEvery=%d\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
-      kModeNames[g_mode], g_allow_replacement, mathStr, g_math_compare, g_voice,
-      g_census, g_project_every);
+      kModeNames[g_mode], g_allow_replacement, math_str, g_math_compare,
+      g_voice, g_census, g_project_every);
   Log(g_cmp_log,
-      "# X3Perf 1.19.1 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+      "# X3Perf 1.19.2 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_cache_log,
-      "# X3Perf 1.19.1 cache session %04d-%02d-%02d %02d:%02d:%02d\n", st.wYear,
+      "# X3Perf 1.19.2 cache session %04d-%02d-%02d %02d:%02d:%02d\n", st.wYear,
       st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_col_log,
-      "# X3Perf 1.19.1 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: "
+      "# X3Perf 1.19.2 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: "
       "seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and "
       "seconds,d3dx_calls_per_s,name=calls/s\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_shot_log,
-      "# X3Perf 1.19.1 shots session %04d-%02d-%02d %02d:%02d:%02d (collision "
+      "# X3Perf 1.19.2 shots session %04d-%02d-%02d %02d:%02d:%02d (collision "
       "list 0, read once per pass)\n"
       "seconds,in_flight_max,new_per_s,ended_per_s,avg_lifetime_ms,max_"
       "lifetime_ms,own_ms_per_pass,new_by_type:subtype\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_xin_log,
-      "# X3Perf 1.19.1 input session %04d-%02d-%02d %02d:%02d:%02d\n"
+      "# X3Perf 1.19.2 input session %04d-%02d-%02d %02d:%02d:%02d\n"
       "seconds,mode,calls,real_calls,cached,connected,not_connected,other_"
       "result,real_ms,real_us_max,"
       "would_cache,would_be_wrong,failed_call_wrote_state,site_4CE458,site_"
@@ -5457,7 +5462,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
       "AVX-512F=%d OS-AVX=%d\n",
       g_has_sse, g_has_sse2, g_has_sse3, g_has_sse41, g_has_sse42, g_has_avx,
       g_has_avx2, g_has_fma, g_has_avx512_f, g_os_avx);
-  g_math_path = ParseMathPath(mathStr);
+  g_math_path = ParseMathPath(math_str);
   g_math_active = ResolvePath(g_math_path);
   g_math_compare_active = g_math_compare;
   g_math_ok = BytesMatch(kAddrSlerp, kSigSlerp, sizeof(kSigSlerp));
@@ -5500,11 +5505,11 @@ static DWORD WINAPI InstallThread(LPVOID) {
   g_pres_ok = g_frame_timing &&
               BytesMatch(ADDR_PRESENT, kSigPresent, sizeof(kSigPresent));
   {
-    BYTE callSig[5];
-    callSig[0] = 0xE8;
-    *(DWORD*)(callSig + 1) = ADDR_COLLIDE - (SITE_COLLIDE_CALL + 5);
+    BYTE call_sig[5];
+    call_sig[0] = 0xE8;
+    *(DWORD*)(call_sig + 1) = ADDR_COLLIDE - (SITE_COLLIDE_CALL + 5);
     g_col_ok =
-        g_collide_measure && BytesMatch(SITE_COLLIDE_CALL, callSig, 5) &&
+        g_collide_measure && BytesMatch(SITE_COLLIDE_CALL, call_sig, 5) &&
         BytesMatch(ADDR_COLLIDE, kSigCollide, sizeof(kSigCollide)) &&
         BytesMatch(
             ADDR_PAIRSTART, kSigPairstart,
@@ -5597,7 +5602,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
     g_prof_log = _fsopen(path, "a", _SH_DENYWR);
     if (g_prof_log) {
       fprintf(g_prof_log,
-              "# X3Perf 1.19.1 profile session %04d-%02d-%02d %02d:%02d:%02d; "
+              "# X3Perf 1.19.2 profile session %04d-%02d-%02d %02d:%02d:%02d; "
               "columns: table,address,samples_all,samples_in_walk\n",
               st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
       HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
@@ -5643,10 +5648,10 @@ static DWORD WINAPI InstallThread(LPVOID) {
     Log(g_log, "# ABORT: could not allocate trampolines\n");
     return 0;
   }
-  DWORD slerpTramp = 0;
+  DWORD slerp_tramp = 0;
   if (g_math_ok) {
-    slerpTramp = MakeTrampoline(kAddrSlerp, kStealSlerp);
-    if (!slerpTramp) {
+    slerp_tramp = MakeTrampoline(kAddrSlerp, kStealSlerp);
+    if (!slerp_tramp) {
       g_math_ok = false;
       g_math_active = kMathX87;
       Log(g_log, "# math path disabled: no trampoline\n");
@@ -5680,7 +5685,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
     ok = WriteJump(kAddrVisit, kStealVisit,
                    (DWORD)&Hook_Visit);  // v1.2: always (needed by every mode)
   if (ok && g_math_ok) {
-    g_tramp_slerp = slerpTramp;
+    g_tramp_slerp = slerp_tramp;
     ok = WriteJump(kAddrSlerp, kStealSlerp, (DWORD)&Hook_Slerp);
   }
   for (int i = 0; ok && g_chg_ok && i < NUM_CHG; i++)
@@ -5697,13 +5702,13 @@ static DWORD WINAPI InstallThread(LPVOID) {
     ok = WriteJump(kAddrLoose + 2, 7,
                    (DWORD)&Hook_Loose);  // 0x48FE07: jmp ours + 2 nop
     if (ok) {
-      static const BYTE shortJmp[2] = {0xEB,
-                                       0x00};  // 0x48FE05: jmp short 0x48FE07
+      static const BYTE short_jmp[2] = {0xEB,
+                                        0x00};  // 0x48FE05: jmp short 0x48FE07
       DWORD old;
       ok = VirtualProtect((void*)kAddrLoose, 2, PAGE_EXECUTE_READWRITE, &old) !=
            0;
       if (ok) {
-        memcpy((void*)kAddrLoose, shortJmp, 2);
+        memcpy((void*)kAddrLoose, short_jmp, 2);
         VirtualProtect((void*)kAddrLoose, 2, old, &old);
         FlushInstructionCache(GetCurrentProcess(), (void*)kAddrLoose, 2);
       }

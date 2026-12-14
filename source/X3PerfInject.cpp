@@ -39,7 +39,7 @@ static DWORD FindProcess(const wchar_t* name) {
   return pid;
 }
 
-static bool AlreadyLoaded(DWORD pid, const wchar_t* dllName) {
+static bool AlreadyLoaded(DWORD pid, const wchar_t* dll_name) {
   HANDLE snap =
       CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
   if (snap == INVALID_HANDLE_VALUE) return false;
@@ -48,7 +48,7 @@ static bool AlreadyLoaded(DWORD pid, const wchar_t* dllName) {
   bool found = false;
   if (Module32FirstW(snap, &me)) {
     do {
-      if (_wcsicmp(me.szModule, dllName) == 0) {
+      if (_wcsicmp(me.szModule, dll_name) == 0) {
         found = true;
         break;
       }
@@ -94,10 +94,10 @@ int wmain() {
   // both the module handle and GetLastError, so a failure can be explained.
   // Layout of the remote block: [0] HMODULE, [4] error, [8] path, then code.
   HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
-  DWORD pLoad = (DWORD)GetProcAddress(k32, "LoadLibraryW");
-  DWORD pErr = (DWORD)GetProcAddress(k32, "GetLastError");
-  SIZE_T pathBytes = (wcslen(dll) + 1) * sizeof(wchar_t);
-  SIZE_T codeOff = (8 + pathBytes + 15) & ~(SIZE_T)15;
+  DWORD p_load = (DWORD)GetProcAddress(k32, "LoadLibraryW");
+  DWORD p_err = (DWORD)GetProcAddress(k32, "GetLastError");
+  SIZE_T path_bytes = (wcslen(dll) + 1) * sizeof(wchar_t);
+  SIZE_T code_off = (8 + path_bytes + 15) & ~(SIZE_T)15;
   BYTE stub[] = {
       0x56,                       // push esi
       0x8B, 0x74, 0x24, 0x08,     // mov esi,[esp+8]   (block address)
@@ -113,13 +113,13 @@ int wmain() {
       0x33, 0xC0,                 // xor eax,eax
       0xC2, 0x04, 0x00            // ret 4
   };
-  memcpy(stub + 10, &pLoad, 4);
-  memcpy(stub + 19, &pErr, 4);
+  memcpy(stub + 10, &p_load, 4);
+  memcpy(stub + 19, &p_err, 4);
 
-  SIZE_T total = codeOff + sizeof(stub);
+  SIZE_T total = code_off + sizeof(stub);
   BYTE* local = (BYTE*)calloc(1, total);
-  memcpy(local + 8, dll, pathBytes);
-  memcpy(local + codeOff, stub, sizeof(stub));
+  memcpy(local + 8, dll, path_bytes);
+  memcpy(local + code_off, stub, sizeof(stub));
 
   BYTE* remote = (BYTE*)VirtualAllocEx(
       proc, NULL, total, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
@@ -132,7 +132,7 @@ int wmain() {
   free(local);
 
   HANDLE th = CreateRemoteThread(proc, NULL, 0,
-                                 (LPTHREAD_START_ROUTINE)(remote + codeOff),
+                                 (LPTHREAD_START_ROUTINE)(remote + code_off),
                                  remote, 0, NULL);
   if (!th) {
     wprintf(L"Could not start the loader thread (error %lu).\n",
