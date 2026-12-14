@@ -1,586 +1,61 @@
-// X3Perf.dll - hooks for X3: Terran Conflict 3.4 (Steam build)
-// Version 1.7: CACHE-COMPARE build (design: DESIGN.md in this folder). The game still runs
-// the proven full walk (REPLACEMENT); 1.7 checks, every frame, that the new change rules
-// and the resume-from-here logic of a cached walk would have been exactly right.
-// (1.6 summary, kept for reference:) MEASUREMENT build for a cached active-node list (design: ..\1.6\DESIGN.md). The game is unchanged versus 1.5: same walk modes, same math paths. New:
-//  - census: in walk REPLACEMENT mode, the list of nodes that do work each frame
-//    (in visit order) is recorded and compared with a simulated cache;
-//  - change hooks on 17 game functions that start animations, fire keyframe events,
-//    create / attach / detach / destroy scene nodes: each only counts the call and marks
-//    the simulated cache "dirty", then runs the game's own code unchanged;
-//  - unexplained changes (list changed but no hook fired) are logged in detail;
-//  - every N frames a read-only pass over the cached list is timed (projected cost).
-// Design and measurements: DESIGN.md, ..\1.4\DESIGN.md, ..\CHANGES.md.
-//
-// VERSION HISTORY
-//   1.0  2026-12-07  Per-frame timing of the universe walk; visit/linked/flagged
-//                    counters per frame. Frozen copy: C:\X3Logs\X3Perf\1.0\X3Perf.cpp (moved 2026-12-08)
-//   1.1  2026-12-07  Census every N seconds (link stability, idle nodes, classes).
-//                    Frozen copy: C:\X3Logs\X3Perf\1.1\X3Perf.cpp
-//   1.2  2026-12-07  New: iterative walker that follows the same pointers in the
-//                    same order, skips idle nodes and runs the game's own per-node
-//                    code for active ones; COMPARE mode; mode hotkey.
-//                    Census (1.1) is not carried over: use 1.1 for census runs.
-//                    Lines new in 1.2 are tagged "v1.2"; timing/patching code
-//                    is unchanged from 1.0/1.1 unless tagged.
-//                    Frozen copy: C:\X3Logs\X3Perf\1.2\X3Perf.cpp
-//   1.3  2026-12-07  1.2 passed COMPARE (146,084 frames, 0 mismatches: X01 and
-//                    X10, normal speed and SETA, menu). REPLACEMENT unlocked in
-//                    the ini; new hotkey Ctrl+Shift+F10 toggles ORIGINAL <->
-//                    REPLACEMENT directly for clean A/B; starts in ORIGINAL.
-//                    Walker and per-node logic identical to 1.2. Tagged "v1.3".
-//                    Result: REPLACEMENT correct but no faster (5.446 vs 5.438 ms
-//                    per frame on X01). Frozen copy: C:\X3Logs\X3Perf\1.3\X3Perf.cpp
-//   1.3.1 2026-12-07 Measurement: in REPLACEMENT, times the game's per-node work
-//                    (CallSelf) separately, so walk = traversal + per-node work.
-//                    Sound cue and window-title label on every mode switch.
-//                    Walker logic unchanged. Tagged "v1.3.1".
-//                    Frozen copy: C:\X3Logs\X3Perf\1.3.1\X3Perf.cpp
-//                    Note: 1.0-1.3.1 were built with MSVC's default /arch:SSE2 and use
-//                    an SSE prefetch, so they assume an SSE2 CPU.
-//   1.4  2026-12-08  Rotation-math lab (measurement only; the game keeps its own
-//                    results): hook on 0x4F2240 counts calls per frame; every N s one
-//                    frame's calls (inputs + game outputs) are recorded and every
-//                    available implementation is timed on the same inputs, on the game
-//                    thread, in rotating order. CPU/OS feature checks (CPUID, XGETBV);
-//                    this file is built /arch:IA32 and SSE/AVX code lives only in the
-//                    Slerp*.cpp files, called only when supported. Walker prefetch now
-//                    used only if the CPU has SSE. Tagged "v1.4".
-//                    Frozen copy: C:\X3Logs\X3Perf\1.4\X3Perf.cpp
-//   1.5  2026-12-08  Math path in the game: MathPath = Auto / Exact / SSE2 / AVX / x87
-//                    (Auto: AVX+FMA, else SSE2, else the game's x87). MathCompare=1
-//                    runs the chosen path AND the game's x87 on every call, uses the
-//                    game's result, and logs differences. Hotkeys: Ctrl+Shift+F11
-//                    cycles the math path, Ctrl+Shift+F8 toggles math compare.
-//                    Speech (SAPI) announces "Walk: ..." / "Math: ..."; beeps if speech
-//                    is unavailable or Voice=0. The 1.4 benchmark lab and SSE4.1 path
-//                    are removed (results in CHANGES.md). Tagged "v1.5".
-//                    Frozen copy: C:\X3Logs\X3Perf\1.5\X3Perf.cpp
-//   1.6  2026-12-08  Cached-list measurement build (census, change hooks, shadow cache,
-//                    projection pass). Ghidra 12.2 research behind it: DESIGN.md.
-//                    Census needs walk REPLACEMENT (validated exact in 1.2-1.3.1).
-//                    Default ini: REPLACEMENT, Auto math, compare off. Tagged "v1.6".
-//                    Frozen copy: C:\X3Logs\X3Perf\1.6\X3Perf.cpp
-//   1.6.1 2026-12-08 1.6's first run: every frame was a rebuild (~10 attach/detach pairs per
-//                    frame from 0x4294E0, ~218 calls/frame of 0x416310) and 0 unexplained.
-//                    1.6.1 measures whether those calls really change the list: the cache is
-//                    now checked on EVERY frame (pointer comparison only, no memory read), so
-//                    each hook gets "false alarm" (list still covered) and "real change"
-//                    counts, and the log shows how often a cache would be usable with perfect
-//                    change detection. SetLinkDirect (0x416310) is count-only: its link write
-//                    follows calls to NodeCreateA + AttachToParent, which are hooked. Tagged "v1.6.1".
-//                    Frozen copy: C:\X3Logs\X3Perf\1.6.1\X3Perf.cpp
-//   1.7  2026-12-08  CACHE-COMPARE (game unchanged). Change hooks now decide per call whether
-//                    the cache really needs a rebuild: attach / detach / destroy only if the
-//                    node is cached or an ancestor of a cached node ("relevant" set, rebuilt
-//                    with the cache); animation start only if the node is not cached; create,
-//                    clone, keyframe event, object destroy always. A hook firing during the
-//                    walk = "resume" point: the stack a cached walk would rebuild from the
-//                    node's parent chain (+0x18) is checked against the real walker's stack
-//                    (also sampled every StackCheckEvery frames). Critical counters:
-//                    uncovered_frames and stack_mismatches (must stay 0). Tagged "v1.7".
-//                    Frozen copy: C:\X3Logs\X3Perf\1.7\X3Perf.cpp
-//   1.7.1 2026-12-08 1.7's first run: 91% of frames cache-usable, stack checks all correct,
-//                    but ~7 UNCOVERED frames per minute (always the same scene object, nodes
-//                    swapped by 2 positions, only "not relevant" attach/detach calls seen).
-//                    Suspect: the parent pointer (+0x18) chain misses some real ancestors, so
-//                    the relevant set was incomplete. 1.7.1 builds the relevant set from the
-//                    walker's own stack (exact ancestors as the walk sees them), checks every
-//                    active node's +0x18 against the walker's parent (parent_mismatches), and
-//                    samples the resume check at every 1000th active node every 50 frames.
-//                    Tagged "v1.7.1".
-//                    Frozen copy: C:\X3Logs\X3Perf\1.7.1\X3Perf.cpp
-//   1.7.2 2026-12-08 1.7.1: parent pointers always correct (0 mismatches), resume checks all
-//                    correct, but UNCOVERED frames remain: whole subtrees under the same
-//                    parent / scene object swap order with no relevant hook call, so some
-//                    game code relinks nodes without the hooked functions. 1.7.2 finds that
-//                    code: on an UNCOVERED frame it puts CPU data breakpoints (debug
-//                    registers DR0-DR3, game thread only) on the next/prev links of the two
-//                    swapped sibling subtrees; a vectored exception handler records the
-//                    address of every instruction that writes them (WRITE-HIT lines in
-//                    X3Perf-cache.log). Game behaviour unchanged. WriterTrace=0 disables.
-//                    Tagged "v1.7.2".
-//                    Frozen copy: C:\X3Logs\X3Perf\1.7.2\X3Perf.cpp
-//   1.7.3 2026-12-08 1.7.2's writer trace found the unhooked relinker: 0x47D250 (only caller
-//                    0x47F0E9, per scene object per frame) sorts an object's root-node list by
-//                    a distance / level-of-detail value (+0x120) with an inline bubble sort.
-//                    1.7.3 hooks it as a wrapper: the order of relevant nodes in the list is
-//                    recorded before and compared after the game's sort; dirty only if it
-//                    changed ("ListSort", hook 17). Also: a set of all nodes the last walk
-//                    visited ("tree" set) to classify the many animation starts on uncached
-//                    nodes (in the tree or not) and log samples of what happened to them.
-//                    Tagged "v1.7.3".
-//                    Frozen copy: C:\X3Logs\X3Perf\1.7.3\X3Perf.cpp
-//   1.7.4 2026-12-08 1.7.3 (X01, docking): 0 UNCOVERED with the ListSort hook (order changed
-//                    in 18 of 7,884 sorts). In the first minute after loading only ~50% of frames
-//                    were cache-usable: script commands (0x495E01) started ~19,000 animations
-//                    whose nodes stop again at once (flags 0x211 after the start: no work);
-//                    after that burst ~99% of frames were usable. 1.7.4 wraps StartAnimA /
-//                    StartAnimB: the check runs AFTER the game's start, and only a node that is
-//                    then active and not cached marks the cache dirty (the stopped flag 0x200 is
-//                    only cleared by these two functions). A node that starts active while not
-//                    in the scene tree is remembered with its parent chain ("pending" set), and
-//                    attach / detach / destroy of a pending node also marks dirty. Tagged "v1.7.4".
-//                    Frozen copy: C:\X3Logs\X3Perf\1.7.4\X3Perf.cpp
-//   1.7.5 2026-12-08 CACHED mode: the game can now use the cached list (walk mode CACHED,
-//                    unlocked by AllowCache=1, hotkey Ctrl+Shift+F7 toggles REPLACEMENT <->
-//                    CACHED). The cache is kept per root (the driver still calls the visit for
-//                    every root, in its own order): a root with cached nodes must be the next
-//                    expected one, otherwise the rest of the frame is a full walk; roots
-//                    without cached nodes are skipped (their nodes are idle). A hook firing
-//                    during a cached root resumes a full walk right after the current node
-//                    (stack rebuilt from the parent chain, validated in 1.7.1-1.7.4).
-//                    1.7.4's end showed relevant root nodes being detached / re-attached every
-//                    frame in other sectors (~64% usable): moving a ROOT node (parent 0) now
-//                    no longer marks dirty, because the per-root check above catches any change
-//                    of root order (pending nodes still mark dirty). Pending set is pruned at
-//                    every rebuild (nodes now in the tree) and on node destroy.
-//                    Safety net: every SafetyEvery frames (default 120) is a full walk that is
-//                    checked against the cache; any failure switches the cache off for the
-//                    session ("Cache off"). REPLACEMENT keeps simulating CACHED every frame
-//                    (CACHE-COMPARE), with the same per-root logic. Tagged "v1.7.5".
-//                    Frozen copy: C:\X3Logs\X3Perf\1.7.5\X3Perf.cpp
-//   1.7.6 2026-12-08 1.7.5 A/B (X01 home sector, standing still): ORIGINAL walk 4.69 ms /
-//                    82.9 fps, CACHED 4.96 ms / 82.7 fps: correct (0 safety failures) but not
-//                    faster. In the tree walk each active node's memory is already in the CPU
-//                    cache when its work runs; the cached walk jumps straight to the node and
-//                    prefetched only 2 of the ~7 cache lines the per-node work and pose code use
-//                    (Ghidra: +0x00, +0x40, +0x100, +0x140, +0x1C0, +0x200, +0x240). 1.7.6
-//                    prefetches all 7 lines 6 nodes ahead and drops the per-node timer in
-//                    cached frames. Default ini: Mode=CACHED. Tagged "v1.7.6".
-//                    Frozen copy: C:\X3Logs\X3Perf\1.7.6\X3Perf.cpp
-//   1.8  2026-12-09  PROFILING build (game behaviour as 1.7.6). A sampler thread stops the
-//                    game thread ~1,000 times a second for a few microseconds, records where it
-//                    is (instruction address and two return addresses from the EBP chain, read
-//                    only while the thread is stopped, no memory allocation while it is stopped)
-//                    and whether the walk was running. X3Perf-profile.log, every 60 s: the most
-//                    frequent addresses (whole frame and walk only). Purpose: find where the
-//                    remaining per-node work (~3.4 ms, mostly pose code 0x48E4C0) goes.
-//                    Profile=0 in the ini switches it off. Tagged "v1.8".
-//   1.8.1 2026-12-09 1.8 profile (CACHED, 99,219 walk samples): 17.8% of walk time was our
-//                    own relevant-set lookup for every root the driver visits (most roots are
-//                    idle; each lookup misses the CPU cache in the 2.3 MB table). 1.8.1: (a) if
-//                    the root is the next expected cached root, no lookup at all (it is always
-//                    in the set); (b) otherwise a 128 KB bit filter, built with the set, answers
-//                    "certainly not relevant" for almost all idle roots; only filter hits do
-//                    the full lookup. Same answers as 1.8, so same game behaviour. Profiler
-//                    stays on to measure the change. Tagged "v1.8.1".
-//   1.9  2026-12-09  Keyframe search (0x497390, 15.8% of the cached walk in the 1.8 profile).
-//                    ScenePose calls it 3 times per node (channels: position 0x48E5D4, rotation
-//                    0x48E798, third channel 0x48E9A0) to find the key i with key[i].time <= t <
-//                    key[i+1].time by binary search over 0x50-byte keys (a cache miss per probe).
-//                    1.9 redirects those 3 calls. In CACHED frames each cached node has a hint
-//                    slot (parallel to the cache list, so it is read in order) holding the key
-//                    array and index found last time per channel. The hint i (or i+1, as time
-//                    moves on) is used only if it passes the bracket test that defines the
-//                    answer: key[i].time < t < key[i+1].time, or i = last and t >= key[i].time.
-//                    Otherwise, and in every non-cached frame, the game's own search runs.
-//                    Exact as long as key times never decrease (checked by KeyCompare).
-//                    Ctrl+Shift+F6: key search Hint <-> Original; Ctrl+Shift+F5: key compare
-//                    (runs both, counts differences, the game gets the original answer).
-//                    Tagged "v1.9".
-//   1.9.1 2026-12-09 1.9 result: exact (857.9 M compared lookups, 0 mismatches) but no
-//                    measurable gain (Hint 3.79 / 3.66 ms vs Original 3.75 ms): the search was
-//                    the first code to touch each node's key data, so its samples were memory
-//                    waits that simply moved to the next reader. 1.9.1 fetches that data ahead,
-//                    as 1.7.6 did for the nodes. The hint slot now also records the node's path
-//                    record (EAX at the 3 call sites = ScenePose's path record, 0x58 bytes) and
-//                    the address of each channel's last key (read by FUN_0048D760, 6 channels).
-//                    The cached loop prefetches, 6 nodes ahead: the record, keys i and i+1 of
-//                    channels 0-2, and the 6 last keys. Prefetch never changes results (it only
-//                    loads memory early; wrong addresses are ignored by the CPU).
-//                    "Keys: Fast" = hint + prefetch (KeyHint / KeyPrefetch in the ini choose
-//                    which); "Keys: Original" = the game's search, no slots, no prefetch.
-//                    Ctrl+Shift+F6 Fast <-> Original. Tagged "v1.9.1".
-//   1.9.2 2026-12-09 1.9.1 result: Fast 3.46 / 3.48 / 3.41 ms vs Original 3.83 / 3.65 ms (-0.27 ms
-//                    average, -7%). Open question: does the hint still add anything with the
-//                    prefetch on? 1.9.2 adds Ctrl+Shift+F4: hint on/off inside Fast (prefetch
-//                    stays on). Also logs the engine's live scene-node count (read-only, at
-//                    flush): the node registry [[0x60464C]+0xC] (NodeCreateA 0x4875B0 registers
-//                    every node there; its insert 0x4EF570 counts at +0xC) to watch for a node
-//                    leak like the one documented for Albion Prelude (RELATED.md). Game
-//                    behaviour as 1.9.1. Tagged "v1.9.2".
-//   1.9.3 2026-12-09 Consolidated build for normal play and long runs. 1.9.2 result: with the
-//                    prefetch on, the hint saves ~0.2 ms (on 3.45 / 3.39 ms, off 3.63 / 3.60 ms),
-//                    so Keys: Fast = hint + prefetch stays the default. Code as 1.9.2; only
-//                    defaults change: the profiler is off (Profile=0 in the ini; the 1.8 sampler
-//                    thread no longer runs) and the default for a missing Profile key is 0.
-//                    All A/B hotkeys and the safety net stay. Tagged "v1.9.3".
-//   1.9.4 2026-12-09 Millisecond event loop. For an animated node whose track has notes
-//                    ([rec+0x44] count, [rec+0x48] array), the per-node work steps i through
-//                    every game millisecond of the frame (0x48FC60-0x48FD51) only to act when
-//                    i % 33 == 1 (script CutEvent("frame", i/33+1) if [node+0x1F0] is set).
-//                    1.9.4 replaces the loop's increment (add ebx,1 / cmp ebx,[esp+10h] / jl,
-//                    13 bytes at 0x48FD45) with a jump to the next i where i % 33 == 1: the
-//                    same calls, in the same order, with the same values (checked offline
-//                    against the loop for every start in [-200,400) and length up to 300).
-//                    Ctrl+Shift+F3: loop Fast <-> Original (Original = the same increment as
-//                    the game). Log columns ms_loop, ms_steps, ms_skipped. The loop is listed
-//                    as unbuilt lever in the x3-mod notes (AP); confirmed in TC by our own
-//                    disassembly (RELATED.md). Tagged "v1.9.4".
-//   1.9.5 2026-12-09 Measurement only (game behaviour as 1.9.4). 1.9.4 result: the ms event loop
-//                    runs ~135 increments / ~2,600 ms skipped per second in X01: exact but
-//                    negligible. 1.9.5 times the engine's second per-frame pass over the scene
-//                    nodes: in the frame routine, after the lens-flare setup (0x471E30, string
-//                    "Lensflare Scene"), the loop 0x4729B9-0x4729EC calls 0x47C000 (ECX = node)
-//                    for every root node of every scene ([mgr+0x18] list, roots at scene+8,
-//                    except scene [mgr+0x64]); 0x47C000 recurses post-order over all children
-//                    ([node+0xC]) and does work only where [node+0x12C] & 0x800. Two 5-byte
-//                    timestamps: at 0x4729B9 (mov eax,[0x60464C]) and 0x4729EC (mov edx,[eax+18h]
-//                    / cmp [edx],ebx; the flags of that cmp are kept for the je at 0x4729F1).
-//                    Log columns tf_calls, tf_ms_avg. Tagged "v1.9.5".
-//   1.9.6 2026-12-09 Profiling run of the current build. 1.9.5 result: the transform pass costs
-//                    0.098 ms per frame (not worth caching); full walks are 1% of frames (7.2 ms
-//                    each, ~0.04 ms per frame on average); walk 3.25-3.38 ms with the profiler
-//                    off. Code as 1.9.5; the ini switches the 1.8 profiler back on (Profile=1)
-//                    to see where the remaining ~3.3 ms of per-node work goes now that the key
-//                    search is gone and the key data is prefetched. Tagged "v1.9.6".
-//   1.9.7 2026-12-09 1.9.6 profile (CACHED, 16,816 walk samples at 240 s; walk = 14.5% of all
-//                    samples vs 21.6% in 1.8): X3Perf's cached loop 30% (of which ~11% sit on the
-//                    prefetch instructions themselves and ~5.5% on the active check of the node
-//                    = node not loaded yet), key prefetch function 9% (mostly on its prefetches),
-//                    slerp 15.7%, SceneVisit self 12.9% (cut hash lookup), root filter 4.7%.
-//                    Samples on prefetch instructions mean the CPU's queue of outstanding
-//                    memory requests is full: up to ~25 lines are requested per node. 1.9.7
-//                    makes the prefetch distance (nodes ahead, fixed at 6 since 1.7.6) a setting
-//                    and adds Ctrl+Shift+F2 to cycle it: 6 -> 10 -> 16 -> 3 -> 6 (spoken,
-//                    logged as pf_dist). Profiler back off. Results unchanged at any distance
-//                    (prefetch only loads memory early). Tagged "v1.9.7".
-//   1.9.8 2026-12-09 1.9.7 result: prefetch distance 3 / 6 / 10 / 16 made no difference (6 and 3 both
-//                    3.16-3.20 ms at the end; 6 / 10 / 16 3.35-3.37 ms earlier; the drop came with
-//                    the scene, not the distance). Distance stays 6, Ctrl+Shift+F2 reassigned.
-//                    New finding in the 1.9.6 profile: the walk driver's own loop over the loose-
-//                    node list (manager +0x28: nodes in no scene; driver 0x48FE07-0x48FE12) held
-//                    15,190 samples, outside the "in walk" count (that flag is set per visit),
-//                    against 18,103 for all visits: it reads each loose node's next pointer (a
-//                    cache miss per node) only to call the visit, which in a cached frame finds
-//                    almost all of them idle. 1.9.8 replaces that loop (0x48FE05: short jmp to
-//                    0x48FE07; 0x48FE07: jmp to our loop; 0x48FE0E onward unchanged, so a visit
-//                    in flight while patching returns into a valid loop). Full frames: the same
-//                    loop in C (every node, in list order), and each recorded root notes whether
-//                    it came from the loose list. Cached frames (Loose: Skip): only the cached
-//                    roots marked loose are visited, in order; idle loose nodes are not touched.
-//                    If a visit falls back to full walking, the list walk resumes in full after
-//                    that node. Same visits with work as before; the change hooks already make
-//                    any frame where the loose list or its nodes change a full frame.
-//                    Ctrl+Shift+F2: Loose Skip <-> Walk. Log: loose_skip, loose_visits.
-//                    Tagged "v1.9.8".
-//   1.9.9 2026-12-10 1.9.8 results: Skip 2.68 / 2.56 ms vs Walk 3.24 / 3.22 ms (-0.6 ms); overnight
-//                    16.95 h, 54,767 safety checks, 0 failures, walk 2.40-2.47 ms all night.
-//                    1.9.9 applies the same skip to the scene lists the driver walks next: for each
-//                    scene ([mgr+0x18] list), its roots at scene+8, then at scene+0x1C
-//                    (0x48FE1A-0x48FE5A). 0x48FE1A (mov ecx,[0x60464C], 6 bytes) becomes a jump to
-//                    our loop; everything from 0x48FE20 on is unchanged, so a visit in flight while
-//                    patching returns into the game's own loop (0x48FE37 / 0x48FE4D). Full frames:
-//                    the same loops in C, each recorded root notes its list (loose, scene+8,
-//                    scene+0x1C) and its scene. Cached frames: only the remaining cached roots are
-//                    visited, in order. A fallback resumes the full walk exactly where the game
-//                    would be: rest of that list, the scene's +0x1C list if it was in +8, then the
-//                    following scenes. Ctrl+Shift+F2 cycles Skip: all -> loose only -> off.
-//                    Log: skip_mode (2 all, 1 loose, 0 off), loose_visits, scene_visits.
-//                    Tagged "v1.9.9".
-//   1.10 2026-12-10  1.9.9 result: scene-list skip ~-0.05 ms (kept). Real play on 1.9.8 showed fights
-//                    turning most frames into full walks: every node creation (NodeCreateA/B/Ext,
-//                    rule "always") made the frame a full one; in the 1.9.8 trip they caused
-//                    ~18,000 of the dirty frames. 1.10 records each new node at the creation
-//                    functions' success return (0x4876DE / 0x488F15 / 0x48965C: "mov eax,node /
-//                    pop / pop / pop", 5 bytes each, replaced by a jump to a recorder that then
-//                    does the same) and, at the next walk, looks at its state: a new node that
-//                    is not active (no running animation, no 0x1000 flag) does no work in the
-//                    walk, exactly like any idle node, so it does not need a full frame. Any
-//                    new node that is active still makes the frame full. Destroy hooks drop a
-//                    node from the new list (no reads of freed memory). PartialCreate: 0 off
-//                    (= 1.9.9), 1 shadow (frames stay full; when creations were the only reason,
-//                    the unchanged cache is first checked against the full walk: shadow_ok /
-//                    shadow_bad / shadow_fallback), 2 on (such frames use the cache; the safety
-//                    net still checks every 120th frame). Ctrl+Shift+F4 cycles shadow -> on ->
-//                    off (F4 was the key hint, now fixed on). Tagged "v1.10".
-//   1.11 2026-12-10  1.10 result: battle walk 6.03 -> 5.57 ms (cached 32.7% -> 45.2%) in one
-//                    pair of runs; at 16,000 new nodes/s fps fell to 4 with the walk only ~10 ms
-//                    of a ~250 ms frame. MEASUREMENT of the rest of the frame (game unchanged):
-//                    - Present: the game's Present wrapper 0x4DA500 (one caller, 0x4E3817; it
-//                      calls device->Present(0,0,0,0) on [[[0x604C34]+0x18]] and handles a lost
-//                      device) is timed: time inside = driver work + waiting for the GPU.
-//                    - frame time = interval between Present calls (avg, max);
-//                    - main-thread CPU per window: QueryThreadCycleTime (precise) and
-//                      GetThreadTimes (coarse cross-check); whole-process CPU (GetProcessTimes),
-//                      so other threads show as process - main.
-//                    - hybrid CPUs (12th-gen laptop: P- and E-cores): the core the game thread is
-//                      on at each Present; frames on a lower efficiency class are counted.
-//                    Reading: main busy ~100% and Present short = one core is the limit;
-//                    Present long = waiting for the GPU; neither = waiting on something else.
-//                    PartialCreate default is now 2 (on). FrameTiming=0 turns this off.
-//                    Tagged "v1.11".
-//   1.11.1 2026-12-10 1.11 result: Present 0.4-0.5 ms (GPU not the limit); game thread ~95% busy
-//                    calm and in battle; battle frame 17-21 ms = walk 4-6 + Present 0.5 + the
-//                    game's own work 12-15 ms. Windows "Best performance" cut E-core frames 44% ->
-//                    4% with no gain at matched battle load (core pinning dropped). 1.11.1 = 1.11
-//                    with the 1.8 sampling profiler ON (Profile=1) to find where those 12-15 ms
-//                    go. Change to the profiler: it now writes a profile for each window of
-//                    ProfileEvery seconds (default 30) and then starts again from zero, so calm
-//                    and battle stretches can be told apart (1.8-1.9.7: one running total).
-//                    Note: sampling pauses the game thread ~1,000 times a second, so frame
-//                    times in this build are a little higher than 1.11. Tagged "v1.11.1".
-//   1.11.2 2026-12-10 1.11.1 result (one battle): per battle frame ~26 ms = game 11.5 + X3Perf 5.3
-//                    (of which 2.2 the 1.7.3 "tree" set: every visited node into a 2 MB table)
-//                    + system 1.8 + 7.1 not listed (only the top 600 addresses were written).
-//                    1.11.2 = 1.11.1 with up to ProfileTop (default 5000) addresses per table and
-//                    window, and the first window's start time fixed (was printed as an unsigned
-//                    underflow). For a second battle profile before 1.12. Tagged "v1.11.2".
-//   1.12 2026-12-10  1.11.2 confirmed (second battle, ~all samples listed): at the battle peak the
-//                    1.7.3 "tree" set cost 2.2 ms per frame (every one of ~58,000 visited nodes
-//                    inserted into a 2 MB table on every full walk). Its only working use is
-//                    PendPrune: drop pending nodes (animation started while not in the scene)
-//                    that this walk found in the scene. 1.12 checks only the pending nodes: at
-//                    the start of each full walk a small exact table of them (plus a 64 Kbit
-//                    filter, 8 KB) is built; each visited node costs one filter bit test, and a
-//                    pending node that is visited is marked "seen". PendPrune drops exactly the
-//                    seen ones. Conservative differences: a node made pending during the walk
-//                    itself is kept (old: dropped if visited later in the same walk); keeping
-//                    more pending nodes can only mark more frames dirty, never fewer.
-//                    Latent 1.7.5 bug fixed in the new path: an overflowed tree table answered
-//                    "in tree" for every node (dropping all pending nodes; never happened: needs
-//                    >131,072 visits). PendMode: 1 new (default), 2 check (old decides, new
-//                    compared: pend_unsafe = new would drop a node old keeps, must stay 0;
-//                    pend_extra_kept = new keeps a node old drops), 0 old. Ctrl+Shift+F1 cycles
-//                    new -> check -> old. The 1.7.3 in-tree / off-tree start counts are not
-//                    collected in modes 1. Also logs the loaded modules (X3Perf.log at start,
-//                    X3Perf-profile.log at the first window) to name the system DLLs in the
-//                    profile. Profiler stays on. Tagged "v1.12".
-//   1.13 2026-12-10  1.12 result: full walk -0.69 ms at matched battle load; check mode 109,261
-//                    decisions, 0 unsafe, 0 extra. Battle frame still ~24 ms: largest game
-//                    function 0x45DC90 (2.3-3.1 ms), D3DX library 1.6 ms, ntdll 0.8 ms.
-//                    MEASUREMENT only (game unchanged):
-//                    - 0x45DC90 (__stdcall, 1 arg: an object whose +0x50 points to 32 lists of
-//                      objects, 0xC apart; called once per object of one class from 0x43AF6F,
-//                      its only caller). Code reading (MEDIUM): for each object of each list it
-//                      walks the object lists the class pairs with, skips by flags, adds the
-//                      two radii (+0xA4), compares |dx|, |dy|, |dz| of the positions at
-//                      [obj+0x70]+0x30/34/38 against that, then a float distance: a pairwise
-//                      collision / proximity test. 1.13 times it at its call site (0x43AF6F
-//                      redirected to a wrapper), counts the inner-loop steps (pairs looked at)
-//                      at 0x45E9D0 (the loop's "next" point: 7 bytes moved into a stub that
-//                      counts first, so the loop's compare flags are untouched), and on every
-//                      30th call counts the objects in each of the 32 lists (read-only).
-//                    - D3DX: the game's 22 imports from d3dx9_37.dll are counted through
-//                      their import-table slots (a stub does "lock inc counter; jmp original").
-//                      Calls through D3DX COM objects (effects) are not seen this way.
-//                    - Profiler: for every sample outside X3TC.exe, the first return address
-//                      into X3TC.exe found on the stack (following a call instruction) is
-//                      recorded ("xcall" table): which game code led into the DLL or system.
-//                    New file X3Perf-collide.log (every 10 s: per-list object maxima, D3DX
-//                    counts). CollideMeasure=0 / D3DXCount=0 switch the parts off.
-//                    Tagged "v1.13".
-//   1.14 2026-12-10  1.13 result: one collision call per frame; calm 442 objects / 85,700 pairs /
-//                    ~0.9 ms; battle peak 1,200 objects / 425,000 pairs / ~4.1 ms; ~10 ns per pair.
-//                    SHADOW PAIR FILTER (game unchanged). Code reading of the pair loop (MEDIUM):
-//                    after cheap flag checks, the type of the two objects picks the test:
-//                      type 0 in the pair (projectiles): |dx|,|dy|,|dz| each <= rsum, else next;
-//                      type 4, or type 0x14 with subtype 0x5C: special code (not predicted);
-//                      type 7 in the pair: each axis <= T7 = round(rsum*3) + 250,000, else next;
-//                      otherwise: trunc(sqrt(float(dx^2+dy^2+dz^2))) > T = round(rsum*1.01)
-//                      means next; anything else runs the game's collision handlers.
-//                    (rsum = sum of the radii at +0xA4; positions [obj+0x70]+0x30/34/38; dx etc.
-//                    32-bit differences as the game computes them.) 1.14 predicts, per pair,
-//                    "certainly a plain reject" with these rules (the float rule with a safety
-//                    margin, and only when every |d| < 2^30), and checks the prediction:
-//                    - model check: the generic accept path's first call 0x45D250 (one caller,
-//                      in this loop) must never run for a pair predicted as a reject
-//                      (model_unsafe must stay 0);
-//                    - snapshot check: the prediction from a copy of all objects taken when the
-//                      pass starts (what 1.15 would use) vs the live values (snap_unsafe =
-//                      copy says reject but live does not: must stay 0).
-//                    Shadow runs on every ColShadowEvery-th call (default 8; it costs ~50 ns per
-//                    pair); other calls are timed as before. The 1.13 pair counter at 0x45E9D0
-//                    is removed (its cost inflated 1.13's times). D3DXCount and Profile default
-//                    to 0 (data collected in 1.13). Tagged "v1.14".
-//   1.14.1 2026-12-10 1.14 result (one battle, 299 M pairs): model_unsafe 0; 59.4% of pairs certain
-//                    geometry rejects, 39.6% flag rejects, 0.5% need the game; but the copy taken
-//                    when the pass starts went stale 415 times, all in the battle (objects moved
-//                    or changed during the pass). 1.14.1 = 1.14 plus a second copy with a refresh
-//                    rule: after every pair that was not a certain reject (where the game's
-//                    collision code may run), both objects are read again into that copy before
-//                    the next pair. snap_unsafe now also counts flag rejects (1.15 would skip
-//                    those from the copy too); new column snap_unsafe_refresh (must be 0 for
-//                    1.15); the first stale cases are written in detail to X3Perf-collide.log
-//                    (types, which object moved or changed, by how much, whether it was in an
-//                    earlier non-reject pair of the same pass). Tagged "v1.14.1".
-//   1.14.2 2026-12-10 1.14.1's stale reports (11 in the first minutes of a battle) were all one case:
-//                    a projectile (type 0) destroyed during the pass (flag 0x08000000 set) is still
-//                    tested by the game against the remaining lists, using its real position; our
-//                    reader replaced the position of any flagged object with 0, so copy and live
-//                    disagreed. Fix: positions are always read (SEH-guarded); a flagged inner
-//                    object is still a flag reject before positions matter. Also: the rest of the
-//                    1.14.1 reports were ships destroyed during the pass (copy: far apart; live:
-//                    flagged): both are rejects, so "unsafe" now means the copy says reject (either
-//                    kind) and the live values say the game may act. Tagged "v1.14.2".
-//   1.15 2026-12-10  1.14.2 result (one battle, 246 M pairs checked): model_unsafe 0, snap_unsafe 0,
-//                    snap_unsafe_refresh 0; 99.2% of pairs certain rejects (60.8% geometry, 38.4%
-//                    flags). PAIR SKIPPING (ColMode=2 "on"; Ctrl+Shift+F12 cycles on -> shadow ->
-//                    off). At the start of each pass the objects of the 32 lists are copied into
-//                    compact per-list arrays (flags, type, radius, position). At each pair start
-//                    (0x45DE54) X3Perf walks the inner list itself, following the game's live
-//                    "next" pointers (so objects added or removed during the pass are seen), and
-//                    for every object decides from the copy whether the pair is a certain reject
-//                    (the 1.14 rules); it stops at the first pair the game must look at and hands
-//                    it to the game unchanged (ESI and [ESP+0x14] = that object), or, at the end
-//                    of the list, continues where the game's loop ends (0x45E9E1). Objects not
-//                    in the copy are read live. After every pair handed to the game, both of its
-//                    objects are read again into the copy (the 1.14.1 refresh rule). Skipped pairs
-//                    are pairs the game would have rejected without doing anything; their only
-//                    effects were stack temporaries that the next processed pair rewrites.
-//                    In "on", every 64th pass runs as a shadow pass instead (no skipping) so the
-//                    model and copy checks keep running. Tagged "v1.15".
-//   1.15.1 2026-12-10 1.15 first minute (calm): correct (0 unsafe) but a skipping pass took 0.95-1.0 ms
-//                    vs ~0.85 ms for the game's own loop: following the live next pointer one object
-//                    at a time is a chain of dependent memory loads, which was most of the game's own
-//                    cost too. 1.15.1 keeps following and checking the live pointers (same safety)
-//                    but prefetches the headers of the next 8 objects in the copy's order, so those
-//                    loads overlap instead of waiting one after another; the per-pair test is
-//                    inlined and the position lookup at entry is done once. Tagged "v1.15.1".
-//   1.15.2 2026-12-10 1.15.1 A/B (one battle, matched by object count): on 3-12% faster than off
-//                    (1.05 vs 1.08 ms calm, 2.24 vs 2.44 ms at 800-899 objects); 0 unsafe; no oddities
-//                    seen. 1.15.2 = 1.15.1 plus ColABSeconds: when > 0, Collision switches on <-> off
-//                    by itself every that many seconds (logged like the hotkey), for an unattended
-//                    overnight A/B with the x3perf.battleloop script. Tagged "v1.15.2".
-//   1.15.3 2026-12-11 1.15.2 overnight (16.6 h, 94 battles, automatic on/off every 210 s): 0 crashes;
-//                    shadow checks 4.9 billion pairs, model / copy / refresh unsafe all 0; 0 cache
-//                    safety failures. Matched by object count, on vs off: calm (400-499 objects)
-//                    0.866 vs 0.821 ms (+5%, the copy costs more than it saves); 800-899 1.81 vs
-//                    2.07 ms (-12%); 1200-1299 2.93 vs 3.48 ms (-16%); 1500-1599 3.77 vs 4.43 ms.
-//                    1.15.3: in "on", a pass skips only when the previous count of objects was at
-//                    least ColSkipMinObjects (default 500); smaller passes run the game's own loop
-//                    (counted as collide_calls). Automatic A/B off by default (ColABSeconds=0).
-//                    Tagged "v1.15.3".
-//   1.16 2026-12-11  ORDER SHADOW (measurement; game unchanged). 1.15.x skipping still follows the
-//                    game's live "next" pointers, and that chain of dependent loads is most of the
-//                    cost. A big gain needs trusting the copy's order instead, which is only safe if
-//                    the 32 lists do not change during a pass, or change in ways that can be seen
-//                    cheaply. Code reading (MEDIUM): the list headers are 12 bytes {Head, 0,
-//                    TailPred} (head / tail-pred lists; the end marker is header+4); objects are
-//                    added at the tail (inline AddTail at 0x443802 and 0x44A4C2 among 29 AddTail
-//                    sites in the exe); after a handler the pair loop checks whether the current
-//                    objects are still linked (0x45E0D6, 0x45E0EF), so handlers can unlink objects.
-//                    1.16 checks, at every pair of a shadow pass, whether the object the game is
-//                    on is the one the copy's order predicts (same list, next index), and counts
-//                    the differences by kind: object not in the copy (appended at the tail or
-//                    elsewhere), copy objects skipped (removed), going backwards, other list. The
-//                    first cases are written in detail to X3Perf-collide.log (ORDER lines).
-//                    Shadow every 2nd pass in this build's ini (ColMode=1, ColShadowEvery=2).
-//                    Tagged "v1.16".
-//   1.16.1 2026-12-11 1.16 result (calm + one battle, 866 M objects checked): 99.9997% as the copy's
-//                    order predicts; 0 removed, 0 reordered, 0 other list; differences were only new
-//                    objects (2,668 sightings at the end of the copy's list, 7 before it; one event:
-//                    two objects added to list 7 during one pass). 1.16.1 = 1.16 with fuller ORDER
-//                    lines: the outer object's own list and index, the new object's live prev / next
-//                    and their copy positions, the list header's head / tail-pred now and at the copy,
-//                    to tell a mid-list insertion from a misreading. Tagged "v1.16.1".
-//   1.16.2 2026-12-11 1.16.1 result (two battles, 1.27 billion objects checked): all 7,245 tail sightings
-//                    are plain tail additions (new.prev = the copy's last object, new.next = the end
-//                    marker, header tail-pred changed: visible with one read). 8 other sightings
-//                    were not described because tail lines used up the 150-line limit. 1.16.2: limit
-//                    per kind (20 lines for NEW-AT-TAIL, 150 for everything else). Tagged "v1.16.2".
-//   1.17 2026-12-11  1.16.2 result (two battles, 1.28 billion objects checked): all 10 other cases were
-//                    tail additions too, seen at a loop start (the outer was its list's last object,
-//                    or the list was empty). Over 1.16-1.16.2 (~3.1 billion checks): no object ever
-//                    removed or reordered during a pass; objects only added at a list's tail.
-//                    TRUSTED-ORDER SKIPPING (ColMode=2 on): from the game's current object, X3Perf
-//                    runs through the copy's array for that list (no pointer chasing) and stops at
-//                    the first pair the game must look at. Before handing that object to the game it
-//                    checks that the object's live "prev" is the copy's previous object (else: falls
-//                    back to the 1.15.1 live walk from the current object). At the end of the array
-//                    it checks that the list header's tail-pred is unchanged and that the last copy
-//                    object's live "next" is the end marker (else: live walk, which sees objects
-//                    added at the tail). Objects not in the copy: live walk. Skipping an object that
-//                    was removed is harmless (the game would not visit it). Every 64th pass is a
-//                    shadow pass with the order check and the 1.14 checks. ColSkipMinObjects
-//                    default 0. Tagged "v1.17".
-//   1.17.1 2026-12-11 1.17 result (one battle with on/off): 0 unsafe, 0 order differences, 1.57 billion
-//                    trusted skips; battle passes 22-35% faster than off (1000-1099 objects 2.06 vs
-//                    3.15 ms) but calm unchanged (0.892 vs 0.898 ms): ~3,100 hand-offs per calm pass
-//                    (1,800 loop starts + 1,300 handed pairs, mostly with the 3 type-4 objects) at
-//                    ~200 ns each (two hash lookups, a refresh with two more, three SEH frames).
-//                    1.17.1, same checks, less work per hand-off: the copy position of the next
-//                    object is predicted from the last handed object (its successor), the list heads
-//                    and the outer's own position, falling back to the hash only on a miss; the
-//                    outer's record is cached; the refresh after a handed pair writes straight into
-//                    the two known records; one SEH frame per hand-off. Tagged "v1.17.1".
-//   1.17.2 2026-12-11 1.17.1 result: hand-offs now cheap (0 hash lookups in calm) but calm passes still
-//                    unchanged (0.809 on vs 0.810 ms off), so the hand-off cost was not the reason.
-//                    1.17.2 = 1.17.1 with the sampling profiler on (Profile=1, 20-second windows) to
-//                    see where an "on" calm pass spends its time. No code change. Tagged "v1.17.2".
-//   1.17.3 2026-12-11 1.17.2 profile (calm, ~440 objects; on vs off): the game's collision loop fell from
-//                    0.498 to 0.059 ms per frame with skipping on, but X3Perf's own scan took 0.418 ms:
-//                    the per-pair test on the 36-byte copy records cost ~5 ns a pair, about what the
-//                    game's own cheap rejects cost. 1.17.3: a compact 20-byte record per object
-//                    (x, y, z, radius, kind + "rejected by flags") built with the copy, and a tighter
-//                    test: the outer object's values are taken once per hand-off; kinds: 0 (type 0),
-//                    special (type 4, type 0x14 / 0x5C: never predicted), 7, generic. Rules as 1.14
-//                    (type 0: any axis > rsum; type 7: any axis > 3*rsum + 250,000, rsum < 2^28;
-//                    generic: m - (m >> 22) - 2 > rsum + (rsum >> 6) + 2, a slightly wider (safer)
-//                    bound than round(rsum * 1.01), m < 2^30, rsum < 2^28). Shadow passes keep the
-//                    1.14 rules. Profiler off again. Tagged "v1.17.3".
-//   1.18 2026-12-11  1.17.3 result: collision pass on vs off, calm 0.626 vs 0.833 ms (-25%), battle
-//                    -39 to -46% (1200-1299 objects 2.02 vs 3.44 ms); 0 unsafe. 1.17.2's calm profile:
-//                    ntdll.dll 0.80 ms per frame (one spot, 0x77D2A190, 0.41 ms), d3dx9_37 0.35 ms,
-//                    top game function 0x4B1370 (a per-frame list walk calling handlers) 0.49 ms.
-//                    MEASUREMENT: 1.17.3 plus, at start, the export tables of ntdll, kernelbase,
-//                    kernel32, d3dx9_37, d3d9 and the C runtime written to X3Perf-exports.log, so the
-//                    DLL addresses in the profile can be named; profiler on (30 s windows).
-//                    Tagged "v1.18".
-//   1.18.1 2026-12-11 1.18 profile: the 0.4 ms ntdll spot is ZwWaitForAlertByThreadId called from
-//                    SleepConditionVariableSRW inside the Intel D3D9 driver (igd9trinity32): the game
-//                    thread waiting on the driver, not game work. Next: ~0.15-0.2 ms per frame in
-//                    registry and device calls (ZwOpenKeyEx, ZwDeviceIoControlFile, SetupAPI) from
-//                    XInputGetState with no controller connected; the game calls it from three places
-//                    (0x4CE458, 0x4D420B, 0x4D5DE4 via the thunk 0x4FB456 = jmp [0x532304]); while the
-//                    game was in the background its loop spun on the same call for 7.5 minutes.
-//                    1.18.1 = 1.18 + the import slot 0x532304 pointed at Hook_XInputGetState: every call
-//                    counted and timed (X3Perf-input.log); XInputMode 0 OFF / 1 SHADOW (default: counts
-//                    what a "not connected" cache would have answered, and any time it would have been
-//                    wrong) / 2 ON (a slot that reported "not connected" answers that itself for
-//                    XInputRetryMs = 1000 ms, then asks XInput again). Ctrl+Shift+Insert cycles.
-//                    Fix (same version, first build crashed at injection, c0000409 / invalid
-//                    parameter at X3Perf.dll+0x1876C): the longer spoken "ready" line passed the
-//                    200-character speech buffer; buffer now 512 and the text is cut to fit.
-//                    Tagged "v1.18.1".
-//   1.18.2 2026-12-11 1.18.1 result (calm): one XInputGetState call per frame (0x4D5DE4), ~0.21 ms each
-//                    with no controller; Shadow: cache never wrong, failed calls never write the state;
-//                    On vs Off: frame 9.66 vs 9.87 ms, game-thread CPU 884 vs 904 ms per second (On ran
-//                    ~20 s). 1.18.2 = WEEKEND BUILD, no code change: XInputMode default 2 (On) for a
-//                    long On run, profiler off, ColABSeconds=210 (collision switches On <-> Off every
-//                    210 s, the 1.15.2 method) for a long trusted-order on/off comparison with the
-//                    72-hour battle loop. Tagged "v1.18.2".
-//   1.18.3 2026-12-14 1.18.2 weekend result (65.3 h, ~390 battles): 1.21 trillion trusted skips, 0 unsafe,
-//                    0 safety failures; collision pass -33% calm, -45..-50% at 800-1500 objects; frame
-//                    -1.4% calm, -5..-9% in battle; controller check: 1 XInput call per second, never wrong.
-//                    1.18.3 = 1.18.2 + shot counter: once per collision pass list 0 (empty in calm, fills
-//                    only in fights) is read and compared with the previous pass: new objects = shots
-//                    fired, objects gone = shots ended, lifetime, new objects by type/subtype; one line
-//                    per second and one per battle in X3Perf-shots.log (ShotCount=1). Measurement only.
-//                    Settings back to a hands-on test: ColABSeconds=0 (collision on), controller On,
-//                    profiler off. Tagged "v1.18.3".
-//
-// Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
-//
-//   0x0048FDF0  walk driver, called once per frame from the main loop (0x404AEE)
-//   0x0048FB50  recursive per-node visit (__thiscall, ECX = node), post-order
-//   0x0048FB84  first instruction after the child loop (the per-node work)
-//   0x00604708  number of nodes the walk collected this frame (max 1024)
-//
-// Node fields (MEDIUM): +0x00 next sibling, +0x0C child list (sentinel-terminated),
-// +0x1F4 flags, +0x258 link id. A node is "active" if (link != 0 and flag 0x200
-// clear) or flag 0x1000 set; otherwise the original code does nothing for it.
-//
-// Safety: signature check on every byte the hooks and the self-only thunk rely
-// on; nothing is patched on any mismatch. REPLACEMENT is off unless
-// AllowReplacement=1. Build as 32-bit (x86) only. See README.md.
-
 #if !defined(_M_IX86)
 #error X3Perf must be built as 32-bit x86 (use the "x86 Native Tools Command Prompt").
 #endif
-
 #define WIN32_LEAN_AND_MEAN
+// ===========================================================================================
+// X3Perf.dll - performance patches for X3: Terran Conflict 3.4 (Steam), loaded into the running
+// game by X3PerfInject.exe. Nothing on disk is changed.
+//
+// HOW TO READ THIS FILE
+//   Every feature follows the same pattern:
+//     1. A signature check: the exact bytes at the game address must match (BytesMatch), or the
+//        feature is not installed. All addresses are for X3TC.exe 3.4 at base 0x00400000.
+//     2. A redirect: a call target, a jump or an import slot is pointed at code in this file.
+//     3. A fast path with a switch back to the game's own code (hotkey and X3Perf.ini), plus
+//        Shadow / Compare / Check modes that run both and count disagreements.
+//     4. A safety net at runtime (periodic checked walks, shadow passes, SEH around every read of
+//        game memory). Any failure returns the feature to the game's code for the session.
+//   All patched code runs on the game's main thread. Extra threads: install, speech, beep,
+//   profiler sampler (Profile=1) and the writer-trace helper (WriterTrace=1).
+//
+// SECTION MAP (in file order)
+//   Target addresses, state ............. ADDR_DRIVER / SIG_VISIT, g_* walk state, Log
+//   Calling into the game ............... RD, IsActive, VisitSelf, CallSelf, CallOriginal
+//   Relevant set and filters ............ RelLookup / RelInsert / FiltMaybe / RelAddActive
+//   Pending "seen" check ................ PseenBuild / PseenVisit / PseenWasSeen
+//   Walker (REPLACEMENT / COMPARE) ...... Walk, WalkLoop, WalkResume, StackCheck
+//   Keyframe search hints ............... KeySearchC, KeyStub0-2, PrefetchKeys
+//   Millisecond loop, transform timing .. Hook_MsInc, Hook_Tf0 / Hook_Tf1
+//   Cached walk ......................... CachedRoot, TopLevelVisit, Hook_Visit
+//   Idle-root skip ...................... LooseLoopC / Hook_Loose, SceneLoopC / Hook_Scenes
+//   Rotation maths ...................... DetectCpu, ResolvePath, MathDispatch, Hook_Slerp
+//   Speech .............................. SpeechThread, Announce
+//   Change hooks (cache invalidation) ... CHG table, ChgStub*, ChgCheck, StartPost, SortPre/Post
+//   Pending set, new nodes .............. PendAdd / PendPrune, NewNodeRecord, Hook_NewA/B/X
+//   Census and cache checks ............. ProjectPass, SimulateCached, CensusCheck, DumpHooks
+//   Writer trace (debug registers) ...... WriterVeh, DbgThread, ArmWatch, WatchSwap
+//   Sampling profiler ................... ProfThread, ProfAdd, ProfDump
+//   Frame timing ........................ Hook_Present, CpuNow, FlushWindow
+//   Collision pass ...................... CountColObjects, SnapTake, ArrTake, SkipFrom,
+//                                         PredictPairI, OrderCheck, ColPairShadow,
+//                                         Hook_PairStart, Hook_GenPass, Hook_Collide
+//   Shot counter ........................ ShotWalk, ShotPass, ShotTick
+//   D3DX counters, export map ........... PrepareD3DXCounters, WriteExportMap
+//   Controller check .................... Hook_XInputGetState, XinCheck, XinPatch
+//   Hotkeys and per-frame driver ........ PollHotkey, Hook_Driver
+//   Patching helpers .................... BytesMatch, MakeTrampoline, WriteJump, SuspendOthersSafely
+//   Setup ............................... InstallThread, DllMain
+//
+// MORE
+//   ARCHITECTURE.md (components, addresses, safety checks), USAGE.md (settings, hotkeys, logs),
+//   CHANGELOG.md (what changed in each version and what testing showed; the long version history
+//   that used to open this file lives there now, and in the sealed 1.18.3 folder).
+//   Development standards: STYLE_GUIDE.md.
+//
+// Version 1.19 (stage 1 of the style pass): comments only. The compiled code is meant to be
+// identical to 1.18.3, so runtime strings (log headers, the spoken "ready" line) still say 1.18.3.
+// ===========================================================================================
+
 #include <windows.h>
 #include <tlhelp32.h>
 #include <stdio.h>
@@ -591,14 +66,14 @@
 #include <vector>        // v1.2: COMPARE sequences
 #include <intrin.h>      // v1.3.1: __rdtsc
 #include <immintrin.h>   // v1.4: _xgetbv (instruction only; no SSE code is generated in this file)
-#include "Slerp.h"       // v1.4
+#include "Slerp.h"
 #include <sapi.h>         // v1.5: Windows speech
-#pragma comment(lib, "ole32.lib")   // v1.5
+#pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "sapi.lib")    // v1.5: CLSID_SpVoice / IID_ISpVoice
 #pragma comment(lib, "user32.lib")   // v1.2 build fix: GetAsyncKeyState (hotkey)
 #pragma comment(lib, "winmm.lib")    // v1.8: timeBeginPeriod (1 ms sleep resolution for the sampler)
-#include <mmsystem.h>                // v1.8
-#include <algorithm>                 // v1.8
+#include <mmsystem.h>
+#include <algorithm>
 // v1.2: C4733 warns that VisitSelf writes FS:[0]. That is intended: it rebuilds the
 // game's own SEH frame, and the handler (0x5304D0) lives in X3TC.exe, which is what
 // Windows checks it against, not this DLL.
@@ -609,7 +84,7 @@
 // ---------------------------------------------------------------------------
 static const DWORD ADDR_DRIVER    = 0x0048FDF0;
 static const DWORD ADDR_VISIT     = 0x0048FB50;
-static const DWORD ADDR_SELFWORK  = 0x0048FB84;   // v1.2
+static const DWORD ADDR_SELFWORK  = 0x0048FB84;
 static const DWORD ADDR_COLLECTED = 0x00604708;
 
 static const BYTE SIG_DRIVER[] = { 0xA1,0x4C,0x46,0x60,0x00, 0x53, 0x56, 0x8B,0x70,0x28,
@@ -647,11 +122,11 @@ static const char* MODE_NAMES[] = { "ORIGINAL", "COMPARE", "REPLACEMENT", "CACHE
 // ---------------------------------------------------------------------------
 static HMODULE g_self;
 static FILE*   g_log;
-static FILE*   g_cmpLog;                 // v1.2
+static FILE*   g_cmpLog;
 static int     g_mode = MODE_ORIGINAL;   // v1.2: requested mode
 static int     g_frameMode;              // v1.2: mode used for the current frame
-static int     g_allowReplacement;       // v1.2
-static int     g_maxMismatchDetails = 50;// v1.2
+static int     g_allowReplacement;
+static int     g_maxMismatchDetails = 50;
 
 static DWORD g_trampDriver;
 static DWORD g_trampVisit;
@@ -660,12 +135,12 @@ static bool  g_hasSSE;                    // v1.4: set by DetectCpu() before any
 static volatile LONG g_inWalk;           // v1.2: 1 while a top-level visit is running
 static volatile LONG g_recording;        // v1.2: COMPARE: record nested visits
 static volatile LONG g_visits;
-static LONG  g_active;                   // v1.2
+static LONG  g_active;
 static unsigned __int64 g_selfTicks;     // v1.3.1: TSC ticks spent in per-node work this frame
 static double g_tscPerMs;                // v1.3.1: TSC calibration
 static unsigned __int64 g_selfTicksSum;  // v1.3.1: per-second accumulator
-static HWND  g_gameWnd;                  // v1.3.1
-static char  g_baseTitle[256];           // v1.3.1
+static HWND  g_gameWnd;
+static char  g_baseTitle[256];
 
 // v1.2: COMPARE state
 static std::vector<DWORD> g_dry, g_live;
@@ -682,6 +157,8 @@ static ULONGLONG g_visitsSum, g_activeSum;
 static DWORD  g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks, g_mismatchDetails;
 static bool   g_hotkeyDown;
 
+// Writes one formatted line to a log file and flushes it at once (so a crash loses nothing).
+// A NULL file (log not opened) is ignored.
 static void Log(FILE* f, const char* fmt, ...)
 {
     if (!f) return;
@@ -694,6 +171,8 @@ static void Log(FILE* f, const char* fmt, ...)
 // ---------------------------------------------------------------------------
 #define RD(a) (*(volatile DWORD*)(a))
 
+// True if scene node n does animation work this frame: it has a cut (+0x258) and is not
+// paused (flag 0x200 in +0x1F4), or it is forced active (flag 0x1000). Same test as the game's.
 static inline bool IsActive(DWORD n)
 {
     DWORD flags = RD(n + 0x1F4);
@@ -723,6 +202,7 @@ __declspec(naked) static void VisitSelf(void)
     }
 }
 
+// Runs the game's own per-node work for one node (no children): VisitSelf with ECX = node.
 __declspec(noinline) static void CallSelf(DWORD node)
 {
     __asm {
@@ -731,6 +211,8 @@ __declspec(noinline) static void CallSelf(DWORD node)
     }
 }
 
+// Runs the game's complete original visit (node and its whole subtree) via the trampoline.
+// Used for subtrees deeper than our stack and in ORIGINAL / COMPARE modes.
 __declspec(noinline) static void CallOriginal(DWORD node)
 {
     __asm {
@@ -801,6 +283,8 @@ static RelTable* g_relBuild = &g_relB;     // being built by this frame's walk
 static bool  g_relValid;
 static DWORD g_relOverflows;
 static inline DWORD RelHash(DWORD k) { return ((k >> 3) * 2654435761u) >> (32 - REL_BITS); }
+// Relevant-set lookup (open addressing, generation-tagged so clearing is O(1)).
+// Returns the node's flags: 1 = cached node, 2 = ancestor of a cached node, 0 = not relevant.
 static BYTE RelLookup(DWORD k)
 {
     RelTable* t = g_rel;
@@ -811,6 +295,7 @@ static BYTE RelLookup(DWORD k)
         h = (h + 1) & (REL_SIZE - 1);
     }
 }
+// Inserts key k with flags f into relevant table t (flags are OR-ed if present).
 static bool RelInsert(RelTable* t, DWORD k, BYTE f)     // true if new
 {
     DWORD h = RelHash(k);
@@ -832,10 +317,11 @@ static ULONGLONG g_totFiltSkip, g_totFiltPass, g_totFiltFalse, g_totRootDirect; 
 static inline DWORD FiltHash(DWORD k) { return ((k >> 3) * 0x85EBCA6Bu) >> (32 - FILT_BITS); }
 static inline void FiltSet(DWORD* f, DWORD k) { DWORD h = FiltHash(k); f[h >> 5] |= 1u << (h & 31); }
 static inline bool FiltMaybe(DWORD k) { DWORD h = FiltHash(k); return ((g_filt[h >> 5] >> (h & 31)) & 1) != 0; }
+// Starts building the next relevant set and filter (double-buffered; swapped in by RebuildCache).
 static void RelStartBuild(void)
 {
     g_relBuild->curGen++; g_relBuild->count = 0; g_relBuild->valid = true;
-    memset(g_filtBuild, 0, sizeof(g_filtA));                          // v1.8.1
+    memset(g_filtBuild, 0, sizeof(g_filtA));
 }
 // Called by the walker for an active node n whose frame is g_stack[sp-1]: n and every node
 // below it on the stack (its ancestors) become relevant.
@@ -854,6 +340,7 @@ static void RelAddActive(DWORD n, int sp)
 static RelTable g_treeA, g_treeB;
 static RelTable* g_tree = &g_treeA;  static RelTable* g_treeBuild = &g_treeB;
 static bool g_treeValid;
+// Tree set (1.7.3): was node k visited by the last full walk? Used by PendMode 0 / 2 only.
 static BYTE TreeLookup(DWORD k)
 {
     RelTable* t = g_tree;
@@ -864,6 +351,7 @@ static BYTE TreeLookup(DWORD k)
         h = (h + 1) & (REL_SIZE - 1);
     }
 }
+// Adds a visited node to the tree set being built (gives up, marking it invalid, if over half full).
 static inline void TreeAdd(DWORD n)
 {
     RelTable* t = g_treeBuild;
@@ -888,6 +376,8 @@ static DWORD g_pendPrunedWin, g_pendUnsafeWin, g_pendExtraWin, g_pendCountLast;
 static ULONGLONG g_totPendUnsafe, g_totPendExtra, g_totPendPruned;
 static inline DWORD PseenHash(DWORD k) { return (k >> 3) * 2654435761u; }
 static inline DWORD PseenFiltHash(DWORD k) { return ((k >> 3) * 0x85EBCA6Bu) >> (32 - PSEEN_FILT_BITS); }
+// Builds the per-walk "seen" table for the pending nodes (PendMode 1): a small hash table plus
+// an 8 KB bit filter, so each node the walk visits costs one bit test (PseenVisit).
 static void PseenBuild(const std::vector<DWORD>& list)
 {
     memset(g_pseenFilt, 0, sizeof(g_pseenFilt));
@@ -925,17 +415,20 @@ static bool PseenWasSeen(DWORD n)               // false = not seen or unknown (
         h = (h + 1) & g_pseenMask;
     }
 }
+// Makes the nodes that did work in this full walk the new cache: per-root ranges (g_croots),
+// node list (g_cache), hint slots, and swaps in the relevant set / filter built by the same walk.
+// Then prunes the pending set. Called only after a clean, fully checked full walk.
 static void RebuildCache(void)
 {
-    g_croots.clear();                                                  // v1.7.5
+    g_croots.clear();
     for (size_t i = 0; i < g_frameRoots.size(); i++)
         if (g_frameRoots[i].e > g_frameRoots[i].b) g_croots.push_back(g_frameRoots[i]);
     g_cache.swap(g_actual); g_cacheValid = true;
     if (g_hints.size() < g_cache.size()) g_hints.resize(g_cache.size() + 1024);   // v1.9 (old slots: checked before use)
     RelTable* t = g_rel; g_rel = g_relBuild; g_relBuild = t;
-    DWORD* f = g_filt; g_filt = g_filtBuild; g_filtBuild = f;          // v1.8.1
+    DWORD* f = g_filt; g_filt = g_filtBuild; g_filtBuild = f;
     g_relValid = g_rel->valid;
-    PendPrune();                                                       // v1.7.5
+    PendPrune();
 }
 
 // v1.7.1: parent pointer check (R6) for every active node
@@ -972,6 +465,7 @@ static void StackCheck(DWORD n, int sp, const char* why)
     }
 }
 
+// Prefetches the three lines of a node the walker reads first: links, flags (+0x1F4), cut (+0x258).
 static inline void Prefetch3(DWORD n)
 {
     if (!n) return;
@@ -981,6 +475,8 @@ static inline void Prefetch3(DWORD n)
 }
 
 static void WalkLoop(int sp, bool dry);
+// Full walk of one root's subtree in the game's exact order (iterative version of 0x48FB50).
+// dry = true (COMPARE): only records which nodes would do work, calls nothing in the game.
 static void Walk(DWORD root, bool dry)
 {
     g_stack[0].node = root;
@@ -1014,12 +510,12 @@ static void WalkLoop(int sp, bool dry)
             else { g_visits++; if (g_censusOn) { if (g_pendModeFrame != 1) TreeAdd(c); if (g_pseenOn) PseenVisit(c); } }   // v1.7.3; v1.12
         } else {                                  // all children done: this node's own work
             DWORD n = f->node;
-            bool did = false;                                 // v1.7
+            bool did = false;
             if (!dry && IsActive(n)) {
                 g_active++;
                 if (g_censusOn) {
                     g_actual.push_back(n);                // v1.6: active at the moment of its own work
-                    RelAddActive(n, sp);                  // v1.7.1
+                    RelAddActive(n, sp);
                     if (g_diagOn) {                       // v1.7.5: diagnostics only in CACHE-COMPARE
                         DWORD wp = sp >= 2 ? g_stack[sp - 2].node : 0;   // v1.7.1: parent as the walk sees it
                         DWORD pp = RD(n + 0x18);
@@ -1143,12 +639,16 @@ static void SlotRecord(KeyHint* h, const int* rec)
     h->last[4] = rec[8] ? (const char*)rec[9] + rec[8] * 0x14 - 0x14 : 0;
     h->last[5] = rec[10] ? (const char*)rec[11] + rec[10] * 0x0C - 0x0C : 0;
 }
+// Replacement for the game's binary key search (0x497390) at the three ScenePose call sites.
+// Tries last frame's index i, then i+1, accepting one only if KeyFits proves it is the answer;
+// otherwise runs the game's search. In KeyCompare mode both run and the game's answer wins.
+// n = key count, a = key array, t = time, ch = channel 0-2, rec = ScenePose path record.
 static int __cdecl KeySearchC(int n, const int* a, int t, int ch, const int* rec)
 {
     g_ksCalls++;
     KeyHint* h = g_hintCur;
     if (!h || !g_keyFast) { g_ksNoSlot++; return OrigKeySearch(n, a, t); }
-    if (h->rec != rec) SlotRecord(h, rec);                           // v1.9.1
+    if (h->rec != rec) SlotRecord(h, rec);
     int r = -1;
     if (g_keyHint && h->arr[ch] == a) {
         int i = h->idx[ch];
@@ -1205,6 +705,9 @@ static const BYTE  SIG_TF1[5] = { 0x8B,0x50,0x18,0x39,0x1A };      // mov edx,[e
 static DWORD g_tfBack0 = 0x004729BE, g_tfBack1 = 0x004729F1;
 static bool  g_tfOk;
 static DWORD g_tfT0Lo, g_tfT0Hi, g_tfSumLo, g_tfSumHi, g_tfCalls;
+// HOOK CONTRACT  0x4729B9 (start of the transform pass), entered by a 5-byte jmp.
+//   Saves the TSC in g_tfT0; preserves EAX / EDX; re-executes the displaced
+//   "mov eax,[0x60464C]" and jumps back to 0x4729BE. Signature: SIG_TF0.
 __declspec(naked) static void Hook_Tf0(void)
 {
     __asm {
@@ -1219,6 +722,9 @@ __declspec(naked) static void Hook_Tf0(void)
         jmp  dword ptr [g_tfBack0]
     }
 }
+// HOOK CONTRACT  0x4729EC (end of the transform pass), entered by a 5-byte jmp.
+//   Adds the elapsed TSC to g_tfSum; preserves EAX / EDX; re-executes "mov edx,[eax+18h] /
+//   cmp [edx],ebx" and jumps to 0x4729F1 with the flags of that cmp intact. Signature: SIG_TF1.
 __declspec(naked) static void Hook_Tf1(void)
 {
     __asm {
@@ -1237,6 +743,11 @@ __declspec(naked) static void Hook_Tf1(void)
         jmp  dword ptr [g_tfBack1]             // flags of the cmp go to the je at 0x4729F1
     }
 }
+// HOOK CONTRACT  0x48FD45 (13-byte increment of the per-millisecond event loop), entered by a jmp.
+//   In: EBX = current millisecond i, [esp+10h] = loop end (the game's own frame layout).
+//   Fast: steps EBX straight to the next j with j % 33 == 1 (the only ms where the game acts) and
+//   jumps to the loop top 0x48FC60, or to the exit 0x48FD52 at the end. Original: i + 1, same exits.
+//   Uses EAX / EDX (dead at this point in the game's code); ECX preserved. Signature: SIG_MSINC.
 __declspec(naked) static void Hook_MsInc(void)
 {
     __asm {
@@ -1282,6 +793,8 @@ __declspec(naked) static void Hook_MsInc(void)
         jmp  dword ptr [g_msLoopTop]
     }
 }
+// Prefetches the key data a node's pose code will read next, using last frame's addresses
+// from its hint slot: the path record, keys i and i+1 of channels 0-2, and the 6 last keys.
 static inline void PrefetchKeys(const KeyHint* h)
 {
     if (!h->rec) return;
@@ -1299,11 +812,13 @@ static inline void PrefetchKeys(const KeyHint* h)
     for (int j = 0; j < 6; j++) if (h->last[j]) _mm_prefetch(h->last[j], _MM_HINT_T0);
 }
 static bool BytesMatch(DWORD addr, const BYTE* sig, size_t n);
+// True if the call site still holds "call 0x497390" (E8 + rel32): signature check for KeyStub.
 static bool KeySiteMatches(DWORD site)
 {
     BYTE sig[5]; sig[0] = 0xE8; *(DWORD*)(sig + 1) = ADDR_KEYSEARCH - (site + 5);
     return BytesMatch(site, sig, 5);
 }
+// Points an existing 5-byte call instruction at a new target (the E8 opcode is kept).
 static bool WriteCall(DWORD site, DWORD target)
 {
     DWORD old;
@@ -1315,6 +830,10 @@ static bool WriteCall(DWORD site, DWORD target)
     return true;
 }
 
+// Cached-frame visit of one root: idle roots are ruled out by a direct compare or the bit
+// filter; the expected root runs its cached nodes' work in order with prefetching ahead.
+// Returns false if the root order differs from the cache (caller walks this root in full); a
+// change during the walk resumes a full walk right after the current node (WalkResume).
 static bool CachedRoot(DWORD node)
 {
     // v1.8.1: the next expected cached root is always in the relevant set (its cached nodes
@@ -1333,11 +852,11 @@ static bool CachedRoot(DWORD node)
     const RootRec& r = g_croots[g_cRootIdx++];
     const DWORD* c = &g_cache[0];
     const bool pf = g_hasSSE;                                   // prefetch is an SSE instruction
-    const bool pk = pf && g_keyOk && g_keyFast && g_keyPrefetch && g_hints.size() >= r.e;   // v1.9.1
+    const bool pk = pf && g_keyOk && g_keyFast && g_keyPrefetch && g_hints.size() >= r.e;
     if (pf)                                                     // v1.7.6: warm the first few nodes
         for (DWORD k = r.b; k < r.e && k < r.b + g_pfDist; k++) {   // v1.9.7: distance setting
             PrefetchNode(c[k]);
-            if (pk) PrefetchKeys(&g_hints[k]);                  // v1.9.1
+            if (pk) PrefetchKeys(&g_hints[k]);
         }
     for (DWORD i = r.b; i < r.e; i++) {
         if (pf && i + g_pfDist < r.e) {                         // v1.9.7: distance setting
@@ -1348,9 +867,9 @@ static bool CachedRoot(DWORD node)
         g_visits++;
         if (!IsActive(n)) continue;
         g_active++;
-        g_hintCur = (i < g_hints.size()) ? &g_hints[i] : 0;     // v1.9
+        g_hintCur = (i < g_hints.size()) ? &g_hints[i] : 0;
         CallSelf(n);                                            // v1.7.6: no per-node timer here
-        g_hintCur = 0;                                          // v1.9
+        g_hintCur = 0;
         if (g_walkDirtyNew) {                                   // a change during the walk: resume in full
             g_cfFallback = true; g_cfResumes++; g_totCfResumes++;
             if (!WalkResume(n, node)) {
@@ -1380,7 +899,7 @@ static void __cdecl TopLevelVisit(DWORD node)
     int mode = g_frameMode;
     g_inWalk = 1;
     if (mode == MODE_REPLACEMENT || mode == MODE_CACHED) {      // v1.7.5: + CACHED
-        g_curRoot = node;                         // v1.7
+        g_curRoot = node;
         if (g_frameCached && !g_cfFallback && CachedRoot(node)) { g_inWalk = 0; return; }
         size_t b = g_actual.size();
         Walk(node, false);
@@ -1454,9 +973,12 @@ static DWORD g_sceneVisits;               // v1.9.9: per window
 static ULONGLONG g_totSceneVisits;
 static DWORD g_looseVisits;               // per window: loose-list visits made (both paths)
 static ULONGLONG g_totLooseVisits;
+// Replaces the driver's loop over the loose-node list (manager +0x28). Cached frames visit only
+// the cached roots marked loose, in order; full frames walk the list exactly like the game.
+// If a cached root falls back to full walking, the rest of the list is walked from there.
 static void __cdecl LooseLoopC(DWORD x)   // x: node to start at (the list ends at the node whose next is 0)
 {
-    g_rootList = 1; g_rootScene = 0;                           // v1.9.9
+    g_rootList = 1; g_rootScene = 0;
     if (g_looseSkip && g_frameCached && !g_cfFallback) {
         while (g_cRootIdx < g_croots.size() && g_croots[g_cRootIdx].loose) {
             DWORD n = g_croots[g_cRootIdx].root;
@@ -1497,6 +1019,9 @@ static void ScenesFullFrom(DWORD scene)                            // this scene
         SceneListFull(scene, 3, *(volatile DWORD*)(scene + 0x1C));
     }
 }
+// Replaces the driver's loop over every scene's root lists (+8, then +0x1C). Same scheme as
+// LooseLoopC: cached frames visit only cached scene roots; a fallback continues the full walk
+// exactly where the game would be (rest of this list, the scene's other list, later scenes).
 static void __cdecl SceneLoopC(void)
 {
     DWORD first = *(volatile DWORD*)(*(volatile DWORD*)0x0060464C + 0x18);
@@ -1521,6 +1046,8 @@ static void __cdecl SceneLoopC(void)
     ScenesFullFrom(first);
     g_rootList = 0;
 }
+// HOOK CONTRACT  0x48FE1A (driver's scene-list loops), entered by a jmp. pushad / popad keep
+//   every register; SceneLoopC does the visits; continues at 0x48FE5B. Signature: SIG_SCENES.
 __declspec(naked) static void Hook_Scenes(void)   // at 0x48FE1A
 {
     __asm {
@@ -1530,6 +1057,9 @@ __declspec(naked) static void Hook_Scenes(void)   // at 0x48FE1A
         jmp  dword ptr [g_scenesExit]
     }
 }
+// HOOK CONTRACT  0x48FE07 (driver's loose-list loop), entered by a jmp. In: ESI = first node.
+//   pushad / popad keep every register; LooseLoopC does the visits; continues at 0x48FE14.
+//   Signature: SIG_LOOSE.
 __declspec(naked) static void Hook_Loose(void)   // at 0x48FE07; ESI = node to visit next
 {
     __asm {
@@ -1541,6 +1071,11 @@ __declspec(naked) static void Hook_Loose(void)   // at 0x48FE07; ESI = node to v
         jmp  dword ptr [g_looseExit]   // 0x48FE14: mov ebx,[0x604708] and the scene lists
     }
 }
+// HOOK CONTRACT  0x48FB50 (per-node visit, thiscall ECX = node), entered by a jmp at its start.
+//   Top-level calls from the driver (g_inWalk == 0) go to TopLevelVisit, which may walk the
+//   subtree itself; nested calls (inside the game's own recursion) are counted, recorded in
+//   COMPARE, and continue in the original code through the trampoline. Flags and registers are
+//   preserved where the original code needs them. Signature: SIG_VISIT.
 __declspec(naked) static void Hook_Visit(void)
 {
     __asm {
@@ -1594,6 +1129,8 @@ static bool  g_hasSSE2, g_hasSSE3, g_hasSSE41, g_hasSSE42, g_hasAVX, g_hasFMA, g
 static bool  g_hotkey3Down, g_hotkey4Down;
 static int   g_voice = 1;
 
+// Reads CPUID / XGETBV once at start: SSE..AVX-512 flags and whether Windows saves AVX state.
+// Every SIMD path and every prefetch is gated on these flags.
 static void DetectCpu(void)
 {
     int r[4];
@@ -1633,7 +1170,9 @@ static int ResolvePath(int p)                 // Auto: AVX+FMA, else SSE2, else 
     return MP_X87;
 }
 
-__declspec(noinline) static void CallOrigSlerp(const int* a, const int* b, int* out, int t)
+// Calls the game's own rotation interpolation (via the trampoline) with its register
+// convention: EDI = A, ECX = B, ESI = result buffer, t on the stack (caller pops).
+__declspec(noinline) static void CallOrigSlerp(const int* a, const int* b, int* result, int t)
 {
     __asm {
         push esi
@@ -1641,7 +1180,7 @@ __declspec(noinline) static void CallOrigSlerp(const int* a, const int* b, int* 
         push ebx
         mov  edi, a
         mov  ecx, b
-        mov  esi, out
+        mov  esi, result
         push t
         call dword ptr [g_trampSlerp]
         add  esp, 4
@@ -1651,6 +1190,7 @@ __declspec(noinline) static void CallOrigSlerp(const int* a, const int* b, int* 
     }
 }
 
+// Runs one of our rotation-maths implementations (AVX+FMA, SSE2, or the bit-exact C port).
 static inline void RunPath(int p, const int* a, const int* b, int t, int* out)
 {
     if (p == MP_AVX)        Slerp1_AVXFMA(a, b, t, out);
@@ -1730,6 +1270,8 @@ static DWORD WINAPI BeepThread(LPVOID p)      // fallback when speech is off or 
     return 0;
 }
 
+// Speaks a short status line on the speech thread (never blocks the game), or beeps if speech
+// is off or unavailable. The text is cut to fit the speech buffer (see the 1.18.1 crash).
 static void Announce(const char* text, int beepKind)
 {
     if (g_voice && g_speechEvent && g_speechState >= 0) {
@@ -1750,6 +1292,7 @@ static void Announce(const char* text, int beepKind)
     }
 }
 
+// Builds the spoken description of the current rotation-maths path ("Math: Auto, A V X").
 static void MathSpoken(char* buf, size_t n)
 {
     if (g_mathPath == MP_AUTO)
@@ -1776,7 +1319,7 @@ static volatile DWORD g_chgCaller[NUM_CHG];    // last return address seen
 static DWORD g_chgTramp[NUM_CHG];
 static ULONGLONG g_chgDuringWalk[NUM_CHG];     // calls made while the walk was running
 static ULONGLONG g_chgDirtyFrames[NUM_CHG];    // census frames this hook made dirty
-static ULONGLONG g_chgRelevant[NUM_CHG], g_chgIrrelevant[NUM_CHG];   // v1.7
+static ULONGLONG g_chgRelevant[NUM_CHG], g_chgIrrelevant[NUM_CHG];
 static ULONG g_chgWindowBase;                  // total calls at the last log line
 static ULONGLONG g_relWindowBase, g_irrWindowBase;
 
@@ -1798,6 +1341,9 @@ CHG_STUB(2)  CHG_STUB(3)  CHG_STUB(4)  CHG_STUB(5)
 CHG_STUB(6)  CHG_STUB(7)  CHG_STUB(8)  CHG_STUB(9)  CHG_STUB(10) CHG_STUB(11)
 CHG_STUB(12) CHG_STUB(13) CHG_STUB(14) CHG_STUB(15) CHG_STUB(16)
 
+// HOOK CONTRACT  0x47D250 (per-object root-list sort, cdecl, one argument = list header).
+//   Wrapper: SortPre, then the game's sort through the trampoline with the same argument, then
+//   SortPost; returns to the caller. Signature: CHG[17].sig.
 static void Hook_ListSort(void);               // v1.7.3: defined after the relevant-set helpers
 static void Hook_StartA(void);                 // v1.7.4: wrappers, defined below
 static void Hook_StartB(void);
@@ -1838,6 +1384,8 @@ static bool g_chgOk;                           // all 17 hooked (all-or-nothing)
 static ULONGLONG g_startInTree, g_startOffTree;
 struct StartSampleRec { DWORD node, hook, caller, frame, inTree; };
 static StartSampleRec g_ss[8]; static int g_ssN, g_ssLogged;
+// Records a few animation starts on non-cached nodes (and whether they were in the tree) for
+// the follow-up check after the next walk (diagnostics, 1.7.3).
 static void StartSample(DWORD node, int hook, DWORD caller)
 {
     bool inTree = g_pendModeFrame != 1 && g_treeValid && TreeLookup(node);   // v1.12: not known in PendMode 1
@@ -1860,7 +1408,7 @@ static void PendAdd(DWORD n)
 {
     if (g_pendAll) return;
     if (g_pendList.size() >= 65536) { g_pendAll = true; return; }
-    g_pendList.push_back(n);                   // v1.7.5
+    g_pendList.push_back(n);
     PendChain(n);
 }
 static void PendChain(DWORD n)
@@ -1872,6 +1420,8 @@ static void PendChain(DWORD n)
     }
     if (g_pend.count > REL_SIZE / 2) g_pendAll = true;
 }
+// Is node k in the pending set (animation started while not in the scene tree)? Overflow of the
+// set makes every node count as pending (safe direction: more cache rebuilds).
 static BYTE PendLookup(DWORD k)
 {
     if (g_pendAll) return 1;
@@ -1896,6 +1446,9 @@ static BYTE TreeBuildLookup(DWORD k)
         h = (h + 1) & (REL_SIZE - 1);
     }
 }
+// At each cache rebuild: drops pending nodes the walk has now seen in the tree, keeps the rest
+// (when unsure a node is kept), and rebuilds the set with fresh parent chains. In PendMode 2
+// the old and new methods are both evaluated and disagreements counted (pend_unsafe).
 static void PendPrune(void)
 {
     if (g_pendAll) return;
@@ -1903,7 +1456,7 @@ static void PendPrune(void)
     for (size_t i = 0; i < g_pendList.size(); i++) {
         DWORD n = g_pendList[i];
         bool keep;
-        if (g_pendModeFrame == 1) keep = !PseenWasSeen(n);                    // v1.12
+        if (g_pendModeFrame == 1) keep = !PseenWasSeen(n);
         else {
             keep = !TreeBuildLookup(n);                                       // 1.7.5 rule (modes 0, 2)
             if (g_pendModeFrame == 2) {
@@ -1988,6 +1541,8 @@ static DWORD g_newWin, g_newActiveWin, g_createOnlyWin, g_shadowOkWin, g_shadowB
 static ULONGLONG g_totNew, g_totNewActive, g_totCreateOnly, g_totShadowOk, g_totShadowBad, g_totShadowFb;
 static int   g_shadowDetails;
 #define SHADOW_BIT 0x40000000u
+// Remembers a node created since the last walk (called at the creation functions' success
+// returns). The next walk decides whether it matters (AnyNewActive).
 static void __cdecl NewNodeRecord(DWORD n)
 {
     LONG k = InterlockedIncrement(&g_newN) - 1;
@@ -2009,6 +1564,9 @@ static DWORD g_newBackA = 0x004876E3, g_newBackB = 0x00488F1A, g_newBackX = 0x00
 static const DWORD NEW_SITES[3] = { 0x004876DE, 0x00488F15, 0x0048965C };
 static const BYTE  NEW_SIGS[3][5] = { {0x8B,0xC3,0x5F,0x5E,0x5D}, {0x8B,0xC7,0x5F,0x5E,0x59}, {0x8B,0xC7,0x5F,0x5E,0x5B} };
 static bool g_newOk;
+// HOOK CONTRACT  NodeCreateA success return 0x4876DE, entered by a jmp. In: EBX = new node.
+//   Records the node (registers kept by pushad / popad), then re-executes the displaced
+//   "mov eax,ebx / pop edi / pop esi / pop ebp" and continues at 0x4876E3. Signature: NEW_SIGS[0].
 __declspec(naked) static void Hook_NewA(void)   // NodeCreateA: node in EBX
 {
     __asm {
@@ -2024,6 +1582,8 @@ __declspec(naked) static void Hook_NewA(void)   // NodeCreateA: node in EBX
         jmp  dword ptr [g_newBackA]
     }
 }
+// HOOK CONTRACT  NodeCreateB success return 0x488F15. In: EDI = new node. Re-executes
+//   "mov eax,edi / pop edi / pop esi / pop ecx", continues at 0x488F1A. Signature: NEW_SIGS[1].
 __declspec(naked) static void Hook_NewB(void)   // NodeCreateB: node in EDI
 {
     __asm {
@@ -2039,6 +1599,8 @@ __declspec(naked) static void Hook_NewB(void)   // NodeCreateB: node in EDI
         jmp  dword ptr [g_newBackB]
     }
 }
+// HOOK CONTRACT  NodeCreateExt success return 0x48965C. In: EDI = new node. Re-executes
+//   "mov eax,edi / pop edi / pop esi / pop ebx", continues at 0x489661. Signature: NEW_SIGS[2].
 __declspec(naked) static void Hook_NewX(void)   // NodeCreateExt: node in EDI
 {
     __asm {
@@ -2056,6 +1618,9 @@ __declspec(naked) static void Hook_NewX(void)   // NodeCreateExt: node in EDI
 }
 static void* const NEW_STUBS[3] = { (void*)&Hook_NewA, (void*)&Hook_NewB, (void*)&Hook_NewX };
 
+// Common handler of the change hooks: finds the node the game function works on (from the
+// saved registers / first argument, per CHG table), applies that hook's rule and marks the
+// cache dirty only if the change can affect the cached list. The game's code then runs unchanged.
 static void __cdecl ChgCheck(int i, DWORD* r)
 {
     g_chgCalls[i]++;
@@ -2079,7 +1644,7 @@ static void __cdecl ChgCheck(int i, DWORD* r)
         BYTE f = RelLookup(node);
         bool hit;
         if (h.rule == R_NOT_CACHED) hit = !(f & 1);
-        else if (h.rule == R_ROOTOP) {                                           // v1.7.5
+        else if (h.rule == R_ROOTOP) {
             // A root node (parent 0) moving between root lists cannot change any subtree: the
             // cached walk checks the root order itself. DetachFromObj (11) only moves ROOT
             // nodes (to the loose list); for a child node it just clears the owner field.
@@ -2098,6 +1663,7 @@ static void __cdecl ChgCheck(int i, DWORD* r)
 #define SORT_MAX 4096
 static DWORD g_sortBefore[SORT_MAX]; static int g_sortN; static bool g_sortTooLong;
 static ULONGLONG g_sortChanged, g_sortSame;
+// Before the game's root-list sort (0x47D250): records the order of the relevant nodes in the list.
 static void __cdecl SortPre(DWORD list)
 {
     g_chgCalls[17]++; g_chgCalled[17] = 1;
@@ -2107,6 +1673,7 @@ static void __cdecl SortPre(DWORD list)
         if (RelLookup(x)) { if (g_sortN < SORT_MAX) g_sortBefore[g_sortN++] = x; else { g_sortTooLong = true; break; } }
     }
 }
+// After the sort: marks the cache dirty only if the relevant nodes' order actually changed.
 static void __cdecl SortPost(DWORD list)
 {
     if (!g_relValid || !list) return;
@@ -2142,6 +1709,7 @@ static DWORD TakeMask(volatile BYTE* a)        // bit i = flag i set; clears the
     for (int i = 0; i < NUM_CHG; i++) if (a[i]) { m |= 1u << i; a[i] = 0; }
     return m;
 }
+// Turns a bit mask of change hooks into a readable "NodeDestroy+StartAnimA" string for the logs.
 static void HookNames(DWORD m, char* buf, size_t n)
 {
     buf[0] = 0;
@@ -2210,6 +1778,8 @@ static WriteHit g_hits[MAX_HITS];
 static volatile LONG g_hitCount, g_hitLogged;
 static volatile LONG g_hitTotal;
 
+// Vectored exception handler for the writer trace: on a data-breakpoint hit (single step,
+// game thread, armed) records the writing instruction and a few return addresses.
 static LONG CALLBACK WriterVeh(PEXCEPTION_POINTERS ep)
 {
     if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP) return EXCEPTION_CONTINUE_SEARCH;
@@ -2321,7 +1891,7 @@ static int  g_profile = 1;
 static int  g_profTop = 5000;                     // v1.11.2: addresses written per table and window
 static int  g_profEvery = 30;                    // v1.11.1: seconds per profile window (then reset)
 static FILE* g_profLog;
-static void LogModules(FILE* f);               // v1.12
+static void LogModules(FILE* f);
 #define PROF_BITS 16
 #define PROF_SIZE (1u << PROF_BITS)
 struct ProfTab { DWORD key[PROF_SIZE]; DWORD all[PROF_SIZE]; DWORD walk[PROF_SIZE]; DWORD used; };
@@ -2335,6 +1905,7 @@ static inline bool AfterCall(DWORD v)            // v1.13: v follows a call inst
         || (p[-6] == 0xFF && (p[-5] & 0xF8) == 0x90 && p[-5] != 0x94);
 }
 static volatile LONG g_profSamples, g_profWalk, g_profFails;
+// Profiler table insert: counts one sample for address k (all samples, and those inside the walk).
 static void ProfAdd(ProfTab& t, DWORD k, bool inWalk)
 {
     if (!k) return;
@@ -2348,6 +1919,7 @@ static void ProfAdd(ProfTab& t, DWORD k, bool inWalk)
         h = (h + 1) & (PROF_SIZE - 1);
     }
 }
+// Writes one profiler table, most-sampled addresses first, up to ProfileTop entries.
 static void ProfDump(const char* name, ProfTab& t, double secs)
 {
     std::vector<DWORD> idx;
@@ -2358,6 +1930,9 @@ static void ProfDump(const char* name, ProfTab& t, double secs)
         fprintf(g_profLog, "%s,%08lX,%lu,%lu\n", name, t.key[idx[i]], t.all[idx[i]], t.walk[idx[i]]);
     fflush(g_profLog);
 }
+// Sampling profiler thread (Profile=1): about every 1-2 ms suspends the game thread, records
+// EIP and two return addresses (EBP chain, SEH-guarded), resumes it, and writes the tables
+// every ProfileEvery seconds. Its shares are a guide; timers are the measure.
 static DWORD WINAPI ProfThread(LPVOID)
 {
     timeBeginPeriod(1);
@@ -2390,7 +1965,7 @@ static DWORD WINAPI ProfThread(LPVOID)
         if (!eip) { g_profFails++; continue; }
         g_profSamples++; if (inWalk) g_profWalk++;
         ProfAdd(g_pEip, eip, inWalk); ProfAdd(g_pRet1, r1, inWalk); ProfAdd(g_pRet2, r2, inWalk);
-        if (xc) ProfAdd(g_pXcall, xc, inWalk);                       // v1.13
+        if (xc) ProfAdd(g_pXcall, xc, inWalk);
         ULONGLONG now = GetTickCount64();
         if (now - lastDump >= (ULONGLONG)g_profEvery * 1000 && g_profLog) {
             double from = lastDump > g_startTick ? (lastDump - g_startTick) / 1000.0 : 0.0;   // v1.11.1; v1.11.2: no underflow
@@ -2399,8 +1974,8 @@ static DWORD WINAPI ProfThread(LPVOID)
             fprintf(g_profLog, "# window %.1f-%.1f s: samples %ld, in walk %ld, failed %ld, walk mode %s\n",
                     from, secs, g_profSamples, g_profWalk, g_profFails, MODE_NAMES[g_frameMode]);
             ProfDump("eip", g_pEip, secs); ProfDump("ret1", g_pRet1, secs); ProfDump("ret2", g_pRet2, secs);
-            ProfDump("xcall", g_pXcall, secs);                                 // v1.13
-            static bool modsLogged; if (!modsLogged) { modsLogged = true; LogModules(g_profLog); }   // v1.12
+            ProfDump("xcall", g_pXcall, secs);
+            static bool modsLogged; if (!modsLogged) { modsLogged = true; LogModules(g_profLog); }
             memset(&g_pEip, 0, sizeof(g_pEip)); memset(&g_pRet1, 0, sizeof(g_pRet1)); memset(&g_pRet2, 0, sizeof(g_pRet2)); memset(&g_pXcall, 0, sizeof(g_pXcall));
             g_profSamples = g_profWalk = g_profFails = 0;
         }
@@ -2438,9 +2013,12 @@ static long SimulateCached(void)
     return -1;
 }
 
+// After a full walk in REPLACEMENT (census on): compares what actually did work with the
+// current cache and with what a cached walk would have done; counts covered / uncovered frames,
+// logs details, rebuilds the cache from this walk, and arms the writer trace on a problem.
 static void CensusCheck(DWORD dirtyMask, DWORD calledMask, bool safety)
 {
-    FollowStartSamples();                                     // v1.7.3
+    FollowStartSamples();
     g_cenFrames++; g_totFrames++;
     g_cenActualSum += g_actual.size();
     if (g_frameFallback) { InvalidateCache(); g_cenSkipped++; return; }
@@ -2499,10 +2077,11 @@ static void CensusCheck(DWORD dirtyMask, DWORD calledMask, bool safety)
             if (k >= 0 && k < (long)g_actual.size())
                 Log(g_cacheLog, "   actual[%ld] %08lX parent %08lX owner %08lX\n", k, g_actual[k], RD(g_actual[k] + 0x18), RD(g_actual[k] + 0x1C));
     }
-    if (i > 0) WatchSwap(g_actual[i], g_actual[i - 1]);   // v1.7.2
+    if (i > 0) WatchSwap(g_actual[i], g_actual[i - 1]);
     RebuildCache();
 }
 
+// Writes the session totals of the cache, change hooks and walk features to the cache log.
 static void DumpHooks(double secs)
 {
     if (!g_chgOk) return;
@@ -2511,7 +2090,7 @@ static void DumpHooks(double secs)
         secs, g_totFrames, g_totHits, g_totResumes, g_totRebuilds, g_totUncovered, g_totStackChecks, g_totStackMismatches,
         g_totParentMismatches, g_relOverflows, (unsigned)g_pendList.size());
     Log(g_cacheLog, "#   CACHED: frames %I64u, root-order fallbacks %I64u, resumes %I64u, safety checks %I64u, SAFETY FAILURES %I64u%s\n",
-        g_totCf, g_totCfFallbacks, g_totCfResumes, g_totSafety, g_totSafetyFails, g_cacheBroken ? " (CACHE OFF)" : "");   // v1.7.5
+        g_totCf, g_totCfFallbacks, g_totCfResumes, g_totSafety, g_totSafetyFails, g_cacheBroken ? " (CACHE OFF)" : "");
     Log(g_cacheLog, "#   root check (v1.8.1): expected root %I64u, filter says idle %I64u, filter hit %I64u (false hits %I64u)\n",
         g_totRootDirect, g_totFiltSkip, g_totFiltPass, g_totFiltFalse);
     Log(g_cacheLog, "#   key search (v1.9): calls %I64u, hint used %I64u, searched %I64u, compare checks %I64u, KEY MISMATCHES %I64u\n",
@@ -2588,6 +2167,8 @@ static DWORD g_colClassMax[32];                  // per 10 s (collide log)
 static ULONGLONG g_colLastLog;
 static FILE* g_colLog;
 typedef void (__stdcall *CollideFn)(DWORD);
+// Counts the objects in the collision pass's 32 lists (and keeps each list's maximum for the
+// 10 s collide log). SEH-guarded; returns 0 if a list cannot be read.
 static DWORD CountColObjects(DWORD obj)
 {
     DWORD total = 0;
@@ -2623,6 +2204,7 @@ static DWORD g_touchGen[COLSNAP_SIZE], g_touchKey[COLSNAP_SIZE];            // v
 static DWORD g_lastA, g_lastB; static bool g_lastRefresh;
 static DWORD g_spUnsafe1Win, g_spDetails; static ULONGLONG g_totUnsafe1;
 static inline DWORD SnapHash(DWORD o) { return ((o >> 3) * 2654435761u) >> (32 - COLSNAP_BITS); }
+// Snapshot table lookup by object address (generation-tagged open addressing).
 static const ColSnap* SnapFindIn(const ColSnap* tab, const DWORD* gen, DWORD o)
 {
     DWORD h = SnapHash(o);
@@ -2634,6 +2216,7 @@ static const ColSnap* SnapFindIn(const ColSnap* tab, const DWORD* gen, DWORD o)
     return NULL;
 }
 static const ColSnap* SnapFind(DWORD o) { return SnapFindIn(g_snap, g_snapGen, o); }
+// Snapshot table insert / overwrite for one object's values.
 static void SnapPutIn(ColSnap* tab, DWORD* gen, const ColSnap& v)
 {
     DWORD h = SnapHash(v.obj);
@@ -2643,6 +2226,7 @@ static void SnapPutIn(ColSnap* tab, DWORD* gen, const ColSnap& v)
         h = (h + 1) & (COLSNAP_SIZE - 1);
     }
 }
+// Marks an object as part of a non-reject pair earlier in this pass (stale-report details).
 static void TouchMark(DWORD o)
 {
     DWORD h = SnapHash(o);
@@ -2652,6 +2236,7 @@ static void TouchMark(DWORD o)
         h = (h + 1) & (COLSNAP_SIZE - 1);
     }
 }
+// Was the object part of a non-reject pair earlier in this pass?
 static bool Touched(DWORD o)
 {
     DWORD h = SnapHash(o);
@@ -2678,6 +2263,8 @@ static bool ReadObj(DWORD o, ColSnap* s)        // live values (SEH-guarded)
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 static void SnapPut(const ColSnap& v) { SnapPutIn(g_snap, g_snapGen, v); SnapPutIn(g_snap1, g_snapGen1, v); }
+// Shadow passes: copies flags, type, radius and position of every object in the 32 lists at
+// the start of the pass, so predictions from the copy can be compared with live values.
 static void SnapTake(DWORD obj)
 {
     g_snapCurGen++; g_lastRefresh = false;
@@ -2706,6 +2293,7 @@ static DWORD g_backLoopEnd = 0x0045E9E1;
 static DWORD g_skLastA, g_skLastB; static bool g_skRefresh;
 static DWORD g_skCallsWin, g_skSkippedWin, g_skHandedWin, g_skResyncWin, g_skLiveWin, g_skEndWin;
 static double g_skMsSum;
+// Index from object address to its position in the per-pass copy (list << 24 | index).
 static void IdxPut(DWORD o, DWORD v)
 {
     DWORD h = SnapHash(o);
@@ -2715,6 +2303,7 @@ static void IdxPut(DWORD o, DWORD v)
         h = (h + 1) & (COLSNAP_SIZE - 1);
     }
 }
+// Returns the copy record of an object, or NULL if the object was not in the copy.
 static ColSnap* IdxFind(DWORD o)
 {
     DWORD h = SnapHash(o);
@@ -2731,6 +2320,7 @@ static __forceinline void MakeCRec(const ColSnap& v, CRec* c)
 {
     c->x = v.x; c->y = v.y; c->z = v.z; c->r = v.r;
     DWORD k = v.type == 0 ? 0 : (v.type == 4 || (v.type == 0x14 && v.sub == 0x5C)) ? 1 : v.type == 7 ? 2 : 3;
+    // Same flag test as PredictPairI: such an object is rejected by flags whatever its position.
     if ((v.f40 & 0x8200404) || (v.f44 & 0x20000)) k |= 0x80;
     c->kind = k;
 }
@@ -2749,17 +2339,18 @@ static void ArrTake(DWORD obj)                 // after SnapTake (same generatio
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) { }
     for (int c = 0; c < 32; c++) {
-        g_cmp[c].resize(g_arr[c].size());                                         // v1.17.3
+        g_cmp[c].resize(g_arr[c].size());
         for (size_t j = 0; j < g_arr[c].size(); j++) { IdxPut(g_arr[c][j].obj, ((DWORD)c << 24) | (DWORD)j); MakeCRec(g_arr[c][j], &g_cmp[c][j]); }
     }
     g_skRefresh = false;
 }
 static __forceinline int PredictPairI(const ColSnap& a, const ColSnap& b);
 static bool IdxFindPos(DWORD o, DWORD* list, DWORD* j);
+// Re-reads one object's live values into its copy record (after the game handled its pair).
 static void SkRefreshObj(DWORD o)
 {
     DWORD l, j;
-    if (IdxFindPos(o, &l, &j) && l < 32) { ColSnap v; if (ReadObj(o, &v)) { g_arr[l][j] = v; MakeCRec(v, &g_cmp[l][j]); } }   // v1.17.3
+    if (IdxFindPos(o, &l, &j) && l < 32) { ColSnap v; if (ReadObj(o, &v)) { g_arr[l][j] = v; MakeCRec(v, &g_cmp[l][j]); } }
 }
 static bool IdxFindPos(DWORD o, DWORD* list, DWORD* j)
 {
@@ -2786,7 +2377,7 @@ static DWORD SkipFromLive(DWORD outer, DWORD cur)   // v1.15.1 live walk (1.17: 
         const ColSnap* base = list < 32 ? (g_arr[list].empty() ? NULL : &g_arr[list][0]) : NULL;
         DWORD size = list < 32 ? (DWORD)g_arr[list].size() : 0;
         const bool pf = g_hasSSE != 0;
-        if (pf && base) for (DWORD k = j + 1; k < j + 8 && k < size; k++) _mm_prefetch((const char*)base[k].obj, _MM_HINT_T0);   // v1.15.1
+        if (pf && base) for (DWORD k = j + 1; k < j + 8 && k < size; k++) _mm_prefetch((const char*)base[k].obj, _MM_HINT_T0);
         DWORD skipped = 0;
         for (DWORD guard = 0; guard < 1000000; guard++) {
             DWORD nxt = RD(cur);
@@ -2817,7 +2408,7 @@ static DWORD SkipFromLive(DWORD outer, DWORD cur)   // v1.15.1 live walk (1.17: 
 handover:
     g_skHandedWin++;
     g_skLastA = outer; g_skLastB = result; g_skRefresh = true;
-    g_skHandList = 0xFFFFFFFF;                     // v1.17.1
+    g_skHandList = 0xFFFFFFFF;
     return result;
 }
 // v1.17: trusted-order skipping (v1.17.1: cheaper hand-offs)
@@ -2840,6 +2431,12 @@ static __forceinline void ReadObjRaw(DWORD o, ColSnap* s)   // no SEH: caller ho
     DWORD p = RD(o + 0x70);
     s->x = (int)RD(p + 0x30); s->y = (int)RD(p + 0x34); s->z = (int)RD(p + 0x38);
 }
+// Trusted-order pair skipping (1.17): called at each pair start with the outer object and the
+// game's current inner object. Scans the copy's compact records from cur and returns the first
+// object whose pair the game must see, or the list's end marker. Before trusting the copy it
+// checks that the handed object's live prev is the copy's previous object (and, at a list's end,
+// that the header's tail is unchanged); otherwise falls back to SkipFromLive. Objects of the last
+// handed pair are re-read first, since the game may have changed them.
 static DWORD __cdecl SkipFrom(DWORD outer, DWORD cur)
 {
     DWORD result = cur;
@@ -2894,7 +2491,7 @@ static DWORD __cdecl SkipFrom(DWORD outer, DWORD cur)
             g_skHandedWin++;
             g_skHandList = list; g_skHandIdx = k;
             g_skRefA = g_skOuterRec; g_skRefB = &g_arr[list][k];
-            g_skRefAL = g_skOuterList; g_skRefAJ = g_skOuterIdx; g_skRefBL = list; g_skRefBJ = k;   // v1.17.3
+            g_skRefAL = g_skOuterList; g_skRefAJ = g_skOuterIdx; g_skRefBL = list; g_skRefBJ = k;
             return base[k].obj;
         }
         DWORD hdr = g_skTab + list * 0xC, endMarker = hdr + 4;                       // end of the copy's list
@@ -2915,6 +2512,8 @@ static __forceinline int Abs32(int a, int b, bool* edge)   // the game's |a-b| o
 // 1 = certainly a plain reject (geometry), 2 = rejected by flags, 0 = not certain, -1 = no prediction (special types)
 static __forceinline int PredictPairI(const ColSnap& a, const ColSnap& b)
 {
+    // Flags the game checks on the inner object before any geometry: 0x8200404 in +0x40 or
+    // 0x20000 in +0x44 means the pair is never tested (the game's own test at 0x45DE54).
     if ((b.f40 & 0x8200404) || (b.f44 & 0x20000)) return 2;
     int rsum = (int)((DWORD)a.r + (DWORD)b.r);
     bool edge = false;
@@ -2935,6 +2534,7 @@ static __forceinline int PredictPairI(const ColSnap& a, const ColSnap& b)
     return low > (__int64)t ? 1 : 0;
 }
 static int PredictPair(const ColSnap& a, const ColSnap& b) { return PredictPairI(a, b); }
+// Writes a detailed line for a shadow disagreement between the copy and live values.
 static void LogStale(const char* kind, const ColSnap& sa, const ColSnap& sb, const ColSnap& la, const ColSnap& lb, int ps, int pl)
 {
     if (!g_colLog || g_spDetails >= 120) return;
@@ -2957,6 +2557,8 @@ static DWORD g_ocLoopsWin, g_ocMatchWin, g_ocNewTailWin, g_ocNewMidWin, g_ocAhea
 static DWORD g_ocDetails, g_ocPairNo;
 static ULONGLONG g_totOcMismatch;
 static bool IdxFindPos(DWORD o, DWORD* list, DWORD* j);
+// Writes one ORDER detail line (order shadow, 1.16): the expected and actual position of the
+// inner object, its neighbours and the list header now and at copy time. Per-kind line limits.
 static void OcLog(const char* kind, DWORD list, DWORD expIdx, DWORD gotIdx, DWORD size, DWORD outer, DWORD inner)
 {
     static DWORD tailLines;                                                       // v1.16.2: per-kind limits
@@ -2982,6 +2584,9 @@ static void OcLog(const char* kind, DWORD list, DWORD expIdx, DWORD gotIdx, DWOR
         head, tail, list < 32 ? g_copyHead[list] : 0, list < 32 ? g_copyTail[list] : 0);
     fflush(g_colLog);
 }
+// Order shadow (1.16): is the game on the object the copy's order predicts? Classifies every
+// pair as match, new at tail, new in the middle, skipped ahead, backwards or other list. This
+// is the evidence (~3.1 billion checks) behind trusting the order in SkipFrom.
 static void OrderCheck(DWORD outer, DWORD inner)
 {
     g_ocPairNo++;
@@ -3013,6 +2618,9 @@ static void OrderCheck(DWORD outer, DWORD inner)
     else { g_ocBehindWin++; g_totOcMismatch++; OcLog("BACKWARDS", li, expIdx, ji, size, outer, inner); }
     g_ocOuter = outer; g_ocList = li; g_ocNext = ji + 1; g_ocValid = true;
 }
+// Shadow pass, per pair: predicts the pair from live values and from both copies (plain and
+// refreshed) and counts any case where a copy says "reject" while live values say the game
+// may act (snap_unsafe / refresh unsafe). Also runs the order check.
 static void __cdecl ColPairShadow(DWORD outer, DWORD inner)
 {
     if (g_lastRefresh) {                         // v1.14.1 rule: re-read both objects of the last non-reject pair
@@ -3021,7 +2629,7 @@ static void __cdecl ColPairShadow(DWORD outer, DWORD inner)
         if (ReadObj(g_lastB, &v)) SnapPutIn(g_snap1, g_snapGen1, v);
         g_lastRefresh = false;
     }
-    OrderCheck(outer, inner);                    // v1.16
+    OrderCheck(outer, inner);
     g_spPairsWin++;
     ColSnap la, lb;
     if (!ReadObj(outer, &la) || !ReadObj(inner, &lb)) { g_curPredReject = 0; g_spNoPredWin++; return; }
@@ -3040,6 +2648,13 @@ static void __cdecl ColPairShadow(DWORD outer, DWORD inner)
         if ((p1 == 1 || p1 == 2) && pl != 1 && pl != 2) { g_spUnsafe1Win++; g_totUnsafe1++; LogStale("STALE-REFRESHED", *ta, *tb, la, lb, p1, pl); }
     }
 }
+// HOOK CONTRACT  0x45DE54 (start of each pair in the collision loop), entered by a jmp.
+//   In: EBX = outer object, ESI = inner object, [esp+14h] = the loop's current inner.
+//   Skip pass: SkipFrom picks the next pair the game must see; ESI and [esp+14h] are set to it,
+//   or execution continues at the loop end 0x45E9E1 if it is the list's end marker.
+//   Shadow pass: ColPairShadow checks the pair (pushad / popad). Plain: nothing.
+//   In all cases the displaced "test [esi+40h],0x8200404" is re-executed and the game continues
+//   at its own next instruction (g_backPairStart) with EAX / ECX / EDX preserved.
 __declspec(naked) static void Hook_PairStart(void)   // 0x45DE54: each pair (EBX outer, ESI inner)
 {
     __asm {
@@ -3077,6 +2692,10 @@ __declspec(naked) static void Hook_PairStart(void)   // 0x45DE54: each pair (EBX
         jmp  dword ptr [g_backLoopEnd]
     }
 }
+// HOOK CONTRACT  0x45D250 (generic accept path of the pair test), entered by a jmp.
+//   Counts calls; in a shadow pass, a call for a pair we predicted as a certain reject counts as
+//   model_unsafe. Re-executes the displaced prologue (push ebp / push esi / push edi /
+//   mov edi,[esp+10h]) and continues in the game's code.
 __declspec(naked) static void Hook_GenPass(void)     // 0x45D250: generic accept path
 {
     __asm {
@@ -3143,12 +2762,16 @@ static DWORD ShotWalk(DWORD obj)                   // SEH only, no C++ objects
     } __except (EXCEPTION_EXECUTE_HANDLER) { n = 0; }
     return n;
 }
+// Counts one new list-0 object under its type:subtype key (up to 16 kinds per second).
 static void ShotTypeAdd(WORD t, WORD s)
 {
     DWORD key = ((DWORD)t << 16) | s;
     for (DWORD i = 0; i < g_shTypesN; i++) if (g_shTypesS[i].key == key) { g_shTypesS[i].n++; return; }
     if (g_shTypesN < 16) { g_shTypesS[g_shTypesN].key = key; g_shTypesS[g_shTypesN].n = 1; g_shTypesN++; }
 }
+// Shot counter, once per collision pass: reads list 0, sorts the addresses, and merges with
+// the previous pass: new addresses = shots fired, missing ones = shots ended (with lifetime).
+// Also tracks battles (list 0 non-empty until empty for 5 s). Times itself.
 static void ShotPass(DWORD obj, double nowMs)
 {
     unsigned __int64 t0 = __rdtsc();
@@ -3207,32 +2830,36 @@ static void ShotTick(ULONGLONG now)                // main thread, from FlushWin
     g_shNewS = g_shGoneS = g_shMaxS = g_shPassesS = 0; g_shLifeSumS = 0; g_shLifeNS = 0; g_shLifeMaxS = 0; g_shTicksS = 0; g_shTypesN = 0;
 }
 
+// Replaces the call at 0x43AF6F to the collision pass 0x45DC90 (__stdcall, obj = the pass's
+// owner; lists at [obj+0x50]). Decides per pass: shadow (every 64th in ColMode 2), skip (copy
+// taken, trusted-order skipping during the game's loop) or plain; runs the shot counter; then
+// calls the game's pass and times it. The game's pass always runs: skipping happens inside it.
 static void __stdcall Hook_Collide(DWORD obj)
 {
-    if (g_shotOn) {                                                                       // v1.18.3
+    if (g_shotOn) {
         ShotPass(obj, (double)(GetTickCount64() - g_startTick));
     }
     if ((g_colCallNo % 30) == 0) {             // every 30th call: object counts
         DWORD n = CountColObjects(obj);
         g_colObjSamples++; g_colObjSum += n; if (n > g_colObjMax) g_colObjMax = n;
-        g_colLastObjs = n;                                                                // v1.15.3
+        g_colLastObjs = n;
     }
-    bool shadow = false, skip = false;                                                    // v1.15
+    bool shadow = false, skip = false;
     if (g_colMode == 1) shadow = g_colShadowEvery > 0 && (g_colCallNo % (DWORD)g_colShadowEvery) == 1;
-    else if (g_colMode == 2) { shadow = (g_colCallNo % 64) == 1; skip = !shadow && g_colLastObjs >= (DWORD)g_colSkipMin; }   // v1.15.3
+    else if (g_colMode == 2) { shadow = (g_colCallNo % 64) == 1; skip = !shadow && g_colLastObjs >= (DWORD)g_colSkipMin; }
     g_colCallNo++;
     DWORD u0 = g_colModelUnsafeWin;
     if (shadow) {
         SnapTake(obj); ArrTake(obj); g_ocValid = false; g_ocPairNo = 0; g_colShadowOn = 1; g_curPredReject = 0;
-        __try { g_colTab = RD(obj + 0x50); for (int c = 0; c < 32; c++) { g_copyHead[c] = RD(g_colTab + c * 0xC); g_copyTail[c] = RD(g_colTab + c * 0xC + 8); } }   // v1.16.1
+        __try { g_colTab = RD(obj + 0x50); for (int c = 0; c < 32; c++) { g_copyHead[c] = RD(g_colTab + c * 0xC); g_copyTail[c] = RD(g_colTab + c * 0xC + 8); } }
         __except (EXCEPTION_EXECUTE_HANDLER) { g_colTab = 0; }
     }   // v1.16: + arrays for the order check
     if (skip) {
         g_snapCurGen++; ArrTake(obj); g_colSkipOn = 1;
-        __try { g_skTab = RD(obj + 0x50); for (int c = 0; c < 32; c++) g_skTail[c] = RD(g_skTab + c * 0xC + 8); }   // v1.17
+        __try { g_skTab = RD(obj + 0x50); for (int c = 0; c < 32; c++) g_skTail[c] = RD(g_skTab + c * 0xC + 8); }
         __except (EXCEPTION_EXECUTE_HANDLER) { g_skTab = 0; }
-        SkResetPass();                                                                        // v1.17.1
-        DWORD t = 0; for (int c = 0; c < 32; c++) t += (DWORD)g_arr[c].size(); g_colLastObjs = t;   // v1.15.3
+        SkResetPass();
+        DWORD t = 0; for (int c = 0; c < 32; c++) t += (DWORD)g_arr[c].size(); g_colLastObjs = t;
     }
     LARGE_INTEGER t0, t1;
     QueryPerformanceCounter(&t0);
@@ -3281,6 +2908,7 @@ static int PrepareD3DXCounters(void)            // builds stubs; slots are writt
     FlushInstructionCache(GetCurrentProcess(), g_dxStubs, 4096);
     return g_dxN;
 }
+// Points the game's d3dx9_37 import slots at the counting stubs (threads suspended).
 static bool PatchD3DXSlots(void)
 {
     for (int k = 0; k < g_dxN; k++) {
@@ -3335,6 +2963,8 @@ static void DumpExports(FILE* f, const char* modName)
     } __except (EXCEPTION_EXECUTE_HANDLER) { fprintf(f, "# %s: read failed\n", modName); }
 }
 static void PathNextToDll(char* out, size_t n, const char* name);
+// Writes the export tables of the system DLLs the profile shows (X3Perf-exports.log), so sampled
+// addresses can be given names.
 static void WriteExportMap(void)
 {
     char path[MAX_PATH], name[64];
@@ -3361,6 +2991,8 @@ static void LogModules(FILE* f)
     fflush(f);
 }
 
+// Wraps the game's Present wrapper 0x4DA500 (one caller, 0x4E3817): times Present, the interval
+// between frames and which core class (P / E) the game thread is on. The game's call is unchanged.
 static void __cdecl Hook_Present(void)
 {
     LARGE_INTEGER t0, t1;
@@ -3425,10 +3057,13 @@ static void FrameTimingBase(void)                 // v1.11: start a timing windo
     g_presMsSum = g_presMsMax = g_frameMsSum = g_frameMsMax = 0;
 }
 
+// Once per second on the game thread: writes the X3Perf.log row (frame, walk, cache, collision,
+// controller, safety counters), the 10 s collide-log line and the shot-counter line, then
+// resets the per-second counters.
 static void FlushWindow(ULONGLONG now)
 {
     if (g_frames == 0) { g_windowStart = now; FrameTimingBase(); return; }
-    double ftWin = -1, ftCyc = -1, ftThr = -1, ftProc = -1;                             // v1.11
+    double ftWin = -1, ftCyc = -1, ftThr = -1, ftProc = -1;
     if (g_frameTiming && g_cpuBase) {
         LARGE_INTEGER q; QueryPerformanceCounter(&q);
         ULONG64 cyc; ULONGLONG thr, prc; CpuNow(&cyc, &thr, &prc);
@@ -3438,7 +3073,7 @@ static void FlushWindow(ULONGLONG now)
         ftProc = prc ? (double)(prc - g_winProc100ns) / 10000.0 : -1;
     }
     double secs = (now - g_startTick) / 1000.0;
-    double selfMs = g_tscPerMs > 0 ? (double)g_selfTicksSum / g_tscPerMs / g_frames : 0;   // v1.3.1
+    double selfMs = g_tscPerMs > 0 ? (double)g_selfTicksSum / g_tscPerMs / g_frames : 0;
     ULONG chgTotal = 0; ULONGLONG relTot = 0, irrTot = 0;                               // v1.6/v1.7
     for (int i = 0; i < NUM_CHG; i++) { chgTotal += g_chgCalls[i]; relTot += g_chgRelevant[i]; irrTot += g_chgIrrelevant[i]; }
     Log(g_log, "%.1f,%s,%lu,%.3f,%.3f,%.0f,%.0f,%lu,%lu,%lu,%lu,%.3f,%.3f,%s,%d,%.0f,%I64u,%I64u,%ld,%I64u,"
@@ -3453,53 +3088,53 @@ static void FlushWindow(ULONGLONG now)
         secs, MODE_NAMES[g_frameMode], g_frames, g_msSum / g_frames, g_msMax,
         (double)g_visitsSum / g_frames, (double)g_activeSum / g_frames,
         g_cmpFrames, g_cmpMismatchFrames, g_cmpSkipped, g_fallbacks,
-        selfMs, g_frameMode == MODE_REPLACEMENT ? g_msSum / g_frames - selfMs : 0.0,   // v1.3.1
-        MP_NAMES[g_mathActive], (int)g_mathCompareActive,                                // v1.5
+        selfMs, g_frameMode == MODE_REPLACEMENT ? g_msSum / g_frames - selfMs : 0.0,
+        MP_NAMES[g_mathActive], (int)g_mathCompareActive,
         g_slerpFrames ? (double)g_slerpSum / g_slerpFrames : 0.0,
         g_mcCalls, g_mcDiffValues, g_mcMaxDiff, g_mcOver1,
-        (int)(g_census && g_chgOk), g_cenFrames, g_cenHits, g_cenRebuilds, g_cenResumes, g_cenUncovered, g_cenSkipped,   // v1.7
+        (int)(g_census && g_chgOk), g_cenFrames, g_cenHits, g_cenRebuilds, g_cenResumes, g_cenUncovered, g_cenSkipped,
         g_cenFrames ? (double)g_cenCacheSum / g_cenFrames : 0.0, g_cenFrames ? (double)g_cenActualSum / g_cenFrames : 0.0,
         chgTotal - g_chgWindowBase, relTot - g_relWindowBase, irrTot - g_irrWindowBase,
         g_cenStackChecks, g_cenStackMismatches, g_projFrames,
         (g_projFrames && g_tscPerMs > 0) ? (double)g_projTicks / g_tscPerMs / g_projFrames : 0.0,
-        g_cenParentMismatches,                                                           // v1.7.1
-        g_cfFrames, g_cfFrames ? g_cfMsSum / g_cfFrames : 0.0, g_fullFrames ? g_fullMsSum / g_fullFrames : 0.0,   // v1.7.5
+        g_cenParentMismatches,
+        g_cfFrames, g_cfFrames ? g_cfMsSum / g_cfFrames : 0.0, g_fullFrames ? g_fullMsSum / g_fullFrames : 0.0,
         g_cfRootFallbacks, g_cfResumes, g_safetyChecks, g_safetyFails, (int)g_cacheBroken,
         g_keyOk ? g_keyFast * (1 + 2 * g_keyHint + 4 * g_keyPrefetch) : -1, g_keyCompare,   // v1.9.1: 0 Original, 1+2 hint+4 prefetch
-        g_ksCalls, g_ksNoSlot, g_ksHitSame, g_ksHitNext, g_ksMiss, g_ksCmp, g_ksCmpBad,   // v1.9
-        LiveNodeCount(),                                                                   // v1.9.2
-        g_msOk ? g_msFast : -1, g_msSteps, g_msSkipped,                                    // v1.9.4
+        g_ksCalls, g_ksNoSlot, g_ksHitSame, g_ksHitNext, g_ksMiss, g_ksCmp, g_ksCmpBad,
+        LiveNodeCount(),
+        g_msOk ? g_msFast : -1, g_msSteps, g_msSkipped,
         g_tfCalls, (g_tfCalls && g_tscPerMs > 0)
-            ? (double)(((ULONGLONG)g_tfSumHi << 32) | g_tfSumLo) / g_tscPerMs / g_tfCalls : 0.0,   // v1.9.5
-        g_pfDist,                                                                          // v1.9.7
+            ? (double)(((ULONGLONG)g_tfSumHi << 32) | g_tfSumLo) / g_tscPerMs / g_tfCalls : 0.0,
+        g_pfDist,
         g_looseOk ? g_looseSkip : -1, g_looseVisits, g_sceneVisits,                        // v1.9.8 / v1.9.9
-        g_newOk ? g_partialCreate : -1, g_newWin, g_newActiveWin, g_createOnlyWin, g_shadowOkWin, g_shadowBadWin, g_shadowFbWin,   // v1.10
-        g_presOk && g_frameTiming ? 1 : 0, g_presWin,                                        // v1.11
+        g_newOk ? g_partialCreate : -1, g_newWin, g_newActiveWin, g_createOnlyWin, g_shadowOkWin, g_shadowBadWin, g_shadowFbWin,
+        g_presOk && g_frameTiming ? 1 : 0, g_presWin,
         g_frameIntervals ? g_frameMsSum / g_frameIntervals : 0.0, g_frameMsMax,
         g_presWin ? g_presMsSum / g_presWin : 0.0, g_presMsMax,
         ftWin, ftCyc, ftThr, ftProc, g_ecoreWin, (int)g_hybrid, g_presOther,
-        g_pendMode, g_pendCountLast, g_pendPrunedWin, g_pendUnsafeWin, g_pendExtraWin,      // v1.12
+        g_pendMode, g_pendCountLast, g_pendPrunedWin, g_pendUnsafeWin, g_pendExtraWin,
         g_colOk ? 1 : 0, g_colCallsWin, g_colCallsWin ? g_colMsSum / g_colCallsWin : 0.0, g_colMsMax,   // v1.13 (v1.14: per normal call)
         g_spCallsWin ? (double)g_spPairsWin / g_spCallsWin : 0.0,                                 // v1.14: pairs per shadow call
         g_colObjSamples ? (double)g_colObjSum / g_colObjSamples : 0.0, g_colObjMax,
-        g_spCallsWin, g_spCallsWin ? g_spMsSum / g_spCallsWin : 0.0, g_spPairsWin,                // v1.14
+        g_spCallsWin, g_spCallsWin ? g_spMsSum / g_spCallsWin : 0.0, g_spPairsWin,
         g_spGeoWin, g_spFlagWin, g_spNoPredWin, g_spUnknownWin, g_spStaleDiffWin, g_spStaleUnsafeWin,
         g_colModelUnsafeWin, g_colGenPassWin, g_spUnsafe1Win,
-        g_colMode, g_skCallsWin, g_skCallsWin ? g_skMsSum / g_skCallsWin : 0.0,              // v1.15
+        g_colMode, g_skCallsWin, g_skCallsWin ? g_skMsSum / g_skCallsWin : 0.0,
         g_skSkippedWin, g_skHandedWin, g_skEndWin, g_skResyncWin, g_skLiveWin,
-        g_ocLoopsWin, g_ocMatchWin, g_ocStartMissWin, g_ocNewTailWin, g_ocNewMidWin, g_ocAheadWin, g_ocBehindWin, g_ocOtherWin,   // v1.16
+        g_ocLoopsWin, g_ocMatchWin, g_ocStartMissWin, g_ocNewTailWin, g_ocNewMidWin, g_ocAheadWin, g_ocBehindWin, g_ocOtherWin,
         g_skTrustWin, g_skFallbackWin, g_skFallPrevWin, g_skFallTailWin, g_skHashWin);                                           // v1.17, v1.17.1
     g_skTrustWin = g_skFallbackWin = g_skFallPrevWin = g_skFallTailWin = g_skHashWin = 0;
     g_ocLoopsWin = g_ocMatchWin = g_ocStartMissWin = g_ocNewTailWin = g_ocNewMidWin = g_ocAheadWin = g_ocBehindWin = g_ocOtherWin = 0;
     g_skCallsWin = g_skSkippedWin = g_skHandedWin = g_skEndWin = g_skResyncWin = g_skLiveWin = 0; g_skMsSum = 0;
-    g_spCallsWin = g_spPairsWin = g_spGeoWin = g_spFlagWin = g_spNoPredWin = g_spUnknownWin = 0;   // v1.14
+    g_spCallsWin = g_spPairsWin = g_spGeoWin = g_spFlagWin = g_spNoPredWin = g_spUnknownWin = 0;
     g_spStaleDiffWin = g_spStaleUnsafeWin = g_colModelUnsafeWin = g_colGenPassWin = 0; g_spMsSum = 0; g_spUnsafe1Win = 0;
     g_pendPrunedWin = g_pendUnsafeWin = g_pendExtraWin = 0;
-    g_colCallsWin = g_colPairsWin = g_colObjSamples = g_colObjSum = g_colObjMax = 0;      // v1.13
+    g_colCallsWin = g_colPairsWin = g_colObjSamples = g_colObjSum = g_colObjMax = 0;
     g_colMsSum = g_colMsMax = 0;
     ColLogTick(now);
-    ShotTick(now);                                                                    // v1.18.3
-    FrameTimingBase();                                                                   // v1.11
+    ShotTick(now);
+    FrameTimingBase();
     g_newWin = g_newActiveWin = g_createOnlyWin = g_shadowOkWin = g_shadowBadWin = g_shadowFbWin = 0;
     g_totLooseVisits += g_looseVisits; g_looseVisits = 0;
     g_totSceneVisits += g_sceneVisits; g_sceneVisits = 0;
@@ -3509,15 +3144,15 @@ static void FlushWindow(ULONGLONG now)
     g_totKsCmp += g_ksCmp; g_totKsCmpBad += g_ksCmpBad;
     g_ksCalls = g_ksNoSlot = g_ksHitSame = g_ksHitNext = g_ksMiss = g_ksCmp = g_ksCmpBad = 0;
     g_cenParentMismatches = 0;
-    g_cfFrames = g_cfRootFallbacks = g_cfResumes = g_safetyChecks = g_safetyFails = 0;   // v1.7.5
+    g_cfFrames = g_cfRootFallbacks = g_cfResumes = g_safetyChecks = g_safetyFails = 0;
     g_cfMsSum = g_fullMsSum = 0; g_fullFrames = 0;
     g_chgWindowBase = chgTotal; g_relWindowBase = relTot; g_irrWindowBase = irrTot;
     g_frames = 0; g_msSum = 0; g_msMax = 0; g_visitsSum = g_activeSum = 0;
-    g_selfTicksSum = 0;                                                                  // v1.3.1
+    g_selfTicksSum = 0;
     g_cmpFrames = g_cmpMismatchFrames = g_cmpSkipped = g_fallbacks = 0;
-    g_slerpSum = 0; g_slerpFrames = 0;                                                   // v1.5
-    g_mcCalls = g_mcDiffValues = g_mcOver1 = 0; g_mcMaxDiff = 0;                         // v1.5
-    g_cenFrames = g_cenHits = g_cenRebuilds = g_cenResumes = g_cenUncovered = g_cenSkipped = 0;   // v1.7
+    g_slerpSum = 0; g_slerpFrames = 0;
+    g_mcCalls = g_mcDiffValues = g_mcOver1 = 0; g_mcMaxDiff = 0;
+    g_cenFrames = g_cenHits = g_cenRebuilds = g_cenResumes = g_cenUncovered = g_cenSkipped = 0;
     g_cenCacheSum = g_cenActualSum = 0; g_projFrames = 0; g_projTicks = 0;
     g_cenStackChecks = g_cenStackMismatches = 0;
     g_windowStart = now;
@@ -3525,7 +3160,7 @@ static void FlushWindow(ULONGLONG now)
 
 // v1.2: Ctrl+Shift+F9 cycles the allowed modes; switches only between frames
 // v1.3: Ctrl+Shift+F10 toggles ORIGINAL <-> REPLACEMENT directly (A/B timing)
-static bool g_hotkey2Down;                        // v1.3
+static bool g_hotkey2Down;
 static BOOL CALLBACK FindGameWindow(HWND w, LPARAM)
 {
     DWORD pid = 0;
@@ -3549,7 +3184,7 @@ static void UpdateTitle(void)
     else _snprintf_s(math, sizeof(math), _TRUNCATE, "%s", MP_NAMES[g_mathPath]);
     _snprintf_s(t, sizeof(t), _TRUNCATE, "%s [X3Perf: Walk %s | Math %s%s | Keys %s%s]", g_baseTitle,
                 MODE_NAMES[g_mode], math, g_mathCompareActive ? " (compare)" : "",
-                !g_keyOk ? "off" : !g_keyFast ? "Original" : g_keyHint ? (g_keyPrefetch ? "Fast hint+prefetch" : "Fast hint") : (g_keyPrefetch ? "Fast prefetch" : "Fast slots"), g_keyOk && g_keyCompare ? " (compare)" : "");   // v1.9
+                !g_keyOk ? "off" : !g_keyFast ? "Original" : g_keyHint ? (g_keyPrefetch ? "Fast hint+prefetch" : "Fast hint") : (g_keyPrefetch ? "Fast prefetch" : "Fast slots"), g_keyOk && g_keyCompare ? " (compare)" : "");
     SetWindowTextA(g_gameWnd, t);
 }
 
@@ -3558,11 +3193,11 @@ static void SwitchMode(ULONGLONG now, int next)   // v1.3: walk mode, shared by 
     FlushWindow(now);                             // close the window under the old mode
     g_mode = next;
     Log(g_log, "# %.1f s: mode switched to %s\n", (now - g_startTick) / 1000.0, MODE_NAMES[g_mode]);
-    UpdateTitle();                                                    // v1.5
+    UpdateTitle();
     char say[64]; _snprintf_s(say, sizeof(say), _TRUNCATE, "Walk: %s", WALK_SPOKEN[g_mode]);
-    Announce(say, g_mode);                                            // v1.5
+    Announce(say, g_mode);
 }
-static void SwitchMath(ULONGLONG now, int next) // v1.5
+static void SwitchMath(ULONGLONG now, int next)
 {
     FlushWindow(now);
     g_mathPath = next;
@@ -3705,7 +3340,7 @@ static void PollHotkey(ULONGLONG now)
     if (down7 && !down7prev && g_allowCache && g_allowReplacement)
         SwitchMode(now, g_mode == MODE_CACHED ? MODE_REPLACEMENT : MODE_CACHED);
     down7prev = down7;
-    bool down2 = mods && (GetAsyncKeyState(VK_F10) & 0x8000);   // v1.3
+    bool down2 = mods && (GetAsyncKeyState(VK_F10) & 0x8000);
     if (down2 && !g_hotkey2Down && g_allowReplacement)
         SwitchMode(now, g_mode == MODE_REPLACEMENT ? MODE_ORIGINAL : MODE_REPLACEMENT);
     g_hotkey2Down = down2;
@@ -3727,7 +3362,7 @@ static void PollHotkey(ULONGLONG now)
         bool down6 = mods && (GetAsyncKeyState(VK_F6) & 0x8000);
         if (down6 && !down6prev) {
             FlushWindow(now);
-            g_keyFast = !g_keyFast;                              // v1.9.1
+            g_keyFast = !g_keyFast;
             Log(g_log, "# %.1f s: key search %s\n", (now - g_startTick) / 1000.0, g_keyFast ? "FAST" : "ORIGINAL");
             UpdateTitle();
             Announce(g_keyFast ? "Keys: Fast" : "Keys: Original", 11);
@@ -3839,16 +3474,16 @@ static void __cdecl Hook_Driver(void)
         MathSpoken(math, sizeof(math));
         _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 18 point 3 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
-                    (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
+                    (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
-                                                         : (g_keyCompare ? " Keys: Original, compare on." : " Keys: Original."),   // v1.9
-                    !g_msOk ? " Loop: off." : g_msFast ? " Loop: Fast." : " Loop: Original.",   // v1.9.4
-                    !g_looseOk ? " Skip: unavailable." : g_looseSkip == 2 ? " Skip: all." : g_looseSkip == 1 ? " Skip: loose." : " Skip: off.",   // v1.9.9
-                    !g_newOk ? " Create: unavailable." : g_partialCreate == 2 ? " Create: on." : g_partialCreate == 1 ? " Create: shadow." : " Create: off.",   // v1.10
-                    g_presOk && g_frameTiming ? " Frame timing on." : " Frame timing off.",   // v1.11
-                    g_pendMode == 1 ? " Pending: new." : g_pendMode == 2 ? " Pending: check." : " Pending: old.",   // v1.12
+                                                         : (g_keyCompare ? " Keys: Original, compare on." : " Keys: Original."),
+                    !g_msOk ? " Loop: off." : g_msFast ? " Loop: Fast." : " Loop: Original.",
+                    !g_looseOk ? " Skip: unavailable." : g_looseSkip == 2 ? " Skip: all." : g_looseSkip == 1 ? " Skip: loose." : " Skip: off.",
+                    !g_newOk ? " Create: unavailable." : g_partialCreate == 2 ? " Create: on." : g_partialCreate == 1 ? " Create: shadow." : " Create: off.",
+                    g_presOk && g_frameTiming ? " Frame timing on." : " Frame timing off.",
+                    g_pendMode == 1 ? " Pending: new." : g_pendMode == 2 ? " Pending: check." : " Pending: old.",
                     !g_colOk ? " Collision: unavailable." : g_colMode == 2 ? " Collision: on." : g_colMode == 1 ? " Collision: shadow." : " Collision: off.",   // v1.13-v1.15
-                    !g_xinOk ? " Controller: unavailable." : g_xinMode == 2 ? " Controller: on." : g_xinMode == 1 ? " Controller: shadow." : " Controller: off.");   // v1.18.1
+                    !g_xinOk ? " Controller: unavailable." : g_xinMode == 2 ? " Controller: on." : g_xinMode == 1 ? " Controller: shadow." : " Controller: off.");
         Announce(say, g_mode);
     }
     PollHotkey(now);
@@ -3858,13 +3493,13 @@ static void __cdecl Hook_Driver(void)
             g_mainThread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT, FALSE, g_mainTid);
         FrameTimingBase();                                                       // v1.11: first window starts here
     }
-    if (g_writerTrace) FlushHits(now);                                           // v1.7.2
+    if (g_writerTrace) FlushHits(now);
     if (g_mode != g_frameMode) { FlushWindow(now); g_frameMode = g_mode; }
     g_frameNo++;
     g_slerpSum += g_slerpCalls; g_slerpFrames++; g_slerpCalls = 0;   // v1.5: rotation calls per frame
 
     // v1.7: census set-up. dirtyMask = hooks that said "dirty" since the last walk started.
-    bool shadowFrame = false;                                                       // v1.10
+    bool shadowFrame = false;
     {
         LONG c = g_newN; bool over = g_newOverflow != 0;
         if (c > NEW_MAX) { c = NEW_MAX; over = true; }
@@ -3881,21 +3516,21 @@ static void __cdecl Hook_Driver(void)
     if (shadowFrame) dirtyMask |= SHADOW_BIT;                                      // v1.10: full frame, checked in CensusCheck
     DWORD calledMask = g_chgOk ? TakeMask(g_chgCalled) : 0;
     if (g_forceDirty) { dirtyMask |= 0x80000000u; g_forceDirty = 0; }               // v1.7.5: cached frame fell back
-    bool cachedMode = g_frameMode == MODE_CACHED && !g_cacheBroken;                  // v1.7.5
+    bool cachedMode = g_frameMode == MODE_CACHED && !g_cacheBroken;
     bool safety = cachedMode && g_safetyEvery > 0 && (g_safetyPending || (g_frameNo % g_safetyEvery) == 0);
     g_frameCached = cachedMode && g_chgOk && g_cacheValid && g_relValid && !dirtyMask && !safety;
     g_cfFallback = false; g_cRootIdx = 0;
     g_censusOn = g_census && g_chgOk && !g_frameCached &&
                  (g_frameMode == MODE_REPLACEMENT || g_frameMode == MODE_CACHED);   // recording (full frames)
-    g_diagOn = g_censusOn && g_frameMode == MODE_REPLACEMENT;                         // v1.7.5
+    g_diagOn = g_censusOn && g_frameMode == MODE_REPLACEMENT;
     g_actual.clear(); g_frameRoots.clear(); g_frameFallback = false;
     g_walkDirtyNew = 0; g_resumeIdx = -1;
-    g_stackSampleAt = (g_diagOn && g_stackEvery > 0 && (g_frameNo % g_stackEvery) == 0) ? 1000 : 0;   // v1.7.1
-    if (g_censusOn) RelStartBuild();                                                       // v1.7.1
-    g_pendModeFrame = g_pendMode;                                                          // v1.12
+    g_stackSampleAt = (g_diagOn && g_stackEvery > 0 && (g_frameNo % g_stackEvery) == 0) ? 1000 : 0;
+    if (g_censusOn) RelStartBuild();
+    g_pendModeFrame = g_pendMode;
     g_pseenOn = false;
-    if (g_censusOn && g_pendModeFrame != 1) { g_treeBuild->curGen++; g_treeBuild->count = 0; g_treeBuild->valid = true; }   // v1.7.3
-    if (g_censusOn && g_pendModeFrame != 0) PseenBuild(g_pendList);                       // v1.12
+    if (g_censusOn && g_pendModeFrame != 1) { g_treeBuild->curGen++; g_treeBuild->count = 0; g_treeBuild->valid = true; }
+    if (g_censusOn && g_pendModeFrame != 0) PseenBuild(g_pendList);
     g_pendCountLast = (DWORD)g_pendList.size();
     bool proj = false;
     if (g_diagOn && g_cacheValid && !dirtyMask && g_projectEvery > 0 && (g_frameNo % g_projectEvery) == 0) {
@@ -3911,8 +3546,8 @@ static void __cdecl Hook_Driver(void)
     ((DriverFn)g_trampDriver)();                  // the driver; top-level visits go through Hook_Visit
     QueryPerformanceCounter(&t1);
 
-    for (int i = 0; i < NUM_CHG; i++) g_chgDuringWalk[i] += g_chgCalls[i] - before[i];   // v1.6
-    if (g_frameCached) {                                                          // v1.7.5
+    for (int i = 0; i < NUM_CHG; i++) g_chgDuringWalk[i] += g_chgCalls[i] - before[i];
+    if (g_frameCached) {
         g_cfFrames++; g_totCf++;
         if (g_cfFallback || g_cRootIdx != g_croots.size()) g_forceDirty = 1;      // rebuild next frame
     } else if (g_censusOn) {
@@ -3928,12 +3563,12 @@ static void __cdecl Hook_Driver(void)
         g_frames++;
         g_msSum += ms; if (ms > g_msMax) g_msMax = ms;
         g_visitsSum += g_visits; g_activeSum += g_active;
-        g_selfTicksSum += g_selfTicks;                // v1.3.1
+        g_selfTicksSum += g_selfTicks;
         if (g_frameMode == MODE_COMPARE) g_cmpFrames++;
-        if (g_frameCached) g_cfMsSum += ms; else { g_fullMsSum += ms; g_fullFrames++; }   // v1.7.5
+        if (g_frameCached) g_cfMsSum += ms; else { g_fullMsSum += ms; g_fullFrames++; }
     }
     if (now - g_windowStart >= 1000) FlushWindow(now);
-    if (now - g_lastHookDump >= 60000) { g_lastHookDump = now; DumpHooks((now - g_startTick) / 1000.0); }   // v1.6
+    if (now - g_lastHookDump >= 60000) { g_lastHookDump = now; DumpHooks((now - g_startTick) / 1000.0); }
 }
 
 // ---------------------------------------------------------------------------
@@ -4018,17 +3653,17 @@ static bool SuspendOthersSafely(void)
                 if (InRange(c.Eip, ADDR_DRIVER, STEAL_DRIVER) ||
                     InRange(c.Eip, ADDR_VISIT, STEAL_VISIT) ||
                     InRange(c.Eip, ADDR_SLERP, STEAL_SLERP)) { ok = false; break; }   // v1.4/v1.5
-                if (g_keyOk)                                                              // v1.9
+                if (g_keyOk)
                     for (int k = 0; k < 3 && ok; k++)
                         if (InRange(c.Eip, KEY_SITES[k], 5)) ok = false;
-                if (g_msOk && InRange(c.Eip, ADDR_MSINC, STEAL_MSINC)) ok = false;        // v1.9.4
-                if (g_tfOk && (InRange(c.Eip, ADDR_TF0, 5) || InRange(c.Eip, ADDR_TF1, 5))) ok = false;   // v1.9.5
-                if (g_looseOk && InRange(c.Eip, ADDR_LOOSE, 15)) ok = false;                    // v1.9.8
-                if (g_scenesOk && InRange(c.Eip, ADDR_SCENES, 6)) ok = false;                   // v1.9.9
-                if (g_newOk) for (int k = 0; k < 3 && ok; k++) if (InRange(c.Eip, NEW_SITES[k], 5)) ok = false;   // v1.10
-                if (g_presOk && InRange(c.Eip, ADDR_PRESENT, 5)) ok = false;                    // v1.11
+                if (g_msOk && InRange(c.Eip, ADDR_MSINC, STEAL_MSINC)) ok = false;
+                if (g_tfOk && (InRange(c.Eip, ADDR_TF0, 5) || InRange(c.Eip, ADDR_TF1, 5))) ok = false;
+                if (g_looseOk && InRange(c.Eip, ADDR_LOOSE, 15)) ok = false;
+                if (g_scenesOk && InRange(c.Eip, ADDR_SCENES, 6)) ok = false;
+                if (g_newOk) for (int k = 0; k < 3 && ok; k++) if (InRange(c.Eip, NEW_SITES[k], 5)) ok = false;
+                if (g_presOk && InRange(c.Eip, ADDR_PRESENT, 5)) ok = false;
                 if (g_colOk && (InRange(c.Eip, SITE_COLLIDE_CALL, 5) || InRange(c.Eip, ADDR_PAIRSTART, 7) || InRange(c.Eip, ADDR_GENPASS, 7))) ok = false;   // v1.13 / v1.14
-                if (g_chgOk)                                                              // v1.6
+                if (g_chgOk)
                     for (int k = 0; k < NUM_CHG && ok; k++)
                         if (InRange(c.Eip, CHG[k].addr, CHG[k].steal)) ok = false;
                 if (!ok) break;
@@ -4052,15 +3687,15 @@ static void PathNextToDll(char* out, size_t n, const char* name)
     strncat_s(out, n, name, _TRUNCATE);
 }
 
-static int ParseMode(const char* s)                // v1.2
+static int ParseMode(const char* s)
 {
-    if (!_stricmp(s, "CACHED")) return MODE_CACHED;   // v1.7.5
+    if (!_stricmp(s, "CACHED")) return MODE_CACHED;
     if (!_stricmp(s, "COMPARE")) return MODE_COMPARE;
     if (!_stricmp(s, "REPLACEMENT")) return MODE_REPLACEMENT;
     return MODE_ORIGINAL;
 }
 
-static int ParseMathPath(const char* s)       // v1.5
+static int ParseMathPath(const char* s)
 {
     for (int i = 0; i < 5; i++) if (!_stricmp(s, MP_NAMES[i])) return i;
     return MP_AUTO;
@@ -4070,73 +3705,73 @@ static DWORD WINAPI InstallThread(LPVOID)
 {
     char ini[MAX_PATH], name[MAX_PATH], path[MAX_PATH], modeStr[32], mathStr[32];
     PathNextToDll(ini, sizeof(ini), "X3Perf.ini");
-    GetPrivateProfileStringA("X3Perf", "Mode", "ORIGINAL", modeStr, sizeof(modeStr), ini);   // v1.2
-    g_allowReplacement = GetPrivateProfileIntA("X3Perf", "AllowReplacement", 0, ini);         // v1.2
-    g_maxMismatchDetails = GetPrivateProfileIntA("X3Perf", "MaxMismatchDetails", 50, ini);    // v1.2
-    GetPrivateProfileStringA("X3Perf", "MathPath", "Auto", mathStr, sizeof(mathStr), ini);    // v1.5
-    g_mathCompare = GetPrivateProfileIntA("X3Perf", "MathCompare", 1, ini);                    // v1.5
-    g_voice       = GetPrivateProfileIntA("X3Perf", "Voice", 1, ini);                          // v1.5
-    g_census          = GetPrivateProfileIntA("X3Perf", "Census", 1, ini);                     // v1.6
-    g_projectEvery    = GetPrivateProfileIntA("X3Perf", "ProjectEvery", 10, ini);              // v1.6
-    g_maxCacheDetails = GetPrivateProfileIntA("X3Perf", "MaxCacheDetails", 200, ini);          // v1.6
-    g_stackEvery      = GetPrivateProfileIntA("X3Perf", "StackCheckEvery", 50, ini);           // v1.7
-    g_writerTrace     = GetPrivateProfileIntA("X3Perf", "WriterTrace", 1, ini);                // v1.7.2
-    g_allowCache      = GetPrivateProfileIntA("X3Perf", "AllowCache", 0, ini);                 // v1.7.5
-    g_safetyEvery     = GetPrivateProfileIntA("X3Perf", "SafetyEvery", 120, ini);              // v1.7.5
+    GetPrivateProfileStringA("X3Perf", "Mode", "ORIGINAL", modeStr, sizeof(modeStr), ini);
+    g_allowReplacement = GetPrivateProfileIntA("X3Perf", "AllowReplacement", 0, ini);
+    g_maxMismatchDetails = GetPrivateProfileIntA("X3Perf", "MaxMismatchDetails", 50, ini);
+    GetPrivateProfileStringA("X3Perf", "MathPath", "Auto", mathStr, sizeof(mathStr), ini);
+    g_mathCompare = GetPrivateProfileIntA("X3Perf", "MathCompare", 1, ini);
+    g_voice       = GetPrivateProfileIntA("X3Perf", "Voice", 1, ini);
+    g_census          = GetPrivateProfileIntA("X3Perf", "Census", 1, ini);
+    g_projectEvery    = GetPrivateProfileIntA("X3Perf", "ProjectEvery", 10, ini);
+    g_maxCacheDetails = GetPrivateProfileIntA("X3Perf", "MaxCacheDetails", 200, ini);
+    g_stackEvery      = GetPrivateProfileIntA("X3Perf", "StackCheckEvery", 50, ini);
+    g_writerTrace     = GetPrivateProfileIntA("X3Perf", "WriterTrace", 1, ini);
+    g_allowCache      = GetPrivateProfileIntA("X3Perf", "AllowCache", 0, ini);
+    g_safetyEvery     = GetPrivateProfileIntA("X3Perf", "SafetyEvery", 120, ini);
     g_profile         = GetPrivateProfileIntA("X3Perf", "Profile", 0, ini);                    // v1.8 (v1.9.3: default 0; v1.11.1: 1)
-    g_profEvery       = GetPrivateProfileIntA("X3Perf", "ProfileEvery", 30, ini);              // v1.11.1
+    g_profEvery       = GetPrivateProfileIntA("X3Perf", "ProfileEvery", 30, ini);
     if (g_profEvery < 5) g_profEvery = 5;
-    g_profTop         = GetPrivateProfileIntA("X3Perf", "ProfileTop", 5000, ini);              // v1.11.2
+    g_profTop         = GetPrivateProfileIntA("X3Perf", "ProfileTop", 5000, ini);
     if (g_profTop < 100) g_profTop = 100;
-    g_keyFast         = GetPrivateProfileIntA("X3Perf", "KeyFast", 1, ini);                    // v1.9.1
-    g_keyHint         = GetPrivateProfileIntA("X3Perf", "KeyHint", 1, ini);                    // v1.9
-    g_keyPrefetch     = GetPrivateProfileIntA("X3Perf", "KeyPrefetch", 1, ini);                // v1.9.1
-    g_msFast          = GetPrivateProfileIntA("X3Perf", "MsLoopFast", 1, ini);                 // v1.9.4
-    g_pfDist          = GetPrivateProfileIntA("X3Perf", "PrefetchDistance", 6, ini);           // v1.9.7
+    g_keyFast         = GetPrivateProfileIntA("X3Perf", "KeyFast", 1, ini);
+    g_keyHint         = GetPrivateProfileIntA("X3Perf", "KeyHint", 1, ini);
+    g_keyPrefetch     = GetPrivateProfileIntA("X3Perf", "KeyPrefetch", 1, ini);
+    g_msFast          = GetPrivateProfileIntA("X3Perf", "MsLoopFast", 1, ini);
+    g_pfDist          = GetPrivateProfileIntA("X3Perf", "PrefetchDistance", 6, ini);
     g_looseSkip       = GetPrivateProfileIntA("X3Perf", "SkipMode", 2, ini);                   // v1.9.8 LooseSkip; v1.9.9 SkipMode 0-2
     g_partialCreate   = GetPrivateProfileIntA("X3Perf", "PartialCreate", 2, ini);              // v1.10 (v1.11: default 2 on)
     if (g_partialCreate < 0 || g_partialCreate > 2) g_partialCreate = 2;
-    g_frameTiming     = GetPrivateProfileIntA("X3Perf", "FrameTiming", 1, ini);                // v1.11
-    g_pendMode        = GetPrivateProfileIntA("X3Perf", "PendMode", 1, ini);                   // v1.12
-    g_collideMeasure  = GetPrivateProfileIntA("X3Perf", "CollideMeasure", 1, ini);             // v1.13
+    g_frameTiming     = GetPrivateProfileIntA("X3Perf", "FrameTiming", 1, ini);
+    g_pendMode        = GetPrivateProfileIntA("X3Perf", "PendMode", 1, ini);
+    g_collideMeasure  = GetPrivateProfileIntA("X3Perf", "CollideMeasure", 1, ini);
     g_d3dxCount       = GetPrivateProfileIntA("X3Perf", "D3DXCount", 0, ini);                  // v1.13 (v1.14: default 0)
-    g_colShadowEvery  = GetPrivateProfileIntA("X3Perf", "ColShadowEvery", 8, ini);             // v1.14
-    g_colMode         = GetPrivateProfileIntA("X3Perf", "ColMode", 2, ini);                    // v1.15
+    g_colShadowEvery  = GetPrivateProfileIntA("X3Perf", "ColShadowEvery", 8, ini);
+    g_colMode         = GetPrivateProfileIntA("X3Perf", "ColMode", 2, ini);
     g_xinMode         = GetPrivateProfileIntA("X3Perf", "XInputMode", 2, ini);                 // v1.18.1 (v1.18.2: default 2)
-    g_xinRetryMs      = GetPrivateProfileIntA("X3Perf", "XInputRetryMs", 1000, ini);           // v1.18.1
+    g_xinRetryMs      = GetPrivateProfileIntA("X3Perf", "XInputRetryMs", 1000, ini);
     if (g_xinMode < 0 || g_xinMode > 2) g_xinMode = 1;
     if (g_xinRetryMs < 1) g_xinRetryMs = 1;
     if (g_colMode < 0 || g_colMode > 2) g_colMode = 2;
-    g_colABSecs       = GetPrivateProfileIntA("X3Perf", "ColABSeconds", 0, ini);               // v1.15.2
+    g_colABSecs       = GetPrivateProfileIntA("X3Perf", "ColABSeconds", 0, ini);
     g_colSkipMin      = GetPrivateProfileIntA("X3Perf", "ColSkipMinObjects", 0, ini);          // v1.15.3 (v1.17: default 0)
     if (g_pendMode < 0 || g_pendMode > 2) g_pendMode = 1;
     if (g_looseSkip < 0 || g_looseSkip > 2) g_looseSkip = 2;
     if (g_pfDist < 1 || g_pfDist > 64) g_pfDist = 6;
-    g_keyCompare      = GetPrivateProfileIntA("X3Perf", "KeyCompare", 0, ini);                 // v1.9
+    g_keyCompare      = GetPrivateProfileIntA("X3Perf", "KeyCompare", 0, ini);
     g_mode = ParseMode(modeStr);
     if (g_mode == MODE_REPLACEMENT && !g_allowReplacement) g_mode = MODE_ORIGINAL;
-    if (g_mode == MODE_CACHED && !(g_allowCache && g_allowReplacement)) g_mode = MODE_ORIGINAL;   // v1.7.5
+    if (g_mode == MODE_CACHED && !(g_allowCache && g_allowReplacement)) g_mode = MODE_ORIGINAL;
     g_frameMode = g_mode;
 
     GetPrivateProfileStringA("X3Perf", "LogFile", "X3Perf.log", name, sizeof(name), ini);
     PathNextToDll(path, sizeof(path), name);
     g_log = _fsopen(path, "a", _SH_DENYWR);
-    GetPrivateProfileStringA("X3Perf", "CompareFile", "X3Perf-compare.log", name, sizeof(name), ini);  // v1.2
+    GetPrivateProfileStringA("X3Perf", "CompareFile", "X3Perf-compare.log", name, sizeof(name), ini);
     PathNextToDll(path, sizeof(path), name);
     g_cmpLog = _fsopen(path, "a", _SH_DENYWR);
-    GetPrivateProfileStringA("X3Perf", "CacheFile", "X3Perf-cache.log", name, sizeof(name), ini);   // v1.6
+    GetPrivateProfileStringA("X3Perf", "CacheFile", "X3Perf-cache.log", name, sizeof(name), ini);
     PathNextToDll(path, sizeof(path), name);
     g_cacheLog = _fsopen(path, "a", _SH_DENYWR);
-    GetPrivateProfileStringA("X3Perf", "CollideFile", "X3Perf-collide.log", name, sizeof(name), ini);   // v1.13
+    GetPrivateProfileStringA("X3Perf", "CollideFile", "X3Perf-collide.log", name, sizeof(name), ini);
     PathNextToDll(path, sizeof(path), name);
     g_colLog = _fsopen(path, "a", _SH_DENYWR);
-    g_shotOn = GetPrivateProfileIntA("X3Perf", "ShotCount", 1, ini) != 0;                         // v1.18.3
+    g_shotOn = GetPrivateProfileIntA("X3Perf", "ShotCount", 1, ini) != 0;
     if (g_shotOn) {
         GetPrivateProfileStringA("X3Perf", "ShotFile", "X3Perf-shots.log", name, sizeof(name), ini);
         PathNextToDll(path, sizeof(path), name);
         g_shotLog = _fsopen(path, "a", _SH_DENYWR);
     }
-    GetPrivateProfileStringA("X3Perf", "InputFile", "X3Perf-input.log", name, sizeof(name), ini);   // v1.18.1
+    GetPrivateProfileStringA("X3Perf", "InputFile", "X3Perf-input.log", name, sizeof(name), ini);
     PathNextToDll(path, sizeof(path), name);
     g_xinLog = _fsopen(path, "a", _SH_DENYWR);
 
@@ -4179,18 +3814,18 @@ static DWORD WINAPI InstallThread(LPVOID)
     for (int k = 0; k < 3 && g_keyOk; k++) g_keyOk = KeySiteMatches(KEY_SITES[k]);
     Log(g_log, "# key search: %s; start %s; Fast = hint %s + prefetch %s; compare %s\n",
         g_keyOk ? "call sites redirected" : "bytes differ - not hooked", g_keyFast ? "FAST" : "ORIGINAL",
-        g_keyHint ? "on" : "off", g_keyPrefetch ? "on" : "off", g_keyCompare ? "on" : "off");   // v1.9.1
+        g_keyHint ? "on" : "off", g_keyPrefetch ? "on" : "off", g_keyCompare ? "on" : "off");
 
-    g_msOk = BytesMatch(ADDR_MSINC, SIG_MSINC, sizeof(SIG_MSINC));                         // v1.9.4
-    g_tfOk = BytesMatch(ADDR_TF0, SIG_TF0, 5) && BytesMatch(ADDR_TF1, SIG_TF1, 5);          // v1.9.5
-    g_looseOk = BytesMatch(ADDR_LOOSE, SIG_LOOSE, sizeof(SIG_LOOSE));                       // v1.9.8
-    g_scenesOk = g_looseOk && BytesMatch(ADDR_SCENES, SIG_SCENES, sizeof(SIG_SCENES));      // v1.9.9
-    g_newOk = true;                                                                          // v1.10
+    g_msOk = BytesMatch(ADDR_MSINC, SIG_MSINC, sizeof(SIG_MSINC));
+    g_tfOk = BytesMatch(ADDR_TF0, SIG_TF0, 5) && BytesMatch(ADDR_TF1, SIG_TF1, 5);
+    g_looseOk = BytesMatch(ADDR_LOOSE, SIG_LOOSE, sizeof(SIG_LOOSE));
+    g_scenesOk = g_looseOk && BytesMatch(ADDR_SCENES, SIG_SCENES, sizeof(SIG_SCENES));
+    g_newOk = true;
     for (int k = 0; k < 3; k++) if (!BytesMatch(NEW_SITES[k], NEW_SIGS[k], 5)) g_newOk = false;
     Log(g_log, "# new-node recorder: %s; PartialCreate %d (%s)\n", g_newOk ? "on" : "bytes differ - off (creations stay full frames)",
         g_partialCreate, g_partialCreate == 2 ? "ON" : g_partialCreate == 1 ? "SHADOW" : "OFF");
-    g_presOk = g_frameTiming && BytesMatch(ADDR_PRESENT, SIG_PRESENT, sizeof(SIG_PRESENT));   // v1.11
-    {                                                                                   // v1.13
+    g_presOk = g_frameTiming && BytesMatch(ADDR_PRESENT, SIG_PRESENT, sizeof(SIG_PRESENT));
+    {
         BYTE callSig[5]; callSig[0] = 0xE8; *(DWORD*)(callSig + 1) = ADDR_COLLIDE - (SITE_COLLIDE_CALL + 5);
         g_colOk = g_collideMeasure && BytesMatch(SITE_COLLIDE_CALL, callSig, 5)
                && BytesMatch(ADDR_COLLIDE, SIG_COLLIDE, sizeof(SIG_COLLIDE))
@@ -4203,10 +3838,10 @@ static DWORD WINAPI InstallThread(LPVOID)
     {
         char cores[300]; ReadCoreClasses(cores, sizeof(cores));
         Log(g_log, "# frame timing: %s; CPU: %s\n", !g_frameTiming ? "off (ini)" : g_presOk ? "Present wrapper 0x4DA500 timed" : "bytes at 0x4DA500 differ - off", cores);
-        LogModules(g_log);                                                     // v1.12
-        WriteExportMap();                                                      // v1.18
+        LogModules(g_log);
+        WriteExportMap();
     }
-    g_xinOk = XinCheck();                                                      // v1.18.1
+    g_xinOk = XinCheck();
     Log(g_log, "# controller check (XInputGetState via 0x532304): %s; start %s, retry %d ms\n",
         g_xinOk ? "hooked" : "off", XIN_NAMES[g_xinMode], g_xinRetryMs);
     Log(g_log, "# scene-list loops: %s\n", g_scenesOk ? "replaced" : "bytes differ - not hooked");
@@ -4268,17 +3903,17 @@ static DWORD WINAPI InstallThread(LPVOID)
         g_tscPerMs = ms > 0 ? (double)(c1 - c0) / ms : 0;
         Log(g_log, "# TSC calibration: %.0f ticks per ms\n", g_tscPerMs);
     }
-    g_dry.reserve(65536); g_live.reserve(65536);  // v1.2
+    g_dry.reserve(65536); g_live.reserve(65536);
     g_trampDriver = MakeTrampoline(ADDR_DRIVER, STEAL_DRIVER);
     g_trampVisit  = MakeTrampoline(ADDR_VISIT, STEAL_VISIT);
     if (!g_trampDriver || !g_trampVisit) { Log(g_log, "# ABORT: could not allocate trampolines\n"); return 0; }
-    DWORD slerpTramp = 0;                                                      // v1.5
+    DWORD slerpTramp = 0;
     if (g_mathOk) {
         slerpTramp = MakeTrampoline(ADDR_SLERP, STEAL_SLERP);
         if (!slerpTramp) { g_mathOk = false; g_mathActive = MP_X87; Log(g_log, "# math path disabled: no trampoline\n"); }
     }
 
-    if (g_presOk) {                                                            // v1.11
+    if (g_presOk) {
         g_trampPresent = MakeTrampoline(ADDR_PRESENT, 5);                      // mov eax,[0x604C34]: absolute, safe to copy
         if (!g_trampPresent) { g_presOk = false; Log(g_log, "# frame timing off: no trampoline\n"); }
     }
@@ -4291,22 +3926,22 @@ static DWORD WINAPI InstallThread(LPVOID)
     if (!suspended) { Log(g_log, "# ABORT: could not find a safe moment to patch\n"); return 0; }
 
     g_startTick = g_windowStart = GetTickCount64();
-    g_colLastLog = g_startTick;                                                 // v1.13
-    g_lastHookDump = g_startTick;                                              // v1.6
+    g_colLastLog = g_startTick;
+    g_lastHookDump = g_startTick;
     bool ok = WriteJump(ADDR_DRIVER, STEAL_DRIVER, (DWORD)&Hook_Driver);
     if (ok) ok = WriteJump(ADDR_VISIT, STEAL_VISIT, (DWORD)&Hook_Visit);   // v1.2: always (needed by every mode)
-    if (ok && g_mathOk) {                                                      // v1.5
+    if (ok && g_mathOk) {
         g_trampSlerp = slerpTramp;
         ok = WriteJump(ADDR_SLERP, STEAL_SLERP, (DWORD)&Hook_Slerp);
     }
-    for (int i = 0; ok && g_chgOk && i < NUM_CHG; i++)                         // v1.6
+    for (int i = 0; ok && g_chgOk && i < NUM_CHG; i++)
         ok = WriteJump(CHG[i].addr, CHG[i].steal, (DWORD)CHG[i].stub);
-    for (int k = 0; ok && g_keyOk && k < 3; k++)                               // v1.9
+    for (int k = 0; ok && g_keyOk && k < 3; k++)
         ok = WriteCall(KEY_SITES[k], (DWORD)KEY_STUBS[k]);
-    if (ok && g_msOk) ok = WriteJump(ADDR_MSINC, STEAL_MSINC, (DWORD)&Hook_MsInc);   // v1.9.4
+    if (ok && g_msOk) ok = WriteJump(ADDR_MSINC, STEAL_MSINC, (DWORD)&Hook_MsInc);
     if (ok && g_tfOk) ok = WriteJump(ADDR_TF1, 5, (DWORD)&Hook_Tf1);                 // v1.9.5 (end first)
     if (ok && g_tfOk) ok = WriteJump(ADDR_TF0, 5, (DWORD)&Hook_Tf0);
-    if (ok && g_looseOk) {                                                     // v1.9.8
+    if (ok && g_looseOk) {
         ok = WriteJump(ADDR_LOOSE + 2, 7, (DWORD)&Hook_Loose);                 // 0x48FE07: jmp ours + 2 nop
         if (ok) {
             static const BYTE shortJmp[2] = { 0xEB, 0x00 };                     // 0x48FE05: jmp short 0x48FE07
@@ -4316,14 +3951,14 @@ static DWORD WINAPI InstallThread(LPVOID)
                       FlushInstructionCache(GetCurrentProcess(), (void*)ADDR_LOOSE, 2); }
         }
     }
-    if (ok && g_scenesOk) ok = WriteJump(ADDR_SCENES, 6, (DWORD)&Hook_Scenes);   // v1.9.9
-    for (int k = 0; ok && g_newOk && k < 3; k++) ok = WriteJump(NEW_SITES[k], 5, (DWORD)NEW_STUBS[k]);   // v1.10
-    if (ok && g_presOk) ok = WriteJump(ADDR_PRESENT, 5, (DWORD)&Hook_Present);                     // v1.11
-    if (ok && g_colOk) ok = WriteJump(ADDR_PAIRSTART, 7, (DWORD)&Hook_PairStart)                    // v1.14
+    if (ok && g_scenesOk) ok = WriteJump(ADDR_SCENES, 6, (DWORD)&Hook_Scenes);
+    for (int k = 0; ok && g_newOk && k < 3; k++) ok = WriteJump(NEW_SITES[k], 5, (DWORD)NEW_STUBS[k]);
+    if (ok && g_presOk) ok = WriteJump(ADDR_PRESENT, 5, (DWORD)&Hook_Present);
+    if (ok && g_colOk) ok = WriteJump(ADDR_PAIRSTART, 7, (DWORD)&Hook_PairStart)
                          && WriteJump(ADDR_GENPASS, 7, (DWORD)&Hook_GenPass)
-                         && WriteCall(SITE_COLLIDE_CALL, (DWORD)&Hook_Collide);                  // v1.13
-    if (ok && g_dxN) ok = PatchD3DXSlots();                                                        // v1.13
-    if (ok && g_xinOk) ok = XinPatch();                                                            // v1.18.1
+                         && WriteCall(SITE_COLLIDE_CALL, (DWORD)&Hook_Collide);
+    if (ok && g_dxN) ok = PatchD3DXSlots();
+    if (ok && g_xinOk) ok = XinPatch();
     ResumeAll();
 
     if (!ok) { Log(g_log, "# ERROR: patch write failed\n"); return 0; }

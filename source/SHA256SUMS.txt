@@ -1,23 +1,16 @@
-# X3Perf 1.18.3 - SHA-256 of the files in C:\X3Logs\X3Perf\1.18.3\ (written by build.bat Mon 12/14/2026  9:57:22.86)
-# Check with: ..\verify.bat 1.18.3
-9906fece5746d956c4999e6baa7c2e4d2e227dca14edf1cc6ebea858eeece2e8  build.bat
-2d990a10576ab32deea473d9b3494fcfcf5df9737bb70a1004f152f984d12b4d  HOTKEYS.txt
-d8d373fcbd120bbf65be0bcfe099ddbd24bae87a9867bdaeac75a5ec7977a70e  README.md
+# X3Perf 1.19 - SHA-256 of the files in C:\X3Logs\X3Perf\1.19\ (written by build.bat Mon 12/14/2026 10:26:43.42)
+# Check with: ..\verify.bat 1.19
+aa05e30a0cf3d892c868144f877d70124b5b8beed5ecbb41db38c3e4292163ff  build.bat
+506a3f30a88a74cac5811a58477c62e2432b3210672afda70dbea743926b0bd8  HOTKEYS.txt
+d23ad444ba2670e638af3e2bda2960d854c147686829fd2cd6ddaeba0cc8ec0e  README.md
 0ffa43f0ee9bc03cddef451b9e4b6a685715717aab28e8f3194646675ba883ea  Slerp.h
 fc3f9bde43010bea3a6b18bf7f82c7bc46a9ffca831bab8b1b65cdfd40747a4e  SlerpAVX.cpp
 f12dd54647ed77b05804b4dfb89029b284d165b1e6c84118d76a15af60a179a7  SlerpFast.inl
 db76e878fd80c605d4b80d4e80456bc951f9b1643ed4f45fb56ee393e02816aa  SlerpPort.cpp
 05f61341c4ff7b91c774dbc9fa48b141bf34d71e829c18e001ec0978c304eef1  SlerpSSE2.cpp
-8da4a390fafc5d560349daf1e3160fa775fc73a327876620ae52602ad9f36460  X3Perf.cpp
-13a89612827a5f909acee57aa6e42cc9f8b75b73211f0f5f7dad1e95c64a8467  X3Perf.dll
+2e7395847f54c6a92d74fe5d1e94c343021d182db314a8514746d744df560344  X3Perf.cpp
+6ebe0ff6813ca95537d12ff9c6508a94deaaa7ea2576636374ed73249b055c46  X3Perf.dll
 fec108fcf97718b0522e596d8696c7de83e5b114cdbbbedd79e713f651d8cc45  X3Perf.ini
 d6a487777d9ba4c0dc345750b92a5c976bdee9c7cc85ed7eea41b483a47a2457  X3PerfInject.cpp
-566a5bfb3757ecb6e02544201678891179cf893668d0325ca327248add0cc078  X3PerfInject.exe
-# Sealed 2026-12-14 after testing: final logs added below.
-b19d91b343001c7a058b22819d54dcbc3a73d817d0fa1840caa58dee93e6d99c  X3Perf-cache.log
-9b8390cc665c8a73ac3ae6c3d30cdd35a852023b62297d9632fd215a23bfbd68  X3Perf-collide.log
-6980aad7cf9c14a51679901fb1b801c5380c12e9342a5ed4926ed81387b22592  X3Perf-compare.log
-daebcd2c989ab2ae06fd1271fdbe05a8dbbcc7014c39a20ac6f630c63254f355  X3Perf-exports.log
-331273d2edb0af153df7ec51f7a2959c57d90be3bdc440792246c509b3ca4ba1  X3Perf-input.log
-a4531cb6e090a5cc7b1cbf43b6ce763e8e3dbca387d78f033ebb60fe9409bc76  X3Perf-shots.log
-a5c61f34d1acb082e0365c2bd20fa7f4c78755655b2c8013d483b71b5c721555  X3Perf.log
+7f3f79bda6be787faab2267d1e8c6834c38d9f6b6cef18bd8a26164f870fed57  X3PerfInject.exe
+# Sealed 2026-12-14 after checking: comments-only build, no game test. compare.bat 1.18.3 1.19: injector .text identical; X3Perf.dll .text differs in 2,877 bytes but disassembly shows the same 54,463 instructions with two std::sort copies (lambdas in ProfDump and ShotPass) placed in a different order (MSVC names lambdas after their source position). No logs.
