@@ -1,4 +1,4 @@
-X3Perf 1.18.2 - KEYBOARD SHORTCUTS
+X3Perf 1.18.3 - KEYBOARD SHORTCUTS
 ==================================
 All shortcuts are Ctrl + Shift + a key (a function key, or Insert), pressed while the game is in front.
 Each press is announced by voice and written to X3Perf.log ("# <time> s: ...").
@@ -32,9 +32,10 @@ Ctrl+Shift+F11     Math path (rotations)           Auto (AVX)  Auto -> x87 -> Ex
                                                                                                    cannot run are skipped)
 Ctrl+Shift+F8      Math compare (check mode)       Off         Off <-> On                          On 1, back to Off 2
 
-Automatic switching (no key): ColABSeconds in X3Perf.ini (210 here = ON). Collision switches
-On <-> Off by itself every 210 seconds (unattended weekend A/B run). Pressing Ctrl+Shift+F12 still
-works, but the next automatic switch flips it again.
+Automatic switching (no key): ColABSeconds in X3Perf.ini (0 here = off). When set, Collision
+switches On <-> Off by itself every that many seconds (used for unattended A/B runs).
+
+The shot counter (1.18.3) has no shortcut: it is on from the start (ShotCount=1 in X3Perf.ini).
 
 For normal play leave everything at its start setting. The Shadow / Compare / Check settings are
 test modes: they cost speed and exist only to verify the faster code.

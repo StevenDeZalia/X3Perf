@@ -551,6 +551,15 @@
 //                    long On run, profiler off, ColABSeconds=210 (collision switches On <-> Off every
 //                    210 s, the 1.15.2 method) for a long trusted-order on/off comparison with the
 //                    72-hour battle loop. Tagged "v1.18.2".
+//   1.18.3 2026-12-14 1.18.2 weekend result (65.3 h, ~390 battles): 1.21 trillion trusted skips, 0 unsafe,
+//                    0 safety failures; collision pass -33% calm, -45..-50% at 800-1500 objects; frame
+//                    -1.4% calm, -5..-9% in battle; controller check: 1 XInput call per second, never wrong.
+//                    1.18.3 = 1.18.2 + shot counter: once per collision pass list 0 (empty in calm, fills
+//                    only in fights) is read and compared with the previous pass: new objects = shots
+//                    fired, objects gone = shots ended, lifetime, new objects by type/subtype; one line
+//                    per second and one per battle in X3Perf-shots.log (ShotCount=1). Measurement only.
+//                    Settings back to a hands-on test: ColABSeconds=0 (collision on), controller On,
+//                    profiler off. Tagged "v1.18.3".
 //
 // Target: X3TC.exe SHA-256 17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4
 //
@@ -3085,8 +3094,124 @@ __declspec(naked) static void Hook_GenPass(void)     // 0x45D250: generic accept
         jmp  dword ptr [g_backGenPass]
     }
 }
+
+// ---- v1.18.3: shot counter (collision list 0) ----------------------------------------------
+// List 0 of the collision pass is empty in calm and fills only while ships fight (1.18.2: peak
+// ~826, ~110 s per battle), so it is most likely the shots in flight. Once per collision pass
+// (before the game's pass) list 0 is read, its object addresses sorted and compared with the
+// previous pass: addresses not seen before = new objects (shots fired), addresses gone = shots
+// ended (hit or out of range); time from first to last pass seen = lifetime. New objects are
+// also tallied by type (+0x48) / subtype (+0x4A) to check that they are shots. Measurement only:
+// nothing in the game is changed. X3Perf-shots.log: one line per second while list 0 is in use,
+// one summary line per battle (list 0 non-empty until it has been empty for 5 s), own cost logged.
+// An address reused within one frame (object freed, new one put in the same memory) counts once:
+// a possible small undercount, reported as such.
+static bool     g_shotOn = true;
+static FILE*    g_shotLog;
+static DWORD    g_shCur[16384], g_shCurN;          // this pass: list-0 addresses (sorted)
+static DWORD    g_shPrev[16384], g_shPrevN;        // previous pass
+static double   g_shBirth[16384], g_shCurBirth[16384];   // ms of first pass seen, aligned with g_shPrev / g_shCur
+static WORD     g_shType[16384];                   // type/subtype read at walk time
+static WORD     g_shSub[16384];
+static DWORD    g_shTruncated;
+// per second
+static DWORD    g_shNewS, g_shGoneS, g_shMaxS, g_shPassesS;
+static double   g_shLifeSumS; static DWORD g_shLifeNS; static double g_shLifeMaxS;
+static unsigned __int64 g_shTicksS;
+struct ShTypeCount { DWORD key, n; };
+static ShTypeCount g_shTypesS[16]; static DWORD g_shTypesN;
+// per battle
+static bool     g_shInBattle; static DWORD g_shBattleNo;
+static double   g_shBattleStart, g_shLastNonEmpty;
+static unsigned __int64 g_shBNew, g_shBGone; static DWORD g_shBPeak; static double g_shBLifeSum; static DWORD g_shBLifeN;
+static ULONGLONG g_shLastLog;
+
+static DWORD ShotWalk(DWORD obj)                   // SEH only, no C++ objects
+{
+    DWORD n = 0;
+    __try {
+        DWORD hdr = RD(obj + 0x50);                // list 0 header: {Head, 0, TailPred}
+        DWORD node = RD(hdr);
+        while (node && RD(node) != 0) {            // end marker = header+4 (next == 0)
+            if (n >= 16384) { g_shTruncated++; break; }
+            g_shCur[n] = node;
+            g_shType[n] = *(volatile WORD*)(node + 0x48);
+            g_shSub[n]  = *(volatile WORD*)(node + 0x4A);
+            n++;
+            node = RD(node);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { n = 0; }
+    return n;
+}
+static void ShotTypeAdd(WORD t, WORD s)
+{
+    DWORD key = ((DWORD)t << 16) | s;
+    for (DWORD i = 0; i < g_shTypesN; i++) if (g_shTypesS[i].key == key) { g_shTypesS[i].n++; return; }
+    if (g_shTypesN < 16) { g_shTypesS[g_shTypesN].key = key; g_shTypesS[g_shTypesN].n = 1; g_shTypesN++; }
+}
+static void ShotPass(DWORD obj, double nowMs)
+{
+    unsigned __int64 t0 = __rdtsc();
+    DWORD n = ShotWalk(obj);
+    if (n || g_shPrevN) {
+        // sort addresses together with their type/subtype
+        static DWORD idx[16384];
+        for (DWORD i = 0; i < n; i++) idx[i] = i;
+        std::sort(idx, idx + n, [](DWORD a, DWORD b) { return g_shCur[a] < g_shCur[b]; });
+        static DWORD a2[16384]; static WORD t2[16384], s2[16384];
+        for (DWORD i = 0; i < n; i++) { a2[i] = g_shCur[idx[i]]; t2[i] = g_shType[idx[i]]; s2[i] = g_shSub[idx[i]]; }
+        DWORD i = 0, j = 0;
+        while (i < n || j < g_shPrevN) {
+            if (j >= g_shPrevN || (i < n && a2[i] < g_shPrev[j])) {          // new
+                g_shCurBirth[i] = nowMs; g_shNewS++; g_shBNew++; ShotTypeAdd(t2[i], s2[i]); i++;
+            } else if (i >= n || g_shPrev[j] < a2[i]) {                       // gone
+                double life = nowMs - g_shBirth[j];
+                g_shGoneS++; g_shBGone++; g_shLifeSumS += life; g_shLifeNS++; if (life > g_shLifeMaxS) g_shLifeMaxS = life;
+                g_shBLifeSum += life; g_shBLifeN++; j++;
+            } else { g_shCurBirth[i] = g_shBirth[j]; i++; j++; }              // still there
+        }
+        memcpy(g_shPrev, a2, n * sizeof(DWORD));
+        memcpy(g_shBirth, g_shCurBirth, n * sizeof(double));
+        g_shPrevN = n;
+    }
+    if (n > g_shMaxS) g_shMaxS = n;
+    if (n > g_shBPeak) g_shBPeak = n;
+    if (n) {
+        if (!g_shInBattle) { g_shInBattle = true; g_shBattleNo++; g_shBattleStart = nowMs; }
+        g_shLastNonEmpty = nowMs;
+    }
+    g_shPassesS++;
+    g_shTicksS += __rdtsc() - t0;
+}
+static void ShotTick(ULONGLONG now)                // main thread, from FlushWindow
+{
+    if (!g_shotLog || now - g_shLastLog < 1000) return;
+    double secs = (now - g_shLastLog) / 1000.0, t = (now - g_startTick) / 1000.0;
+    g_shLastLog = now;
+    if (g_shMaxS || g_shNewS || g_shGoneS) {
+        double costMs = g_tscPerMs > 0 ? (double)g_shTicksS / g_tscPerMs / (g_shPassesS ? g_shPassesS : 1) : 0;
+        char types[400]; size_t L = 0; types[0] = 0;
+        for (DWORD k = 0; k < g_shTypesN; k++)
+            L += _snprintf_s(types + L, sizeof(types) - L, _TRUNCATE, "%s%lu:%lu=%lu", k ? " " : "", g_shTypesS[k].key >> 16, g_shTypesS[k].key & 0xFFFF, g_shTypesS[k].n);
+        fprintf(g_shotLog, "%.1f,%lu,%.1f,%.1f,%.0f,%.0f,%.4f,%s\n", t, g_shMaxS, g_shNewS / secs, g_shGoneS / secs,
+                g_shLifeNS ? g_shLifeSumS / g_shLifeNS : 0.0, g_shLifeMaxS, costMs, types);
+    }
+    if (g_shInBattle && g_shPrevN == 0 && (double)(now - g_startTick) - g_shLastNonEmpty >= 5000.0) {
+        double dur = (g_shLastNonEmpty - g_shBattleStart) / 1000.0;
+        fprintf(g_shotLog, "# battle %lu: %.1f-%.1f s (%.0f s), shots fired %llu, ended %llu, peak in flight %lu, average lifetime %.0f ms%s\n",
+                g_shBattleNo, g_shBattleStart / 1000.0, g_shLastNonEmpty / 1000.0, dur, g_shBNew, g_shBGone, g_shBPeak,
+                g_shBLifeN ? g_shBLifeSum / g_shBLifeN : 0.0, g_shTruncated ? " (list cut at 16384!)" : "");
+        g_shInBattle = false; g_shBNew = g_shBGone = 0; g_shBPeak = 0; g_shBLifeSum = 0; g_shBLifeN = 0;
+    }
+    fflush(g_shotLog);
+    g_shNewS = g_shGoneS = g_shMaxS = g_shPassesS = 0; g_shLifeSumS = 0; g_shLifeNS = 0; g_shLifeMaxS = 0; g_shTicksS = 0; g_shTypesN = 0;
+}
+
 static void __stdcall Hook_Collide(DWORD obj)
 {
+    if (g_shotOn) {                                                                       // v1.18.3
+        ShotPass(obj, (double)(GetTickCount64() - g_startTick));
+    }
     if ((g_colCallNo % 30) == 0) {             // every 30th call: object counts
         DWORD n = CountColObjects(obj);
         g_colObjSamples++; g_colObjSum += n; if (n > g_colObjMax) g_colObjMax = n;
@@ -3373,6 +3498,7 @@ static void FlushWindow(ULONGLONG now)
     g_colCallsWin = g_colPairsWin = g_colObjSamples = g_colObjSum = g_colObjMax = 0;      // v1.13
     g_colMsSum = g_colMsMax = 0;
     ColLogTick(now);
+    ShotTick(now);                                                                    // v1.18.3
     FrameTimingBase();                                                                   // v1.11
     g_newWin = g_newActiveWin = g_createOnlyWin = g_shadowOkWin = g_shadowBadWin = g_shadowFbWin = 0;
     g_totLooseVisits += g_looseVisits; g_looseVisits = 0;
@@ -3711,7 +3837,7 @@ static void __cdecl Hook_Driver(void)
         UpdateTitle();
         char say[256], math[64];
         MathSpoken(math, sizeof(math));
-        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 18 point 2 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
+        _snprintf_s(say, sizeof(say), _TRUNCATE, "X 3 Perf 1 point 18 point 3 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s", WALK_SPOKEN[g_mode],
                     g_mathOk ? math : "Math: off", g_mathOk && g_mathCompareActive ? " Compare on." : "",
                     (g_census && g_chgOk) ? " Cache compare on." : " Cache compare off.",   // v1.7
                     !g_keyOk ? " Keys: off." : g_keyFast ? (g_keyCompare ? " Keys: Fast, compare on." : g_keyHint ? " Keys: Fast. Hint on." : " Keys: Fast. Hint off.")
@@ -4004,21 +4130,30 @@ static DWORD WINAPI InstallThread(LPVOID)
     GetPrivateProfileStringA("X3Perf", "CollideFile", "X3Perf-collide.log", name, sizeof(name), ini);   // v1.13
     PathNextToDll(path, sizeof(path), name);
     g_colLog = _fsopen(path, "a", _SH_DENYWR);
+    g_shotOn = GetPrivateProfileIntA("X3Perf", "ShotCount", 1, ini) != 0;                         // v1.18.3
+    if (g_shotOn) {
+        GetPrivateProfileStringA("X3Perf", "ShotFile", "X3Perf-shots.log", name, sizeof(name), ini);
+        PathNextToDll(path, sizeof(path), name);
+        g_shotLog = _fsopen(path, "a", _SH_DENYWR);
+    }
     GetPrivateProfileStringA("X3Perf", "InputFile", "X3Perf-input.log", name, sizeof(name), ini);   // v1.18.1
     PathNextToDll(path, sizeof(path), name);
     g_xinLog = _fsopen(path, "a", _SH_DENYWR);
 
     SYSTEMTIME st; GetLocalTime(&st);
-    Log(g_log, "# X3Perf 1.18.2 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
+    Log(g_log, "# X3Perf 1.18.3 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, ProjectEvery=%d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, MODE_NAMES[g_mode], g_allowReplacement,
         mathStr, g_mathCompare, g_voice, g_census, g_projectEvery);
-    Log(g_cmpLog, "# X3Perf 1.18.2 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cmpLog, "# X3Perf 1.18.3 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_cacheLog, "# X3Perf 1.18.2 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+    Log(g_cacheLog, "# X3Perf 1.18.3 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_colLog, "# X3Perf 1.18.2 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
+    Log(g_colLog, "# X3Perf 1.18.3 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and seconds,d3dx_calls_per_s,name=calls/s\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    Log(g_xinLog, "# X3Perf 1.18.2 input session %04d-%02d-%02d %02d:%02d:%02d\n"
+    Log(g_shotLog, "# X3Perf 1.18.3 shots session %04d-%02d-%02d %02d:%02d:%02d (collision list 0, read once per pass)\n"
+                   "seconds,in_flight_max,new_per_s,ended_per_s,avg_lifetime_ms,max_lifetime_ms,own_ms_per_pass,new_by_type:subtype\n",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    Log(g_xinLog, "# X3Perf 1.18.3 input session %04d-%02d-%02d %02d:%02d:%02d\n"
                   "seconds,mode,calls,real_calls,cached,connected,not_connected,other_result,real_ms,real_us_max,"
                   "would_cache,would_be_wrong,failed_call_wrote_state,site_4CE458,site_4D420B,site_4D5DE4,site_other,bad_index\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
@@ -4108,7 +4243,7 @@ static DWORD WINAPI InstallThread(LPVOID)
         PathNextToDll(path, sizeof(path), name);
         g_profLog = _fsopen(path, "a", _SH_DENYWR);
         if (g_profLog) {
-            fprintf(g_profLog, "# X3Perf 1.18.2 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
+            fprintf(g_profLog, "# X3Perf 1.18.3 profile session %04d-%02d-%02d %02d:%02d:%02d; columns: table,address,samples_all,samples_in_walk\n",
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
             HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
             if (ph) CloseHandle(ph); else g_profile = 0;
