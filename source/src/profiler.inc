@@ -27,7 +27,7 @@ static ProfTab g_p_eip, g_p_ret1, g_p_ret2, g_p_xcall;  // v1.13: xcall
 static inline bool AfterCall(
     DWORD v)  // v1.13: v follows a call instruction in X3TC.exe
 {
-  const BYTE* p = (const BYTE*)v;
+  const BYTE* p = reinterpret_cast<const BYTE*>(v);
   return p[-5] == 0xE8 || (p[-6] == 0xFF && p[-5] == 0x15) ||
          (p[-2] == 0xFF && (p[-1] & 0xF8) == 0xD0) ||
          (p[-3] == 0xFF && (p[-2] & 0xF8) == 0x50 && p[-2] != 0x54) ||
@@ -66,8 +66,8 @@ static void ProfDump(const char* name, ProfTab& t, double secs) {
     return t.walk[a] + t.all[a] > t.walk[b] + t.all[b];
   });
   fprintf(g_prof_log, "# %.0f s %s: %u distinct addresses\n", secs, name,
-          (unsigned)idx.size());
-  for (size_t i = 0; i < idx.size() && i < (size_t)g_prof_top;
+          static_cast<unsigned>(idx.size()));
+  for (size_t i = 0; i < idx.size() && i < static_cast<size_t>(g_prof_top);
        i++)  // v1.11.2: was 600
     fprintf(g_prof_log, "%s,%08lX,%lu,%lu\n", name, t.key[idx[i]],
             t.all[idx[i]], t.walk[idx[i]]);
@@ -85,7 +85,7 @@ static DWORD WINAPI ProfThread(LPVOID) {
     if (!g_main_thread) continue;
     bool in_walk = g_in_walk != 0;
     DWORD eip = 0, r1 = 0, r2 = 0, xc = 0;
-    if (SuspendThread(g_main_thread) == (DWORD)-1) {
+    if (SuspendThread(g_main_thread) == static_cast<DWORD>(-1)) {
       g_prof_fails++;
       continue;
     }
@@ -94,10 +94,10 @@ static DWORD WINAPI ProfThread(LPVOID) {
     if (GetThreadContext(g_main_thread, &c)) {
       eip = c.Eip;
       __try {  // EBP chain: two return addresses
-        const DWORD* fp = (const DWORD*)c.Ebp;
+        const DWORD* fp = reinterpret_cast<const DWORD*>(c.Ebp);
         if (fp) {
           r1 = fp[1];
-          const DWORD* fp2 = (const DWORD*)fp[0];
+          const DWORD* fp2 = reinterpret_cast<const DWORD*>(fp[0]);
           if (fp2) r2 = fp2[1];
         }
       } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -106,7 +106,7 @@ static DWORD WINAPI ProfThread(LPVOID) {
       if (eip < 0x00401000 || eip >= 0x00532000) {  // v1.13: outside the game:
                                                     // which game call led here
         __try {
-          const DWORD* sp = (const DWORD*)c.Esp;
+          const DWORD* sp = reinterpret_cast<const DWORD*>(c.Esp);
           for (int i = 0; i < 128; i++) {
             DWORD v = sp[i];
             if (v >= 0x00401006 && v < 0x00532000 && AfterCall(v)) {
@@ -132,7 +132,8 @@ static DWORD WINAPI ProfThread(LPVOID) {
     ProfAdd(g_p_ret2, r2, in_walk);
     if (xc) ProfAdd(g_p_xcall, xc, in_walk);
     ULONGLONG now = GetTickCount64();
-    if (now - last_dump >= (ULONGLONG)g_prof_every * 1000 && g_prof_log) {
+    if (now - last_dump >= static_cast<ULONGLONG>(g_prof_every) * 1000 &&
+        g_prof_log) {
       double from = last_dump > g_start_tick
                         ? (last_dump - g_start_tick) / 1000.0
                         : 0.0;  // v1.11.1; v1.11.2: no underflow

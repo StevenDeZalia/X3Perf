@@ -128,12 +128,12 @@ __declspec(naked) static void Hook_MsInc(void)
 // 0-2, and the 6 last keys.
 static inline void PrefetchKeys(const KeyHint* h) {
   if (!h->rec) return;
-  const char* r = (const char*)h->rec;
+  const char* r = reinterpret_cast<const char*>(h->rec);
   _mm_prefetch(r, _MM_HINT_T0);
   _mm_prefetch(r + 0x57, _MM_HINT_T0);  // record may span 2 lines
   for (int ch = 0; ch < 3; ch++) {
     if (!h->arr[ch]) continue;
-    const char* k = (const char*)h->arr[ch] +
+    const char* k = reinterpret_cast<const char*>(h->arr[ch]) +
                     h->idx[ch] * 0x50;  // keys i and i+1: 160 bytes
     _mm_prefetch(k, _MM_HINT_T0);
     _mm_prefetch(k + 0x40, _MM_HINT_T0);
@@ -149,18 +149,20 @@ static bool BytesMatch(DWORD addr, const BYTE* sig, size_t n);
 static bool KeySiteMatches(DWORD site) {
   BYTE sig[5];
   sig[0] = 0xE8;
-  *(DWORD*)(sig + 1) = kAddrKeysearch - (site + 5);
+  *reinterpret_cast<DWORD*>(sig + 1) = kAddrKeysearch - (site + 5);
   return BytesMatch(site, sig, 5);
 }
 // Points an existing 5-byte call instruction at a new target (the E8 opcode is
 // kept).
 static bool WriteCall(DWORD site, DWORD target) {
   DWORD old;
-  if (!VirtualProtect((void*)site, 5, PAGE_EXECUTE_READWRITE, &old))
+  if (!VirtualProtect(reinterpret_cast<void*>(site), 5, PAGE_EXECUTE_READWRITE,
+                      &old))
     return false;
-  BYTE* p = (BYTE*)site;
-  *(DWORD*)(p + 1) = target - (site + 5);  // the call opcode stays
-  VirtualProtect((void*)site, 5, old, &old);
-  FlushInstructionCache(GetCurrentProcess(), (void*)site, 5);
+  BYTE* p = reinterpret_cast<BYTE*>(site);
+  *reinterpret_cast<DWORD*>(p + 1) =
+      target - (site + 5);  // the call opcode stays
+  VirtualProtect(reinterpret_cast<void*>(site), 5, old, &old);
+  FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(site), 5);
   return true;
 }

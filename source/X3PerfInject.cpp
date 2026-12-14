@@ -94,8 +94,8 @@ int wmain() {
   // both the module handle and GetLastError, so a failure can be explained.
   // Layout of the remote block: [0] HMODULE, [4] error, [8] path, then code.
   HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
-  DWORD p_load = (DWORD)GetProcAddress(k32, "LoadLibraryW");
-  DWORD p_err = (DWORD)GetProcAddress(k32, "GetLastError");
+  DWORD p_load = reinterpret_cast<DWORD>(GetProcAddress(k32, "LoadLibraryW"));
+  DWORD p_err = reinterpret_cast<DWORD>(GetProcAddress(k32, "GetLastError"));
   SIZE_T path_bytes = (wcslen(dll) + 1) * sizeof(wchar_t);
   SIZE_T code_off = (8 + path_bytes + 15) & ~(SIZE_T)15;
   BYTE stub[] = {
@@ -117,12 +117,12 @@ int wmain() {
   memcpy(stub + 19, &p_err, 4);
 
   SIZE_T total = code_off + sizeof(stub);
-  BYTE* local = (BYTE*)calloc(1, total);
+  BYTE* local = static_cast<BYTE*>(calloc(1, total));
   memcpy(local + 8, dll, path_bytes);
   memcpy(local + code_off, stub, sizeof(stub));
 
-  BYTE* remote = (BYTE*)VirtualAllocEx(
-      proc, NULL, total, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+  BYTE* remote = static_cast<BYTE*>(VirtualAllocEx(
+      proc, NULL, total, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
   if (!remote || !WriteProcessMemory(proc, remote, local, total, NULL)) {
     wprintf(L"Could not write into X3TC.exe (error %lu).\n", GetLastError());
     free(local);
@@ -131,9 +131,10 @@ int wmain() {
   }
   free(local);
 
-  HANDLE th = CreateRemoteThread(proc, NULL, 0,
-                                 (LPTHREAD_START_ROUTINE)(remote + code_off),
-                                 remote, 0, NULL);
+  HANDLE th = CreateRemoteThread(
+      proc, NULL, 0,
+      reinterpret_cast<LPTHREAD_START_ROUTINE>(remote + code_off), remote, 0,
+      NULL);
   if (!th) {
     wprintf(L"Could not start the loader thread (error %lu).\n",
             GetLastError());

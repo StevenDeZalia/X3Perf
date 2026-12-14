@@ -60,12 +60,19 @@ static inline bool KeyFits(const int* a, int n, int i, int t) {
 // v1.9.1: record the path record and the last-key addresses FUN_0048D760 reads
 static void SlotRecord(KeyHint* h, const int* rec) {
   h->rec = rec;
-  h->last[0] = rec[0] ? (const char*)rec[1] + rec[0] * 0x50 - 0x50 : 0;
-  h->last[1] = rec[2] ? (const char*)rec[3] + rec[2] * 0x50 - 0x50 : 0;
-  h->last[2] = rec[4] ? (const char*)rec[5] + rec[4] * 0x50 - 0x50 : 0;
-  h->last[3] = rec[6] ? (const char*)rec[7] + rec[6] * 0x0C - 0x0C : 0;
-  h->last[4] = rec[8] ? (const char*)rec[9] + rec[8] * 0x14 - 0x14 : 0;
-  h->last[5] = rec[10] ? (const char*)rec[11] + rec[10] * 0x0C - 0x0C : 0;
+  h->last[0] =
+      rec[0] ? reinterpret_cast<const char*>(rec[1]) + rec[0] * 0x50 - 0x50 : 0;
+  h->last[1] =
+      rec[2] ? reinterpret_cast<const char*>(rec[3]) + rec[2] * 0x50 - 0x50 : 0;
+  h->last[2] =
+      rec[4] ? reinterpret_cast<const char*>(rec[5]) + rec[4] * 0x50 - 0x50 : 0;
+  h->last[3] =
+      rec[6] ? reinterpret_cast<const char*>(rec[7]) + rec[6] * 0x0C - 0x0C : 0;
+  h->last[4] =
+      rec[8] ? reinterpret_cast<const char*>(rec[9]) + rec[8] * 0x14 - 0x14 : 0;
+  h->last[5] =
+      rec[10] ? reinterpret_cast<const char*>(rec[11]) + rec[10] * 0x0C - 0x0C
+              : 0;
 }
 // Replacement for the game's binary key search (0x497390) at the three
 // ScenePose call sites. Tries last frame's index i, then i+1, accepting one
@@ -105,7 +112,7 @@ static int __cdecl KeySearchC(int n, const int* a, int t, int ch,
         Log(g_cache_log,
             "KEY-MISMATCH frame %lu channel %d keys %08lX n %d t %d: hint %d, "
             "game %d\n",
-            g_frame_no, ch, (DWORD)a, n, t, r, o);
+            g_frame_no, ch, reinterpret_cast<DWORD>(a), n, t, r, o);
       }
       r = o;  // the game's answer wins
     }
@@ -131,5 +138,6 @@ static int __cdecl KeySearchC(int n, const int* a, int t, int ch,
 KEY_STUB(0)
 KEY_STUB(1)
 KEY_STUB(2)
-static void* const kKeyStubs[3] = {(void*)&KeyStub0, (void*)&KeyStub1,
-                                   (void*)&KeyStub2};
+static void* const kKeyStubs[3] = {reinterpret_cast<void*>(&KeyStub0),
+                                   reinterpret_cast<void*>(&KeyStub1),
+                                   reinterpret_cast<void*>(&KeyStub2)};

@@ -9,21 +9,21 @@
 static void __cdecl Hook_Present(void) {
   LARGE_INTEGER t0, t1;
   QueryPerformanceCounter(&t0);
-  ((PresentFn)g_tramp_present)();
+  (reinterpret_cast<PresentFn>(g_tramp_present))();
   QueryPerformanceCounter(&t1);
   if (GetCurrentThreadId() != g_main_tid) {
     g_pres_other++;
     return;
   }
-  double ms =
-      (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)g_qpf.QuadPart;
+  double ms = static_cast<double>(t1.QuadPart - t0.QuadPart) * 1000.0 /
+              static_cast<double>(g_qpf.QuadPart);
   g_pres_win++;
   g_tot_presents++;
   g_pres_ms_sum += ms;
   if (ms > g_pres_ms_max) g_pres_ms_max = ms;
   if (g_last_present_qpc) {
-    double f = (double)(t0.QuadPart - g_last_present_qpc) * 1000.0 /
-               (double)g_qpf.QuadPart;
+    double f = static_cast<double>(t0.QuadPart - g_last_present_qpc) * 1000.0 /
+               static_cast<double>(g_qpf.QuadPart);
     g_frame_intervals++;
     g_frame_ms_sum += f;
     if (f > g_frame_ms_max) g_frame_ms_max = f;
@@ -51,7 +51,8 @@ static void ReadCoreClasses(char* desc, size_t n) {
   std::vector<BYTE> buf(len);
   if (!GetLogicalProcessorInformationEx(
           RelationProcessorCore,
-          (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)&buf[0], &len)) {
+          reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(&buf[0]),
+          &len)) {
     strncpy_s(desc, n, "unavailable", _TRUNCATE);
     return;
   }
@@ -59,12 +60,12 @@ static void ReadCoreClasses(char* desc, size_t n) {
   int cores = 0;
   for (DWORD off = 0; off < len;) {
     PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX e =
-        (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)&buf[off];
+        reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(&buf[off]);
     if (!e->Size) break;
     if (e->Relationship == RelationProcessorCore) {
-      BYTE cls =
-          ((BYTE*)&e->Processor)[1];  // PROCESSOR_RELATIONSHIP.EfficiencyClass
-                                      // (byte 1)
+      BYTE cls = (reinterpret_cast<BYTE*>(
+          &e->Processor))[1];  // PROCESSOR_RELATIONSHIP.EfficiencyClass
+                               // (byte 1)
       cores++;
       if (cls < min_c) min_c = cls;
       if (cls > max_c) max_c = cls;
@@ -72,7 +73,7 @@ static void ReadCoreClasses(char* desc, size_t n) {
         if (e->Processor.GroupMask[g].Group != 0) continue;
         KAFFINITY m = e->Processor.GroupMask[g].Mask;
         for (int b = 0; b < 32; b++)
-          if (m & ((KAFFINITY)1 << b)) g_cpu_class[b] = cls;
+          if (m & (static_cast<KAFFINITY>(1) << b)) g_cpu_class[b] = cls;
       }
     }
     off += e->Size;
@@ -83,7 +84,7 @@ static void ReadCoreClasses(char* desc, size_t n) {
   size_t L = 0;
   list[0] = 0;
   for (int b = 0; b < 32 && L + 4 < sizeof(list); b++)
-    if (GetActiveProcessorCount(0) > (DWORD)b)
+    if (GetActiveProcessorCount(0) > static_cast<DWORD>(b))
       L += _snprintf_s(list + L, sizeof(list) - L, _TRUNCATE, "%d",
                        g_cpu_class[b]);
   _snprintf_s(
@@ -119,17 +120,18 @@ static void FlushWindow(ULONGLONG now) {
     ULONG64 cyc;
     ULONGLONG thr, prc;
     CpuNow(&cyc, &thr, &prc);
-    ft_win = (double)(q.QuadPart - g_win_qpc.QuadPart) * 1000.0 /
-             (double)g_qpf.QuadPart;
+    ft_win = static_cast<double>(q.QuadPart - g_win_qpc.QuadPart) * 1000.0 /
+             static_cast<double>(g_qpf.QuadPart);
     ft_cyc = g_tsc_per_ms > 0 && cyc
-                 ? (double)(cyc - g_win_cycles) / g_tsc_per_ms
+                 ? static_cast<double>(cyc - g_win_cycles) / g_tsc_per_ms
                  : -1;
-    ft_thr = thr ? (double)(thr - g_win_thread100ns) / 10000.0 : -1;
-    ft_proc = prc ? (double)(prc - g_win_proc100ns) / 10000.0 : -1;
+    ft_thr = thr ? static_cast<double>(thr - g_win_thread100ns) / 10000.0 : -1;
+    ft_proc = prc ? static_cast<double>(prc - g_win_proc100ns) / 10000.0 : -1;
   }
   double secs = (now - g_start_tick) / 1000.0;
-  double self_ms =
-      g_tsc_per_ms > 0 ? (double)g_self_ticks_sum / g_tsc_per_ms / g_frames : 0;
+  double self_ms = g_tsc_per_ms > 0 ? static_cast<double>(g_self_ticks_sum) /
+                                          g_tsc_per_ms / g_frames
+                                    : 0;
   ULONG chg_total = 0;
   ULONGLONG rel_tot = 0, irr_tot = 0;  // v1.6/v1.7
   for (int i = 0; i < kNumChg; i++) {
@@ -152,33 +154,36 @@ static void FlushWindow(ULONGLONG now) {
       "%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,"
       "%lu,%lu,%lu,%lu,%lu\n",
       secs, kModeNames[g_frame_mode], g_frames, g_ms_sum / g_frames, g_ms_max,
-      (double)g_visits_sum / g_frames, (double)g_active_sum / g_frames,
-      g_cmp_frames, g_cmp_mismatch_frames, g_cmp_skipped, g_fallbacks, self_ms,
+      static_cast<double>(g_visits_sum) / g_frames,
+      static_cast<double>(g_active_sum) / g_frames, g_cmp_frames,
+      g_cmp_mismatch_frames, g_cmp_skipped, g_fallbacks, self_ms,
       g_frame_mode == kModeReplacement ? g_ms_sum / g_frames - self_ms : 0.0,
-      kMathNames[g_math_active], (int)g_math_compare_active,
-      g_slerp_frames ? (double)g_slerp_sum / g_slerp_frames : 0.0, g_mc_calls,
-      g_mc_diff_values, g_mc_max_diff, g_mc_over1, (int)(g_census && g_chg_ok),
-      g_cen_frames, g_cen_hits, g_cen_rebuilds, g_cen_resumes, g_cen_uncovered,
-      g_cen_skipped,
-      g_cen_frames ? (double)g_cen_cache_sum / g_cen_frames : 0.0,
-      g_cen_frames ? (double)g_cen_actual_sum / g_cen_frames : 0.0,
+      kMathNames[g_math_active], static_cast<int>(g_math_compare_active),
+      g_slerp_frames ? static_cast<double>(g_slerp_sum) / g_slerp_frames : 0.0,
+      g_mc_calls, g_mc_diff_values, g_mc_max_diff, g_mc_over1,
+      static_cast<int>(g_census && g_chg_ok), g_cen_frames, g_cen_hits,
+      g_cen_rebuilds, g_cen_resumes, g_cen_uncovered, g_cen_skipped,
+      g_cen_frames ? static_cast<double>(g_cen_cache_sum) / g_cen_frames : 0.0,
+      g_cen_frames ? static_cast<double>(g_cen_actual_sum) / g_cen_frames : 0.0,
       chg_total - g_chg_window_base, rel_tot - g_rel_window_base,
       irr_tot - g_irr_window_base, g_cen_stack_checks, g_cen_stack_mismatches,
       g_proj_frames,
       (g_proj_frames && g_tsc_per_ms > 0)
-          ? (double)g_proj_ticks / g_tsc_per_ms / g_proj_frames
+          ? static_cast<double>(g_proj_ticks) / g_tsc_per_ms / g_proj_frames
           : 0.0,
       g_cen_parent_mismatches, g_cf_frames,
       g_cf_frames ? g_cf_ms_sum / g_cf_frames : 0.0,
       g_full_frames ? g_full_ms_sum / g_full_frames : 0.0, g_cf_root_fallbacks,
-      g_cf_resumes, g_safety_checks, g_safety_fails, (int)g_cache_broken,
+      g_cf_resumes, g_safety_checks, g_safety_fails,
+      static_cast<int>(g_cache_broken),
       g_key_ok ? g_key_fast * (1 + 2 * g_key_hint + 4 * g_key_prefetch) : -1,
       g_key_compare,  // v1.9.1: 0 Original, 1+2 hint+4 prefetch
       g_ks_calls, g_ks_no_slot, g_ks_hit_same, g_ks_hit_next, g_ks_miss,
       g_ks_cmp, g_ks_cmp_bad, LiveNodeCount(), g_ms_ok ? g_ms_fast : -1,
       g_ms_steps, g_ms_skipped, g_tf_calls,
       (g_tf_calls && g_tsc_per_ms > 0)
-          ? (double)(((ULONGLONG)g_tf_sum_hi << 32) | g_tf_sum_lo) /
+          ? static_cast<double>((static_cast<ULONGLONG>(g_tf_sum_hi) << 32) |
+                                g_tf_sum_lo) /
                 g_tsc_per_ms / g_tf_calls
           : 0.0,
       g_pf_dist, g_loose_ok ? g_loose_skip : -1, g_loose_visits,
@@ -189,13 +194,14 @@ static void FlushWindow(ULONGLONG now) {
       g_frame_intervals ? g_frame_ms_sum / g_frame_intervals : 0.0,
       g_frame_ms_max, g_pres_win ? g_pres_ms_sum / g_pres_win : 0.0,
       g_pres_ms_max, ft_win, ft_cyc, ft_thr, ft_proc, g_ecore_win,
-      (int)g_hybrid, g_pres_other, g_pend_mode, g_pend_count_last,
+      static_cast<int>(g_hybrid), g_pres_other, g_pend_mode, g_pend_count_last,
       g_pend_pruned_win, g_pend_unsafe_win, g_pend_extra_win, g_col_ok ? 1 : 0,
       g_col_calls_win, g_col_calls_win ? g_col_ms_sum / g_col_calls_win : 0.0,
       g_col_ms_max,  // v1.13 (v1.14: per normal call)
-      g_sp_calls_win ? (double)g_sp_pairs_win / g_sp_calls_win
+      g_sp_calls_win ? static_cast<double>(g_sp_pairs_win) / g_sp_calls_win
                      : 0.0,  // v1.14: pairs per shadow call
-      g_col_obj_samples ? (double)g_col_obj_sum / g_col_obj_samples : 0.0,
+      g_col_obj_samples ? static_cast<double>(g_col_obj_sum) / g_col_obj_samples
+                        : 0.0,
       g_col_obj_max, g_sp_calls_win,
       g_sp_calls_win ? g_sp_ms_sum / g_sp_calls_win : 0.0, g_sp_pairs_win,
       g_sp_geo_win, g_sp_flag_win, g_sp_no_pred_win, g_sp_unknown_win,

@@ -10,7 +10,7 @@
 // times it. The game's pass always runs: skipping happens inside it.
 static void __stdcall Hook_Collide(DWORD obj) {
   if (g_shot_on) {
-    ShotPass(obj, (double)(GetTickCount64() - g_start_tick));
+    ShotPass(obj, static_cast<double>(GetTickCount64() - g_start_tick));
   }
   if ((g_col_call_no % 30) == 0) {  // every 30th call: object counts
     DWORD n = CountColObjects(obj);
@@ -22,10 +22,10 @@ static void __stdcall Hook_Collide(DWORD obj) {
   bool shadow = false, skip = false;
   if (g_col_mode == 1)
     shadow = g_col_shadow_every > 0 &&
-             (g_col_call_no % (DWORD)g_col_shadow_every) == 1;
+             (g_col_call_no % static_cast<DWORD>(g_col_shadow_every)) == 1;
   else if (g_col_mode == 2) {
     shadow = (g_col_call_no % 64) == 1;
-    skip = !shadow && g_col_last_objs >= (DWORD)g_col_skip_min;
+    skip = !shadow && g_col_last_objs >= static_cast<DWORD>(g_col_skip_min);
   }
   g_col_call_no++;
   DWORD u0 = g_col_model_unsafe_win;
@@ -59,18 +59,18 @@ static void __stdcall Hook_Collide(DWORD obj) {
     }
     SkResetPass();
     DWORD t = 0;
-    for (int c = 0; c < 32; c++) t += (DWORD)g_arr[c].size();
+    for (int c = 0; c < 32; c++) t += static_cast<DWORD>(g_arr[c].size());
     g_col_last_objs = t;
   }
   LARGE_INTEGER t0, t1;
   QueryPerformanceCounter(&t0);
-  ((CollideFn)kAddrCollide)(obj);
+  (reinterpret_cast<CollideFn>(kAddrCollide))(obj);
   QueryPerformanceCounter(&t1);
   g_col_shadow_on = 0;
   g_cur_pred_reject = 0;
   g_col_skip_on = 0;
-  double ms =
-      (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)g_qpf.QuadPart;
+  double ms = static_cast<double>(t1.QuadPart - t0.QuadPart) * 1000.0 /
+              static_cast<double>(g_qpf.QuadPart);
   if (shadow) {
     g_sp_calls_win++;
     g_sp_ms_sum += ms;

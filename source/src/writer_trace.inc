@@ -37,18 +37,18 @@ static LONG CALLBACK WriterVeh(PEXCEPTION_POINTERS ep) {
   LONG k = g_hit_count;
   if (k < kMaxHits) {
     WriteHit& h = g_hits[k];
-    h.eip = (DWORD)ep->ExceptionRecord
-                ->ExceptionAddress;  // instruction after the write
+    h.eip = reinterpret_cast<DWORD>(
+        ep->ExceptionRecord->ExceptionAddress);  // instruction after the write
     h.which = which;
     h.frame = g_frame_no;
-    h.in_walk = (DWORD)g_in_walk;
+    h.in_walk = static_cast<DWORD>(g_in_walk);
     h.esp0 = h.esp1 = h.esp2 = h.ebp_ret = 0;
     __try {
-      const DWORD* sp = (const DWORD*)c->Esp;
+      const DWORD* sp = reinterpret_cast<const DWORD*>(c->Esp);
       h.esp0 = sp[0];
       h.esp1 = sp[1];
       h.esp2 = sp[2];
-      if (c->Ebp) h.ebp_ret = ((const DWORD*)c->Ebp)[1];
+      if (c->Ebp) h.ebp_ret = (reinterpret_cast<const DWORD*>(c->Ebp))[1];
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
     g_hit_count = k + 1;
@@ -63,7 +63,7 @@ static DWORD WINAPI DbgThread(LPVOID) {
   for (;;) {
     WaitForSingleObject(g_dbg_event, INFINITE);
     if (!g_main_thread) continue;
-    if (SuspendThread(g_main_thread) == (DWORD)-1) continue;
+    if (SuspendThread(g_main_thread) == static_cast<DWORD>(-1)) continue;
     CONTEXT c;
     memset(&c, 0, sizeof(c));
     c.ContextFlags = CONTEXT_DEBUG_REGISTERS;

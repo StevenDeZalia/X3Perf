@@ -8,49 +8,56 @@
 // ---------------------------------------------------------------------------
 static bool BytesMatch(DWORD addr, const BYTE* sig, size_t n) {
   MEMORY_BASIC_INFORMATION mbi;
-  if (!VirtualQuery((void*)addr, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT)
+  if (!VirtualQuery(reinterpret_cast<void*>(addr), &mbi, sizeof(mbi)) ||
+      mbi.State != MEM_COMMIT)
     return false;
-  return memcmp((const void*)addr, sig, n) == 0;
+  return memcmp(reinterpret_cast<const void*>(addr), sig, n) == 0;
 }
 
 static DWORD MakeTrampoline(DWORD addr, int steal) {
-  BYTE* t = (BYTE*)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE,
-                                PAGE_EXECUTE_READWRITE);
+  BYTE* t = static_cast<BYTE*>(
+      VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
   if (!t) return 0;
-  memcpy(t, (void*)addr, steal);
+  memcpy(t, reinterpret_cast<void*>(addr), steal);
   t[steal] = 0xE9;
-  *(DWORD*)(t + steal + 1) = (addr + steal) - ((DWORD)t + steal + 5);
+  *reinterpret_cast<DWORD*>(t + steal + 1) =
+      (addr + steal) - (reinterpret_cast<DWORD>(t) + steal + 5);
   FlushInstructionCache(GetCurrentProcess(), t, 32);
-  return (DWORD)t;
+  return reinterpret_cast<DWORD>(t);
 }
 
 // v1.6: 0x48A890 starts "test byte [eax+18h],1 / je 0x48A8CB" (short jump): the
 // trampoline re-creates the test and the jump with a 32-bit offset, then
 // continues.
 static DWORD MakeTramp48A890(void) {
-  BYTE* t = (BYTE*)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE,
-                                PAGE_EXECUTE_READWRITE);
+  BYTE* t = static_cast<BYTE*>(
+      VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
   if (!t) return 0;
-  memcpy(t, (void*)0x0048A890, 4);  // test byte ptr [eax+18h],1
+  memcpy(t, reinterpret_cast<void*>(0x0048A890),
+         4);  // test byte ptr [eax+18h],1
   t[4] = 0x0F;
   t[5] = 0x84;  // je 0x48A8CB (rel32)
-  *(DWORD*)(t + 6) = 0x0048A8CB - ((DWORD)t + 10);
+  *reinterpret_cast<DWORD*>(t + 6) =
+      0x0048A8CB - (reinterpret_cast<DWORD>(t) + 10);
   t[10] = 0xE9;  // jmp 0x48A896
-  *(DWORD*)(t + 11) = 0x0048A896 - ((DWORD)t + 15);
+  *reinterpret_cast<DWORD*>(t + 11) =
+      0x0048A896 - (reinterpret_cast<DWORD>(t) + 15);
   FlushInstructionCache(GetCurrentProcess(), t, 32);
-  return (DWORD)t;
+  return reinterpret_cast<DWORD>(t);
 }
 
 static bool WriteJump(DWORD addr, int steal, DWORD target) {
   DWORD old;
-  if (!VirtualProtect((void*)addr, steal, PAGE_EXECUTE_READWRITE, &old))
+  if (!VirtualProtect(reinterpret_cast<void*>(addr), steal,
+                      PAGE_EXECUTE_READWRITE, &old))
     return false;
-  BYTE* p = (BYTE*)addr;
+  BYTE* p = reinterpret_cast<BYTE*>(addr);
   p[0] = 0xE9;
-  *(DWORD*)(p + 1) = target - (addr + 5);
+  *reinterpret_cast<DWORD*>(p + 1) = target - (addr + 5);
   for (int i = 5; i < steal; i++) p[i] = 0x90;
-  VirtualProtect((void*)addr, steal, old, &old);
-  FlushInstructionCache(GetCurrentProcess(), (void*)addr, steal);
+  VirtualProtect(reinterpret_cast<void*>(addr), steal, old, &old);
+  FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(addr),
+                        steal);
   return true;
 }
 
@@ -67,7 +74,7 @@ static void ResumeAll(void) {
 }
 
 static bool InRange(DWORD eip, DWORD addr, int len) {
-  return eip >= addr && eip < addr + (DWORD)len;
+  return eip >= addr && eip < addr + static_cast<DWORD>(len);
 }
 
 static bool SuspendOthersSafely(void) {
@@ -84,7 +91,7 @@ static bool SuspendOthersSafely(void) {
       HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE,
                             te.th32ThreadID);
       if (!h) continue;
-      if (SuspendThread(h) == (DWORD)-1) {
+      if (SuspendThread(h) == static_cast<DWORD>(-1)) {
         CloseHandle(h);
         continue;
       }

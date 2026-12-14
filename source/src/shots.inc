@@ -60,8 +60,8 @@ static DWORD ShotWalk(DWORD obj)  // SEH only, no C++ objects
         break;
       }
       g_sh_cur[n] = node;
-      g_sh_type[n] = *(volatile WORD*)(node + 0x48);
-      g_sh_sub[n] = *(volatile WORD*)(node + 0x4A);
+      g_sh_type[n] = *reinterpret_cast<volatile WORD*>(node + 0x48);
+      g_sh_sub[n] = *reinterpret_cast<volatile WORD*>(node + 0x4A);
       n++;
       node = GameDword(node);
     }
@@ -73,7 +73,7 @@ static DWORD ShotWalk(DWORD obj)  // SEH only, no C++ objects
 // Counts one new list-0 object under its type:subtype key (up to 16 kinds per
 // second).
 static void ShotTypeAdd(WORD t, WORD s) {
-  DWORD key = ((DWORD)t << 16) | s;
+  DWORD key = (static_cast<DWORD>(t) << 16) | s;
   for (DWORD i = 0; i < g_sh_types_n; i++)
     if (g_sh_types_s[i].key == key) {
       g_sh_types_s[i].n++;
@@ -153,9 +153,10 @@ static void ShotTick(ULONGLONG now)  // main thread, from FlushWindow
          t = (now - g_start_tick) / 1000.0;
   g_sh_last_log = now;
   if (g_sh_max_s || g_sh_new_s || g_sh_gone_s) {
-    double cost_ms = g_tsc_per_ms > 0 ? (double)g_sh_ticks_s / g_tsc_per_ms /
-                                            (g_sh_passes_s ? g_sh_passes_s : 1)
-                                      : 0;
+    double cost_ms = g_tsc_per_ms > 0
+                         ? static_cast<double>(g_sh_ticks_s) / g_tsc_per_ms /
+                               (g_sh_passes_s ? g_sh_passes_s : 1)
+                         : 0;
     char types[400];
     size_t L = 0;
     types[0] = 0;
@@ -169,7 +170,7 @@ static void ShotTick(ULONGLONG now)  // main thread, from FlushWindow
             g_sh_life_max_s, cost_ms, types);
   }
   if (g_sh_in_battle && g_sh_prev_n == 0 &&
-      (double)(now - g_start_tick) - g_sh_last_non_empty >= 5000.0) {
+      static_cast<double>(now - g_start_tick) - g_sh_last_non_empty >= 5000.0) {
     double dur = (g_sh_last_non_empty - g_sh_battle_start) / 1000.0;
     fprintf(g_shot_log,
             "# battle %lu: %.1f-%.1f s (%.0f s), shots fired %llu, ended %llu, "

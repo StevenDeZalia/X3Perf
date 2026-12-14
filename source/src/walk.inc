@@ -11,7 +11,7 @@
 // any time, so every read really happens (same as the former GameDword()
 // macro). Callers that can meet a bad pointer hold an SEH frame (__try).
 static __forceinline volatile DWORD& GameDword(DWORD a) {
-  return *(volatile DWORD*)a;
+  return *reinterpret_cast<volatile DWORD*>(a);
 }
 
 // True if scene node n does animation work this frame: it has a cut (+0x258)
@@ -523,7 +523,7 @@ static void WalkLoop(int sp, bool dry) {
       }
       if (did && g_census_on) {  // v1.7: resume point / sampled check
         if (g_walk_dirty_new && g_resume_idx < 0) {
-          g_resume_idx = (long)g_actual.size();
+          g_resume_idx = static_cast<long>(g_actual.size());
           if (g_diag_on) StackCheck(n, sp, "resume");
         } else if (g_diag_on && g_stack_sample_at &&
                    (g_active % g_stack_sample_at) ==
@@ -560,7 +560,7 @@ static bool WalkResume(DWORD n, DWORD root) {
 static DWORD g_pf_dist =
     6;  // v1.9.7: prefetch distance in nodes (1.7.6-1.9.6: 6)
 static inline void PrefetchNode(DWORD n) {
-  const char* p = (const char*)n;
+  const char* p = reinterpret_cast<const char*>(n);
   _mm_prefetch(p + 0x000, _MM_HINT_T0);
   _mm_prefetch(p + 0x040, _MM_HINT_T0);
   _mm_prefetch(p + 0x100, _MM_HINT_T0);

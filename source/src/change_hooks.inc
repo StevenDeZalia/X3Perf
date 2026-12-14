@@ -67,8 +67,9 @@ CHG_STUB(2)
 CHG_STUB(3)
 CHG_STUB(4)
 CHG_STUB(5)
-CHG_STUB(6) CHG_STUB(7) CHG_STUB(8) CHG_STUB(9) CHG_STUB(10) CHG_STUB(11)
-    CHG_STUB(12) CHG_STUB(13) CHG_STUB(14) CHG_STUB(15) CHG_STUB(16)
+CHG_STUB(6)
+CHG_STUB(7) CHG_STUB(8) CHG_STUB(9) CHG_STUB(10) CHG_STUB(11) CHG_STUB(12)
+    CHG_STUB(13) CHG_STUB(14) CHG_STUB(15) CHG_STUB(16)
 
     // HOOK CONTRACT  0x47D250 (per-object root-list sort, cdecl, one argument =
     // list header).
@@ -434,8 +435,9 @@ __declspec(naked) static void Hook_NewX(void)   // NodeCreateExt: node in EDI
     }
 }
 // clang-format on
-static void* const kNewStubs[3] = {(void*)&Hook_NewA, (void*)&Hook_NewB,
-                                   (void*)&Hook_NewX};
+static void* const kNewStubs[3] = {reinterpret_cast<void*>(&Hook_NewA),
+                                   reinterpret_cast<void*>(&Hook_NewB),
+                                   reinterpret_cast<void*>(&Hook_NewX)};
 
 // Common handler of the change hooks: finds the node the game function works on
 // (from the saved registers / first argument, per kChgHooks table), applies

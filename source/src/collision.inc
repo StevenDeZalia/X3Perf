@@ -142,18 +142,18 @@ static bool ReadObj(DWORD o, ColSnap* s)  // live values (SEH-guarded)
     s->obj = o;
     s->f40 = GameDword(o + 0x40);
     s->f44 = GameDword(o + 0x44);
-    s->type = *(volatile WORD*)(o + 0x48);
-    s->sub = *(volatile WORD*)(o + 0x4A);
-    s->r = (int)GameDword(o + 0xA4);
+    s->type = *reinterpret_cast<volatile WORD*>(o + 0x48);
+    s->sub = *reinterpret_cast<volatile WORD*>(o + 0x4A);
+    s->r = static_cast<int>(GameDword(o + 0xA4));
     // v1.14.2: positions are read even for flagged objects. 1.14 / 1.14.1 set
     // them to 0, but the game keeps testing an outer object that was destroyed
     // earlier in the same pass (after a handler it only leaves the current
     // class list, 0x45E0E2 -> 0x45E9E1), reading its real position; the zeros
     // made those pairs look "changed" (all 11 1.14.1 stale reports).
     DWORD p = GameDword(o + 0x70);
-    s->x = (int)GameDword(p + 0x30);
-    s->y = (int)GameDword(p + 0x34);
-    s->z = (int)GameDword(p + 0x38);
+    s->x = static_cast<int>(GameDword(p + 0x30));
+    s->y = static_cast<int>(GameDword(p + 0x34));
+    s->z = static_cast<int>(GameDword(p + 0x38));
     return true;
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     return false;
@@ -277,7 +277,8 @@ static void ArrTake(DWORD obj)  // after SnapTake (same generation)
   for (int c = 0; c < 32; c++) {
     g_cmp[c].resize(g_arr[c].size());
     for (size_t j = 0; j < g_arr[c].size(); j++) {
-      IdxPut(g_arr[c][j].obj, ((DWORD)c << 24) | (DWORD)j);
+      IdxPut(g_arr[c][j].obj,
+             (static_cast<DWORD>(c) << 24) | static_cast<DWORD>(j));
       MakeCRec(g_arr[c][j], &g_cmp[c][j]);
     }
   }
@@ -336,7 +337,7 @@ static DWORD SkipFromLive(DWORD outer,
     if (!IdxFindPos(cur, &list, &j)) list = 0xFFFFFFFF;
     const ColSnap* base =
         list < 32 ? (g_arr[list].empty() ? NULL : &g_arr[list][0]) : NULL;
-    DWORD size = list < 32 ? (DWORD)g_arr[list].size() : 0;
+    DWORD size = list < 32 ? static_cast<DWORD>(g_arr[list].size()) : 0;
     const bool pf = g_has_sse != 0;
     if (pf && base)
       for (DWORD k = j + 1; k < j + 8 && k < size; k++)
@@ -363,7 +364,7 @@ static DWORD SkipFromLive(DWORD outer,
           list = l2;
           j = j2;
           base = g_arr[list].empty() ? NULL : &g_arr[list][0];
-          size = (DWORD)g_arr[list].size();
+          size = static_cast<DWORD>(g_arr[list].size());
           bb = &base[j];
         } else {
           if (!ReadObj(cur, &lb)) {
@@ -425,13 +426,13 @@ static __forceinline void ReadObjRaw(DWORD o,
   s->obj = o;
   s->f40 = GameDword(o + 0x40);
   s->f44 = GameDword(o + 0x44);
-  s->type = *(volatile WORD*)(o + 0x48);
-  s->sub = *(volatile WORD*)(o + 0x4A);
-  s->r = (int)GameDword(o + 0xA4);
+  s->type = *reinterpret_cast<volatile WORD*>(o + 0x48);
+  s->sub = *reinterpret_cast<volatile WORD*>(o + 0x4A);
+  s->r = static_cast<int>(GameDword(o + 0xA4));
   DWORD p = GameDword(o + 0x70);
-  s->x = (int)GameDword(p + 0x30);
-  s->y = (int)GameDword(p + 0x34);
-  s->z = (int)GameDword(p + 0x38);
+  s->x = static_cast<int>(GameDword(p + 0x30));
+  s->y = static_cast<int>(GameDword(p + 0x34));
+  s->z = static_cast<int>(GameDword(p + 0x38));
 }
 // Trusted-order pair skipping (1.17): called at each pair start with the outer
 // object and the game's current inner object. Scans the copy's compact records
@@ -510,7 +511,7 @@ static DWORD __cdecl SkipFrom(DWORD outer, DWORD cur) {
     }
     const ColSnap* base = &g_arr[list][0];
     const CRec* cb = &g_cmp[list][0];  // v1.17.3 compact scan
-    const DWORD size = (DWORD)g_arr[list].size();
+    const DWORD size = static_cast<DWORD>(g_arr[list].size());
     const int ax_ = a->x, ay_ = a->y, az_ = a->z, ar_ = a->r;
     const DWORD ak = a->type == 0                                            ? 0
                      : (a->type == 4 || (a->type == 0x14 && a->sub == 0x5C)) ? 1
@@ -519,16 +520,21 @@ static DWORD __cdecl SkipFrom(DWORD outer, DWORD cur) {
     for (DWORD k = j; k < size; k++) {
       const CRec& b = cb[k];
       if (b.kind & 0x80) continue;  // rejected by flags
-      const int dx = (int)((DWORD)b.x - (DWORD)ax_),
-                dy = (int)((DWORD)b.y - (DWORD)ay_),
-                dz = (int)((DWORD)b.z - (DWORD)az_);
-      if (dx == (int)0x80000000 || dy == (int)0x80000000 ||
-          dz == (int)0x80000000)
+      const int dx = static_cast<int>(static_cast<DWORD>(b.x) -
+                                      static_cast<DWORD>(ax_)),
+                dy = static_cast<int>(static_cast<DWORD>(b.y) -
+                                      static_cast<DWORD>(ay_)),
+                dz = static_cast<int>(static_cast<DWORD>(b.z) -
+                                      static_cast<DWORD>(az_));
+      if (dx == static_cast<int>(0x80000000) ||
+          dy == static_cast<int>(0x80000000) ||
+          dz == static_cast<int>(0x80000000))
         goto not_certain;
       {
         const int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy,
                   adz = dz < 0 ? -dz : dz;
-        const int rsum = (int)((DWORD)ar_ + (DWORD)b.r);
+        const int rsum =
+            static_cast<int>(static_cast<DWORD>(ar_) + static_cast<DWORD>(b.r));
         const DWORD bk = b.kind & 3;
         if (ak == 0 || bk == 0) {
           if (adx > rsum || ady > rsum || adz > rsum) continue;
@@ -593,8 +599,8 @@ static DWORD __cdecl SkipFrom(DWORD outer, DWORD cur) {
 static __forceinline int Abs32(
     int a, int b, bool* edge)  // the game's |a-b| on 32-bit wrapped values
 {
-  int d = (int)((DWORD)a - (DWORD)b);
-  if (d == (int)0x80000000) {
+  int d = static_cast<int>(static_cast<DWORD>(a) - static_cast<DWORD>(b));
+  if (d == static_cast<int>(0x80000000)) {
     *edge = true;
     return d;
   }
@@ -607,7 +613,8 @@ static __forceinline int PredictPairI(const ColSnap& a, const ColSnap& b) {
   // +0x40 or 0x20000 in +0x44 means the pair is never tested (the game's own
   // test at 0x45DE54).
   if ((b.f40 & 0x8200404) || (b.f44 & 0x20000)) return 2;
-  int rsum = (int)((DWORD)a.r + (DWORD)b.r);
+  int rsum =
+      static_cast<int>(static_cast<DWORD>(a.r) + static_cast<DWORD>(b.r));
   bool edge = false;
   int ax = Abs32(b.x, a.x, &edge), ay = Abs32(b.y, a.y, &edge),
       az = Abs32(b.z, a.z, &edge);
@@ -620,15 +627,17 @@ static __forceinline int PredictPairI(const ColSnap& a, const ColSnap& b) {
   if ((a.type == 0x14 && a.sub == 0x5C) || (b.type == 0x14 && b.sub == 0x5C))
     return -1;
   if (a.type == 7 || b.type == 7) {
-    int t7 = (int)(DWORD)(((__int64)rsum * 0x30000 + 0x8000) >> 16);
-    t7 = (int)((DWORD)t7 + 0x3D090);
+    int t7 = static_cast<int>(static_cast<DWORD>(
+        (static_cast<__int64>(rsum) * 0x30000 + 0x8000) >> 16));
+    t7 = static_cast<int>(static_cast<DWORD>(t7) + 0x3D090);
     return (ax > t7 || ay > t7 || az > t7) ? 1 : 0;
   }
   if (m >= (1 << 30)) return 0;  // keep clear of the float-to-int overflow
-  int t = (int)(DWORD)(((__int64)rsum * 0x1028F + 0x8000) >> 16);
-  __int64 low =
-      (__int64)m - (m >> 22) - 2;  // a safe lower bound for the game's distance
-  return low > (__int64)t ? 1 : 0;
+  int t = static_cast<int>(static_cast<DWORD>(
+      (static_cast<__int64>(rsum) * 0x1028F + 0x8000) >> 16));
+  __int64 low = static_cast<__int64>(m) - (m >> 22) -
+                2;  // a safe lower bound for the game's distance
+  return low > static_cast<__int64>(t) ? 1 : 0;
 }
 static int PredictPair(const ColSnap& a, const ColSnap& b) {
   return PredictPairI(a, b);
@@ -715,8 +724,8 @@ static void OcLog(const char* kind, DWORD list, DWORD exp_idx, DWORD got_idx,
       " | inner.prev %08lX (list %lu idx %lu)%s inner.next %08lX (list %lu idx "
       "%lu)%s"
       " | header now head %08lX tail %08lX, at copy head %08lX tail %08lX\n",
-      kind, g_frame_no, g_oc_pair_no, list, exp_idx, (long)got_idx, size, outer,
-      lo, jo, inner, prv, lp, jp,
+      kind, g_frame_no, g_oc_pair_no, list, exp_idx, static_cast<long>(got_idx),
+      size, outer, lo, jo, inner, prv, lp, jp,
       (list < 32 && prv == g_col_tab + list * 0xC) ? " (=header)" : "", nxt, ln,
       jn, nxt == end_marker ? " (=end)" : "", head, tail,
       list < 32 ? g_copy_head[list] : 0, list < 32 ? g_copy_tail[list] : 0);
@@ -749,8 +758,8 @@ static void OrderCheck(DWORD outer, DWORD inner) {
     if (ji != exp_idx) {
       g_oc_start_miss_win++;
       g_tot_oc_mismatch++;
-      OcLog("LOOP-START", li, exp_idx, ji, (DWORD)g_arr[li].size(), outer,
-            inner);
+      OcLog("LOOP-START", li, exp_idx, ji, static_cast<DWORD>(g_arr[li].size()),
+            outer, inner);
     } else
       g_oc_match_win++;
     g_oc_outer = outer;
@@ -761,7 +770,7 @@ static void OrderCheck(DWORD outer, DWORD inner) {
   }
   exp_list = g_oc_list;
   exp_idx = g_oc_next;
-  DWORD size = exp_list < 32 ? (DWORD)g_arr[exp_list].size() : 0;
+  DWORD size = exp_list < 32 ? static_cast<DWORD>(g_arr[exp_list].size()) : 0;
   if (!known) {
     if (exp_idx >= size) {
       g_oc_new_tail_win++;

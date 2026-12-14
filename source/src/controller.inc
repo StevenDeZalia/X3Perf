@@ -66,8 +66,11 @@ static ULONGLONG g_xc_last;
 
 static void XinFlush(ULONGLONG now) {
   if (g_xin_log) {
-    double ms = g_tsc_per_ms > 0 ? (double)g_xc_ticks / g_tsc_per_ms : 0;
-    double mx = g_tsc_per_ms > 0 ? (double)g_xc_max * 1000.0 / g_tsc_per_ms : 0;
+    double ms =
+        g_tsc_per_ms > 0 ? static_cast<double>(g_xc_ticks) / g_tsc_per_ms : 0;
+    double mx = g_tsc_per_ms > 0
+                    ? static_cast<double>(g_xc_max) * 1000.0 / g_tsc_per_ms
+                    : 0;
     fprintf(g_xin_log,
             "%.1f,%s,%lu,%lu,%lu,%lu,%lu,%lu,%.3f,%.1f,%lu,%lu,%lu,%lu,%lu,%lu,"
             "%lu,%lu\n",
@@ -89,7 +92,7 @@ static void XinFlush(ULONGLONG now) {
 }
 
 static DWORD WINAPI Hook_XInputGetState(DWORD idx, void* state) {
-  DWORD site = (DWORD)_ReturnAddress();
+  DWORD site = reinterpret_cast<DWORD>(_ReturnAddress());
   ULONGLONG now = GetTickCount64();
   g_xc[kXcCalls]++;
   g_xc[site == kXInputCalls[0] + 5   ? kXcS0
@@ -98,8 +101,9 @@ static DWORD WINAPI Hook_XInputGetState(DWORD idx, void* state) {
                                      : kXcSx]++;
   bool cache_would_answer = false;
   if (idx < 4)
-    cache_would_answer = g_xin_absent[idx] &&
-                         now - g_xin_last_ask[idx] < (ULONGLONG)g_xin_retry_ms;
+    cache_would_answer =
+        g_xin_absent[idx] &&
+        now - g_xin_last_ask[idx] < static_cast<ULONGLONG>(g_xin_retry_ms);
   else
     g_xc[kXcBadidx]++;
   DWORD r;
@@ -153,7 +157,8 @@ static bool XinCheck(void) {
   for (int k = 0; k < 3; k++) {
     BYTE sig[5];
     sig[0] = 0xE8;
-    *(DWORD*)(sig + 1) = kAddrXInputThunk - (kXInputCalls[k] + 5);
+    *reinterpret_cast<DWORD*>(sig + 1) =
+        kAddrXInputThunk - (kXInputCalls[k] + 5);
     if (!BytesMatch(kXInputCalls[k], sig, 5)) {
       Log(g_log, "# controller check: call at %08lX differs - not hooked\n",
           kXInputCalls[k]);
@@ -161,27 +166,29 @@ static bool XinCheck(void) {
     }
   }
   HMODULE xi = GetModuleHandleA("XINPUT1_3.dll"), owner = NULL;
-  DWORD cur = *(DWORD*)kIatXInputGetState;
-  FARPROC want = xi ? GetProcAddress(xi, (LPCSTR)2) : NULL;
+  DWORD cur = *reinterpret_cast<DWORD*>(kIatXInputGetState);
+  FARPROC want = xi ? GetProcAddress(xi, reinterpret_cast<LPCSTR>(2)) : NULL;
   GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                          GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                     (LPCSTR)cur, &owner);
-  if (!xi || owner != xi || (DWORD)want != cur) {
+                     reinterpret_cast<LPCSTR>(cur), &owner);
+  if (!xi || owner != xi || reinterpret_cast<DWORD>(want) != cur) {
     Log(g_log,
         "# controller check: import slot 0x532304 = %08lX (XINPUT1_3 %p, "
         "ordinal 2 %p) - not hooked\n",
         cur, xi, want);
     return false;
   }
-  g_xin_real = (XInputGetState_t)cur;
+  g_xin_real = reinterpret_cast<XInputGetState_t>(cur);
   return true;
 }
 static bool XinPatch(void) {
   DWORD old;
-  if (!VirtualProtect((void*)kIatXInputGetState, 4, PAGE_READWRITE, &old))
+  if (!VirtualProtect(reinterpret_cast<void*>(kIatXInputGetState), 4,
+                      PAGE_READWRITE, &old))
     return false;
-  InterlockedExchange((volatile LONG*)kIatXInputGetState,
-                      (LONG)(DWORD)&Hook_XInputGetState);
-  VirtualProtect((void*)kIatXInputGetState, 4, old, &old);
+  InterlockedExchange(
+      reinterpret_cast<volatile LONG*>(kIatXInputGetState),
+      static_cast<LONG>(reinterpret_cast<DWORD>(&Hook_XInputGetState)));
+  VirtualProtect(reinterpret_cast<void*>(kIatXInputGetState), 4, old, &old);
   return true;
 }

@@ -101,9 +101,10 @@ static void __cdecl TopLevelVisit(DWORD node) {
       size_t e = g_actual.size();
       bool rel = g_rel_valid && RelLookup(node) != 0;
       if (e > b || rel) {
-        RootRec rr = {node,        (DWORD)b,        (DWORD)e,
-                      rel,         g_in_loose != 0, (BYTE)g_root_list,
-                      g_root_scene};
+        RootRec rr = {
+            node,        static_cast<DWORD>(b), static_cast<DWORD>(e),
+            rel,         g_in_loose != 0,       static_cast<BYTE>(g_root_list),
+            g_root_scene};
         g_frame_roots.push_back(rr);
       }
     }
@@ -130,7 +131,7 @@ static void __cdecl TopLevelVisit(DWORD node) {
       return;
     }
     bool same = g_dry_visits == g_live_visits && g_dry.size() == g_live.size();
-    size_t first_diff = (size_t)-1;
+    size_t first_diff = static_cast<size_t>(-1);
     if (same) {
       for (size_t i = 0; i < g_dry.size(); i++)
         if (g_dry[i] != g_live[i]) {
@@ -141,18 +142,19 @@ static void __cdecl TopLevelVisit(DWORD node) {
     }
     if (!same) {
       g_cmp_mismatch_frames++;
-      if (g_mismatch_details < (DWORD)g_max_mismatch_details) {
+      if (g_mismatch_details < static_cast<DWORD>(g_max_mismatch_details)) {
         g_mismatch_details++;
         Log(g_cmp_log,
             "frame %lu root %08lX: visits new=%ld orig=%ld, active new=%u "
             "orig=%u, first difference at #%d (new %08lX, orig %08lX)\n",
             g_frame_no, node, g_dry_visits, g_live_visits,
-            (unsigned)g_dry.size(), (unsigned)g_live.size(), (int)first_diff,
-            first_diff != (size_t)-1 ? g_dry[first_diff] : 0,
-            first_diff != (size_t)-1 ? g_live[first_diff] : 0);
+            static_cast<unsigned>(g_dry.size()),
+            static_cast<unsigned>(g_live.size()), static_cast<int>(first_diff),
+            first_diff != static_cast<size_t>(-1) ? g_dry[first_diff] : 0,
+            first_diff != static_cast<size_t>(-1) ? g_live[first_diff] : 0);
       }
     }
-    g_active += (LONG)g_live.size();
+    g_active += static_cast<LONG>(g_live.size());
   }
 }
 
@@ -205,8 +207,9 @@ static void __cdecl LooseLoopC(
       CallVisitTop(n);      // -> TopLevelVisit -> CachedRoot
       if (g_cf_fallback) {  // full walking from here: resume the list after n
         g_in_loose = 1;
-        for (DWORD y = *(volatile DWORD*)n; *(volatile DWORD*)y;
-             y = *(volatile DWORD*)y) {
+        for (DWORD y = *reinterpret_cast<volatile DWORD*>(n);
+             *reinterpret_cast<volatile DWORD*>(y);
+             y = *reinterpret_cast<volatile DWORD*>(y)) {
           g_loose_visits++;
           CallVisitTop(y);
         }
@@ -219,7 +222,8 @@ static void __cdecl LooseLoopC(
     return;
   }
   g_in_loose = 1;
-  for (; *(volatile DWORD*)x; x = *(volatile DWORD*)x) {
+  for (; *reinterpret_cast<volatile DWORD*>(x);
+       x = *reinterpret_cast<volatile DWORD*>(x)) {
     g_loose_visits++;
     CallVisitTop(x);
   }
@@ -244,16 +248,18 @@ static void SceneListFull(DWORD scene, int list,
 {
   g_root_list = list;
   g_root_scene = scene;
-  for (DWORD y = start; *(volatile DWORD*)y; y = *(volatile DWORD*)y) {
+  for (DWORD y = start; *reinterpret_cast<volatile DWORD*>(y);
+       y = *reinterpret_cast<volatile DWORD*>(y)) {
     g_scene_visits++;
     CallVisitTop(y);
   }
 }
 static void ScenesFullFrom(DWORD scene)  // this scene and all after it, in full
 {
-  for (; *(volatile DWORD*)scene; scene = *(volatile DWORD*)scene) {
-    SceneListFull(scene, 2, *(volatile DWORD*)(scene + 0x08));
-    SceneListFull(scene, 3, *(volatile DWORD*)(scene + 0x1C));
+  for (; *reinterpret_cast<volatile DWORD*>(scene);
+       scene = *reinterpret_cast<volatile DWORD*>(scene)) {
+    SceneListFull(scene, 2, *reinterpret_cast<volatile DWORD*>(scene + 0x08));
+    SceneListFull(scene, 3, *reinterpret_cast<volatile DWORD*>(scene + 0x1C));
   }
 }
 // Replaces the driver's loop over every scene's root lists (+8, then +0x1C).
@@ -261,7 +267,8 @@ static void ScenesFullFrom(DWORD scene)  // this scene and all after it, in full
 // fallback continues the full walk exactly where the game would be (rest of
 // this list, the scene's other list, later scenes).
 static void __cdecl SceneLoopC(void) {
-  DWORD first = *(volatile DWORD*)(*(volatile DWORD*)0x0060464C + 0x18);
+  DWORD first = *reinterpret_cast<volatile DWORD*>(
+      *reinterpret_cast<volatile DWORD*>(0x0060464C) + 0x18);
   if (g_loose_skip >= 2 && g_frame_cached && !g_cf_fallback) {
     while (g_c_root_idx < g_croots.size()) {
       const RootRec r = g_croots[g_c_root_idx];
@@ -272,10 +279,12 @@ static void __cdecl SceneLoopC(void) {
       g_scene_visits++;
       CallVisitTop(r.root);  // -> TopLevelVisit -> CachedRoot
       if (g_cf_fallback) {   // continue in full exactly where the game would be
-        SceneListFull(r.scene, r.list, *(volatile DWORD*)r.root);
+        SceneListFull(r.scene, r.list,
+                      *reinterpret_cast<volatile DWORD*>(r.root));
         if (r.list == 2)
-          SceneListFull(r.scene, 3, *(volatile DWORD*)(r.scene + 0x1C));
-        ScenesFullFrom(*(volatile DWORD*)r.scene);
+          SceneListFull(r.scene, 3,
+                        *reinterpret_cast<volatile DWORD*>(r.scene + 0x1C));
+        ScenesFullFrom(*reinterpret_cast<volatile DWORD*>(r.scene));
         g_root_list = 0;
         return;
       }

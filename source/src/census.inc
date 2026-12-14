@@ -13,10 +13,11 @@ static long SimulateCached(void) {
   g_sim_fallback = false;
   for (size_t q = 0; q < g_frame_roots.size(); q++) {
     const RootRec& L = g_frame_roots[q];
-    if (g_resume_idx >= 0 && (DWORD)g_resume_idx <= L.b)
-      return -1;                        // already resumed: full from here
-    if (!L.rel) {                       // root unknown to the cache
-      if (L.e > L.b) return (long)L.b;  // ...but it did work: missed
+    if (g_resume_idx >= 0 && static_cast<DWORD>(g_resume_idx) <= L.b)
+      return -1;   // already resumed: full from here
+    if (!L.rel) {  // root unknown to the cache
+      if (L.e > L.b)
+        return static_cast<long>(L.b);  // ...but it did work: missed
       continue;
     }
     if (k >= g_croots.size() || g_croots[k].root != L.root) {
@@ -24,14 +25,14 @@ static long SimulateCached(void) {
       return -1;
     }  // root order changed
     const RootRec& C = g_croots[k++];
-    DWORD lim = (g_resume_idx >= 0 && (DWORD)g_resume_idx < L.e)
-                    ? (DWORD)g_resume_idx
+    DWORD lim = (g_resume_idx >= 0 && static_cast<DWORD>(g_resume_idx) < L.e)
+                    ? static_cast<DWORD>(g_resume_idx)
                     : L.e;
     DWORD j = C.b;
     for (DWORD i = L.b; i < lim; i++) {
       DWORD a = g_actual[i];
       while (j < C.e && g_cache[j] != a) j++;
-      if (j == C.e) return (long)i;
+      if (j == C.e) return static_cast<long>(i);
       j++;
     }
     if (lim < L.e) return -1;  // resumed inside this root
@@ -74,7 +75,7 @@ static void CensusCheck(DWORD dirty_mask, DWORD called_mask, bool safety) {
           Log(g_cache_log,
               "SHADOW-MISS frame %lu: creation-only frame, did-work #%ld of %u "
               "not in cache: node %08lX link %08lX flags %08lX parent %08lX\n",
-              g_frame_no, si, (unsigned)g_actual.size(), nd,
+              g_frame_no, si, static_cast<unsigned>(g_actual.size()), nd,
               GameDword(nd + 0x258), GameDword(nd + 0x1F4),
               GameDword(nd + 0x18));
         }
@@ -132,7 +133,7 @@ static void CensusCheck(DWORD dirty_mask, DWORD called_mask, bool safety) {
     long pos = -1;
     for (size_t k = 0; k < n; k++)
       if (g_cache[k] == nd) {
-        pos = (long)k;
+        pos = static_cast<long>(k);
         break;
       }
     char names[400];
@@ -142,11 +143,11 @@ static void CensusCheck(DWORD dirty_mask, DWORD called_mask, bool safety) {
         "node %08lX link %08lX flags %08lX parent %08lX owner %08lX, in cache "
         "at %ld (%s); hooks called since last walk: %s\n",
         g_frame_no, safety ? " (safety check)" : "", i,
-        (unsigned)g_actual.size(), (unsigned)n, nd, GameDword(nd + 0x258),
-        GameDword(nd + 0x1F4), GameDword(nd + 0x18), GameDword(nd + 0x1C), pos,
-        pos < 0 ? "missing" : "out of order", names);
+        static_cast<unsigned>(g_actual.size()), static_cast<unsigned>(n), nd,
+        GameDword(nd + 0x258), GameDword(nd + 0x1F4), GameDword(nd + 0x18),
+        GameDword(nd + 0x1C), pos, pos < 0 ? "missing" : "out of order", names);
     for (long k = i - 3; k <= i + 3; k++)
-      if (k >= 0 && k < (long)g_actual.size())
+      if (k >= 0 && k < static_cast<long>(g_actual.size()))
         Log(g_cache_log, "   actual[%ld] %08lX parent %08lX owner %08lX\n", k,
             g_actual[k], GameDword(g_actual[k] + 0x18),
             GameDword(g_actual[k] + 0x1C));
@@ -166,7 +167,8 @@ static void DumpHooks(double secs) {
       "relevant-set overflows %lu (pending %u)\n",
       secs, g_tot_frames, g_tot_hits, g_tot_resumes, g_tot_rebuilds,
       g_tot_uncovered, g_tot_stack_checks, g_tot_stack_mismatches,
-      g_tot_parent_mismatches, g_rel_overflows, (unsigned)g_pend_list.size());
+      g_tot_parent_mismatches, g_rel_overflows,
+      static_cast<unsigned>(g_pend_list.size()));
   Log(g_cache_log,
       "#   CACHED: frames %I64u, root-order fallbacks %I64u, resumes %I64u, "
       "safety checks %I64u, SAFETY FAILURES %I64u%s\n",

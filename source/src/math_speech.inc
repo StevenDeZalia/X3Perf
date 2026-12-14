@@ -204,7 +204,8 @@ static DWORD WINAPI SpeechThread(LPVOID) {
 static DWORD WINAPI
 BeepThread(LPVOID p)  // fallback when speech is off or unavailable
 {
-  int kind = (int)(INT_PTR)p;  // 0..2 walk modes, 10 = math change
+  int kind = static_cast<int>(
+      reinterpret_cast<INT_PTR>(p));  // 0..2 walk modes, 10 = math change
   if (kind == kModeReplacement)
     Beep(1200, 180);
   else if (kind == kModeOriginal)
@@ -242,8 +243,9 @@ static void Announce(const char* text, int beep_kind) {
     LeaveCriticalSection(&g_speech_cs);
     SetEvent(g_speech_event);
   } else {
-    HANDLE h =
-        CreateThread(NULL, 0, BeepThread, (LPVOID)(INT_PTR)beep_kind, 0, NULL);
+    HANDLE h = CreateThread(
+        NULL, 0, BeepThread,
+        reinterpret_cast<LPVOID>(static_cast<INT_PTR>(beep_kind)), 0, NULL);
     if (h) CloseHandle(h);
   }
 }

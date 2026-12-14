@@ -40,15 +40,15 @@ static void SlerpCore(const int* ia, const int* ib, int it, int* out) {
   double w0 = sin((1.0 - t) * theta) * inv;
   double w1 = sin(t * theta) * inv;
   if (neg) {
-    out[0] = (int)((w0 * a0 - w1 * b0) * 65536.0);
-    out[1] = (int)((w0 * a1 - w1 * b1) * 65536.0);
-    out[2] = (int)((w0 * a2 - w1 * b2) * 65536.0);
-    out[3] = (int)((w0 * a3 - w1 * b3) * 65536.0);
+    out[0] = static_cast<int>((w0 * a0 - w1 * b0) * 65536.0);
+    out[1] = static_cast<int>((w0 * a1 - w1 * b1) * 65536.0);
+    out[2] = static_cast<int>((w0 * a2 - w1 * b2) * 65536.0);
+    out[3] = static_cast<int>((w0 * a3 - w1 * b3) * 65536.0);
   } else {
-    out[0] = (int)((b0 * w1 + w0 * a0) * 65536.0);
-    out[1] = (int)((b1 * w1 + w0 * a1) * 65536.0);
-    out[2] = (int)((b2 * w1 + w0 * a2) * 65536.0);
-    out[3] = (int)((b3 * w1 + w0 * a3) * 65536.0);
+    out[0] = static_cast<int>((b0 * w1 + w0 * a0) * 65536.0);
+    out[1] = static_cast<int>((b1 * w1 + w0 * a1) * 65536.0);
+    out[2] = static_cast<int>((b2 * w1 + w0 * a2) * 65536.0);
+    out[3] = static_cast<int>((b3 * w1 + w0 * a3) * 65536.0);
   }
 }
 

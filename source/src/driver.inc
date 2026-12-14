@@ -118,7 +118,7 @@ static void PollHotkey(ULONGLONG now) {
     static ULONGLONG last_ab;  // v1.15.2: automatic on <-> off
     if (g_col_ab_secs > 0 && g_col_ok) {
       if (!last_ab) last_ab = now;
-      if (now - last_ab >= (ULONGLONG)g_col_ab_secs * 1000) {
+      if (now - last_ab >= static_cast<ULONGLONG>(g_col_ab_secs) * 1000) {
         last_ab = now;
         FlushWindow(now);
         g_col_mode = g_col_mode == 2 ? 0 : 2;
@@ -198,7 +198,7 @@ static void __cdecl Hook_Driver(void) {
     MathSpoken(math, sizeof(math));
     _snprintf_s(
         say, sizeof(say), _TRUNCATE,
-        "X 3 Perf 1 point 19 point 4 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s",
+        "X 3 Perf 1 point 19 point 5 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s",
         kWalkSpoken[g_mode], g_math_ok ? math : "Math: off",
         g_math_ok && g_math_compare_active ? " Compare on." : "",
         (g_census && g_chg_ok) ? " Cache compare on." : " Cache compare off.",
@@ -264,8 +264,8 @@ static void __cdecl Hook_Driver(void) {
       over = true;
     }
     if (c > 0 || over) {
-      g_new_win += (DWORD)c;
-      g_tot_new += (ULONGLONG)c;
+      g_new_win += static_cast<DWORD>(c);
+      g_tot_new += static_cast<ULONGLONG>(c);
       if (g_partial_create > 0 && g_new_ok) {
         if (over || AnyNewActive(c)) {
           g_chg_dirty[4] = 1;
@@ -318,7 +318,7 @@ static void __cdecl Hook_Driver(void) {
     g_tree_build->valid = true;
   }
   if (g_census_on && g_pend_mode_frame != 0) PseenBuild(g_pend_list);
-  g_pend_count_last = (DWORD)g_pend_list.size();
+  g_pend_count_last = static_cast<DWORD>(g_pend_list.size());
   bool proj = false;
   if (g_diag_on && g_cache_valid && !dirty_mask && g_project_every > 0 &&
       (g_frame_no % g_project_every) == 0) {
@@ -333,8 +333,8 @@ static void __cdecl Hook_Driver(void) {
   g_self_ticks = 0;  // v1.3.1: reset per-node timing
   LARGE_INTEGER t0, t1;
   QueryPerformanceCounter(&t0);
-  ((DriverFn)
-       g_tramp_driver)();  // the driver; top-level visits go through Hook_Visit
+  (reinterpret_cast<DriverFn>(
+      g_tramp_driver))();  // the driver; top-level visits go through Hook_Visit
   QueryPerformanceCounter(&t1);
 
   for (int i = 0; i < kNumChg; i++)
@@ -360,8 +360,8 @@ static void __cdecl Hook_Driver(void) {
     InvalidateCache();  // not recording: start fresh when census resumes
   g_census_on = false;
 
-  double ms =
-      (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)g_qpf.QuadPart;
+  double ms = static_cast<double>(t1.QuadPart - t0.QuadPart) * 1000.0 /
+              static_cast<double>(g_qpf.QuadPart);
   if (!proj) {  // v1.6: projection frames are not timed
     g_frames++;
     g_ms_sum += ms;

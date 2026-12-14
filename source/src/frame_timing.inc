@@ -8,10 +8,11 @@
 static long LiveNodeCount(void) {
   long r = -1;
   __try {
-    DWORD mgr = *(volatile DWORD*)0x0060464C;
+    DWORD mgr = *reinterpret_cast<volatile DWORD*>(0x0060464C);
     if (mgr) {
-      DWORD reg = *(volatile DWORD*)(mgr + 0xC);
-      if (reg) r = (long)*(volatile DWORD*)(reg + 0xC);
+      DWORD reg = *reinterpret_cast<volatile DWORD*>(mgr + 0xC);
+      if (reg)
+        r = static_cast<long>(*reinterpret_cast<volatile DWORD*>(reg + 0xC));
     }
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     r = -1;
@@ -46,7 +47,7 @@ static bool g_hybrid;
 static ULONGLONG g_tot_presents, g_tot_ecore;
 
 static ULONGLONG FtTo100ns(const FILETIME& f) {
-  return ((ULONGLONG)f.dwHighDateTime << 32) | f.dwLowDateTime;
+  return (static_cast<ULONGLONG>(f.dwHighDateTime) << 32) | f.dwLowDateTime;
 }
 static void CpuNow(ULONG64* cyc, ULONGLONG* thr,
                    ULONGLONG* proc)  // main thread only

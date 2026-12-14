@@ -48,26 +48,30 @@ static inline void SlerpCore(const int* ia, const int* ib, int it, int* out) {
             a3 = ia[3];  // copies, in case out aliases A
   const double sc = 1.0 / 65536.0;
 #if defined(USE_AVX)
-  __m256d A =
-      _mm256_mul_pd(_mm256_cvtepi32_pd(_mm_loadu_si128((const __m128i*)ia)),
-                    _mm256_set1_pd(sc));
-  __m256d B =
-      _mm256_mul_pd(_mm256_cvtepi32_pd(_mm_loadu_si128((const __m128i*)ib)),
-                    _mm256_set1_pd(sc));
+  __m256d A = _mm256_mul_pd(
+      _mm256_cvtepi32_pd(_mm_loadu_si128(reinterpret_cast<const __m128i*>(ia))),
+      _mm256_set1_pd(sc));
+  __m256d B = _mm256_mul_pd(
+      _mm256_cvtepi32_pd(_mm_loadu_si128(reinterpret_cast<const __m128i*>(ib))),
+      _mm256_set1_pd(sc));
   __m256d m = _mm256_mul_pd(A, B);
   __m128d m2 =
       _mm_add_pd(_mm256_castpd256_pd128(m), _mm256_extractf128_pd(m, 1));
   double d = _mm_cvtsd_f64(_mm_add_sd(m2, _mm_unpackhi_pd(m2, m2)));
 #else
   const __m128d S = _mm_set1_pd(sc);
-  __m128d Alo =
-      _mm_mul_pd(_mm_cvtepi32_pd(_mm_loadl_epi64((const __m128i*)ia)), S);
-  __m128d Ahi =
-      _mm_mul_pd(_mm_cvtepi32_pd(_mm_loadl_epi64((const __m128i*)(ia + 2))), S);
-  __m128d Blo =
-      _mm_mul_pd(_mm_cvtepi32_pd(_mm_loadl_epi64((const __m128i*)ib)), S);
-  __m128d Bhi =
-      _mm_mul_pd(_mm_cvtepi32_pd(_mm_loadl_epi64((const __m128i*)(ib + 2))), S);
+  __m128d Alo = _mm_mul_pd(
+      _mm_cvtepi32_pd(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(ia))),
+      S);
+  __m128d Ahi = _mm_mul_pd(_mm_cvtepi32_pd(_mm_loadl_epi64(
+                               reinterpret_cast<const __m128i*>(ia + 2))),
+                           S);
+  __m128d Blo = _mm_mul_pd(
+      _mm_cvtepi32_pd(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(ib))),
+      S);
+  __m128d Bhi = _mm_mul_pd(_mm_cvtepi32_pd(_mm_loadl_epi64(
+                               reinterpret_cast<const __m128i*>(ib + 2))),
+                           S);
   double d = DOT2(Alo, Blo) + DOT2(Ahi, Bhi);
 #endif
   double t = it * sc;
@@ -126,7 +130,7 @@ static inline void SlerpCore(const int* ia, const int* ib, int it, int* out) {
   __m256d r = _mm256_fmadd_pd(B, _mm256_set1_pd(w1),
                               _mm256_mul_pd(A, _mm256_set1_pd(w0)));
   r = _mm256_mul_pd(r, _mm256_set1_pd(65536.0));
-  _mm_storeu_si128((__m128i*)out,
+  _mm_storeu_si128(reinterpret_cast<__m128i*>(out),
                    _mm256_cvttpd_epi32(r));  // truncate, like the game
 #else
   const __m128d W0 = _mm_set1_pd(w0), W1 = _mm_set1_pd(w1),
@@ -134,7 +138,7 @@ static inline void SlerpCore(const int* ia, const int* ib, int it, int* out) {
   __m128d rlo = _mm_mul_pd(FMADD2(Blo, W1, _mm_mul_pd(Alo, W0)), K);
   __m128d rhi = _mm_mul_pd(FMADD2(Bhi, W1, _mm_mul_pd(Ahi, W0)), K);
   _mm_storeu_si128(
-      (__m128i*)out,
+      reinterpret_cast<__m128i*>(out),
       _mm_unpacklo_epi64(_mm_cvttpd_epi32(rlo),
                          _mm_cvttpd_epi32(rhi)));  // truncate, like the game
 #endif

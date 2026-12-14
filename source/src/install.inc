@@ -11,7 +11,7 @@ static void PathNextToDll(char* out, size_t n, const char* name) {
     strncpy_s(out, n, name, _TRUNCATE);
     return;
   }
-  GetModuleFileNameA(g_self, out, (DWORD)n);
+  GetModuleFileNameA(g_self, out, static_cast<DWORD>(n));
   char* slash = strrchr(out, '\\');
   if (slash)
     slash[1] = 0;
@@ -130,38 +130,38 @@ static DWORD WINAPI InstallThread(LPVOID) {
   SYSTEMTIME st;
   GetLocalTime(&st);
   Log(g_log,
-      "# X3Perf 1.19.4 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, "
+      "# X3Perf 1.19.5 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, "
       "AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, "
       "ProjectEvery=%d\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
       kModeNames[g_mode], g_allow_replacement, math_str, g_math_compare,
       g_voice, g_census, g_project_every);
   Log(g_cmp_log,
-      "# X3Perf 1.19.4 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+      "# X3Perf 1.19.5 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_cache_log,
-      "# X3Perf 1.19.4 cache session %04d-%02d-%02d %02d:%02d:%02d\n", st.wYear,
+      "# X3Perf 1.19.5 cache session %04d-%02d-%02d %02d:%02d:%02d\n", st.wYear,
       st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_col_log,
-      "# X3Perf 1.19.4 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: "
+      "# X3Perf 1.19.5 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: "
       "seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and "
       "seconds,d3dx_calls_per_s,name=calls/s\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_shot_log,
-      "# X3Perf 1.19.4 shots session %04d-%02d-%02d %02d:%02d:%02d (collision "
+      "# X3Perf 1.19.5 shots session %04d-%02d-%02d %02d:%02d:%02d (collision "
       "list 0, read once per pass)\n"
       "seconds,in_flight_max,new_per_s,ended_per_s,avg_lifetime_ms,max_"
       "lifetime_ms,own_ms_per_pass,new_by_type:subtype\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_xin_log,
-      "# X3Perf 1.19.4 input session %04d-%02d-%02d %02d:%02d:%02d\n"
+      "# X3Perf 1.19.5 input session %04d-%02d-%02d %02d:%02d:%02d\n"
       "seconds,mode,calls,real_calls,cached,connected,not_connected,other_"
       "result,real_ms,real_us_max,"
       "would_cache,would_be_wrong,failed_call_wrote_state,site_4CE458,site_"
       "4D420B,site_4D5DE4,site_other,bad_index\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
-  if ((DWORD)GetModuleHandleA(NULL) != 0x00400000) {
+  if (reinterpret_cast<DWORD>(GetModuleHandleA(NULL)) != 0x00400000) {
     Log(g_log, "# ABORT: game image not at 0x400000\n");
     return 0;
   }
@@ -230,7 +230,8 @@ static DWORD WINAPI InstallThread(LPVOID) {
   {
     BYTE call_sig[5];
     call_sig[0] = 0xE8;
-    *(DWORD*)(call_sig + 1) = kAddrCollide - (kSiteCollideCall + 5);
+    *reinterpret_cast<DWORD*>(call_sig + 1) =
+        kAddrCollide - (kSiteCollideCall + 5);
     g_col_ok =
         g_collide_measure && BytesMatch(kSiteCollideCall, call_sig, 5) &&
         BytesMatch(kAddrCollide, kSigCollide, sizeof(kSigCollide)) &&
@@ -325,7 +326,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
     g_prof_log = _fsopen(path, "a", _SH_DENYWR);
     if (g_prof_log) {
       fprintf(g_prof_log,
-              "# X3Perf 1.19.4 profile session %04d-%02d-%02d %02d:%02d:%02d; "
+              "# X3Perf 1.19.5 profile session %04d-%02d-%02d %02d:%02d:%02d; "
               "columns: table,address,samples_all,samples_in_walk\n",
               st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
       HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
@@ -358,9 +359,9 @@ static DWORD WINAPI InstallThread(LPVOID) {
     Sleep(200);
     unsigned __int64 c1 = __rdtsc();
     QueryPerformanceCounter(&q1);
-    double ms =
-        (double)(q1.QuadPart - q0.QuadPart) * 1000.0 / (double)g_qpf.QuadPart;
-    g_tsc_per_ms = ms > 0 ? (double)(c1 - c0) / ms : 0;
+    double ms = static_cast<double>(q1.QuadPart - q0.QuadPart) * 1000.0 /
+                static_cast<double>(g_qpf.QuadPart);
+    g_tsc_per_ms = ms > 0 ? static_cast<double>(c1 - c0) / ms : 0;
     Log(g_log, "# TSC calibration: %.0f ticks per ms\n", g_tsc_per_ms);
   }
   g_dry.reserve(65536);
@@ -403,48 +404,59 @@ static DWORD WINAPI InstallThread(LPVOID) {
   g_start_tick = g_window_start = GetTickCount64();
   g_col_last_log = g_start_tick;
   g_last_hook_dump = g_start_tick;
-  bool ok = WriteJump(kAddrDriver, kStealDriver, (DWORD)&Hook_Driver);
+  bool ok = WriteJump(kAddrDriver, kStealDriver,
+                      reinterpret_cast<DWORD>(&Hook_Driver));
   if (ok)
     ok = WriteJump(kAddrVisit, kStealVisit,
-                   (DWORD)&Hook_Visit);  // v1.2: always (needed by every mode)
+                   reinterpret_cast<DWORD>(
+                       &Hook_Visit));  // v1.2: always (needed by every mode)
   if (ok && g_math_ok) {
     g_tramp_slerp = slerp_tramp;
-    ok = WriteJump(kAddrSlerp, kStealSlerp, (DWORD)&Hook_Slerp);
+    ok = WriteJump(kAddrSlerp, kStealSlerp,
+                   reinterpret_cast<DWORD>(&Hook_Slerp));
   }
   for (int i = 0; ok && g_chg_ok && i < kNumChg; i++)
     ok = WriteJump(kChgHooks[i].addr, kChgHooks[i].steal,
-                   (DWORD)kChgHooks[i].stub);
+                   reinterpret_cast<DWORD>(kChgHooks[i].stub));
   for (int k = 0; ok && g_key_ok && k < 3; k++)
-    ok = WriteCall(kKeySites[k], (DWORD)kKeyStubs[k]);
+    ok = WriteCall(kKeySites[k], reinterpret_cast<DWORD>(kKeyStubs[k]));
   if (ok && g_ms_ok)
-    ok = WriteJump(kAddrMsinc, kStealMsinc, (DWORD)&Hook_MsInc);
+    ok = WriteJump(kAddrMsinc, kStealMsinc,
+                   reinterpret_cast<DWORD>(&Hook_MsInc));
   if (ok && g_tf_ok)
-    ok = WriteJump(kAddrTf1, 5, (DWORD)&Hook_Tf1);  // v1.9.5 (end first)
-  if (ok && g_tf_ok) ok = WriteJump(kAddrTf0, 5, (DWORD)&Hook_Tf0);
+    ok = WriteJump(kAddrTf1, 5,
+                   reinterpret_cast<DWORD>(&Hook_Tf1));  // v1.9.5 (end first)
+  if (ok && g_tf_ok)
+    ok = WriteJump(kAddrTf0, 5, reinterpret_cast<DWORD>(&Hook_Tf0));
   if (ok && g_loose_ok) {
-    ok = WriteJump(kAddrLoose + 2, 7,
-                   (DWORD)&Hook_Loose);  // 0x48FE07: jmp ours + 2 nop
+    ok = WriteJump(
+        kAddrLoose + 2, 7,
+        reinterpret_cast<DWORD>(&Hook_Loose));  // 0x48FE07: jmp ours + 2 nop
     if (ok) {
       static const BYTE short_jmp[2] = {0xEB,
                                         0x00};  // 0x48FE05: jmp short 0x48FE07
       DWORD old;
-      ok = VirtualProtect((void*)kAddrLoose, 2, PAGE_EXECUTE_READWRITE, &old) !=
-           0;
+      ok = VirtualProtect(reinterpret_cast<void*>(kAddrLoose), 2,
+                          PAGE_EXECUTE_READWRITE, &old) != 0;
       if (ok) {
-        memcpy((void*)kAddrLoose, short_jmp, 2);
-        VirtualProtect((void*)kAddrLoose, 2, old, &old);
-        FlushInstructionCache(GetCurrentProcess(), (void*)kAddrLoose, 2);
+        memcpy(reinterpret_cast<void*>(kAddrLoose), short_jmp, 2);
+        VirtualProtect(reinterpret_cast<void*>(kAddrLoose), 2, old, &old);
+        FlushInstructionCache(GetCurrentProcess(),
+                              reinterpret_cast<void*>(kAddrLoose), 2);
       }
     }
   }
-  if (ok && g_scenes_ok) ok = WriteJump(kAddrScenes, 6, (DWORD)&Hook_Scenes);
+  if (ok && g_scenes_ok)
+    ok = WriteJump(kAddrScenes, 6, reinterpret_cast<DWORD>(&Hook_Scenes));
   for (int k = 0; ok && g_new_ok && k < 3; k++)
-    ok = WriteJump(kNewSites[k], 5, (DWORD)kNewStubs[k]);
-  if (ok && g_pres_ok) ok = WriteJump(kAddrPresent, 5, (DWORD)&Hook_Present);
+    ok = WriteJump(kNewSites[k], 5, reinterpret_cast<DWORD>(kNewStubs[k]));
+  if (ok && g_pres_ok)
+    ok = WriteJump(kAddrPresent, 5, reinterpret_cast<DWORD>(&Hook_Present));
   if (ok && g_col_ok)
-    ok = WriteJump(kAddrPairStart, 7, (DWORD)&Hook_PairStart) &&
-         WriteJump(kAddrGenPass, 7, (DWORD)&Hook_GenPass) &&
-         WriteCall(kSiteCollideCall, (DWORD)&Hook_Collide);
+    ok = WriteJump(kAddrPairStart, 7,
+                   reinterpret_cast<DWORD>(&Hook_PairStart)) &&
+         WriteJump(kAddrGenPass, 7, reinterpret_cast<DWORD>(&Hook_GenPass)) &&
+         WriteCall(kSiteCollideCall, reinterpret_cast<DWORD>(&Hook_Collide));
   if (ok && g_dx_n) ok = PatchD3DXSlots();
   if (ok && g_xin_ok) ok = XinPatch();
   ResumeAll();
