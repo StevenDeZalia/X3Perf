@@ -1,0 +1,4 @@
+# Google C++ style (see STYLE_GUIDE.md). Includes keep their order: windows.h must come first.
+BasedOnStyle: Google
+ColumnLimit: 80
+SortIncludes: Never
