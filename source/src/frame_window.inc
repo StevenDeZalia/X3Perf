@@ -227,6 +227,9 @@ static void FlushWindow(ULONGLONG now) {
   g_sp_ms_sum = 0;
   g_sp_unsafe1_win = 0;
   g_pend_pruned_win = g_pend_unsafe_win = g_pend_extra_win = 0;
+  DxProfTick(now, g_col_obj_samples
+                      ? static_cast<double>(g_col_obj_sum) / g_col_obj_samples
+                      : 0.0);  // v1.19.9
   g_col_calls_win = g_col_pairs_win = g_col_obj_samples = g_col_obj_sum =
       g_col_obj_max = 0;
   g_col_ms_sum = g_col_ms_max = 0;

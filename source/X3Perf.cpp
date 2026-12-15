@@ -35,6 +35,7 @@
 //   shots.inc ............ shot counter (list 0)
 //   collide_hook.inc ..... Hook_Collide (per-frame entry to the collision pass)
 //   d3dx_exports.inc ..... D3DX counters, collide log, export map, module list
+//   d3dx_profile.inc ..... D3DX effect / preshader profile (D3DXProfile=1, measurement only)
 //   frame_window.inc ..... Present timing, core classes, once-a-second log row (FlushWindow)
 //   ui.inc ............... window title, walk / maths mode switches
 //   controller.inc ....... controller check (Hook_XInputGetState)
@@ -43,7 +44,7 @@
 //   install.inc .......... InstallThread (settings, logs, checks, patching), DllMain
 // The files use the .inc extension (Google style for files meant for textual inclusion): they are
 // one compilation unit split for reading, so code order, linkage and the compiled code stay as in
-// the single-file builds. Separate compilation with headers is a later step.
+// the single-file builds. They stay one compilation unit by decision 0008 (performance).
 //
 // MORE
 //   ARCHITECTURE.md (components, addresses, safety checks), USAGE.md (settings, hotkeys, logs),
@@ -51,12 +52,13 @@
 //   (development standards). The long version history that used to open this file is in
 //   CHANGELOG.md and in the sealed 1.18.3 folder.
 //
-// Version 1.19.8: the shot counter (1.18.3) is off by default (ShotCount=0 in X3Perf.ini and as
-// the built-in default); it costs up to 0.08 ms per battle frame and its question is answered.
-// Built from 1.19.5 (1.19.6 and 1.19.7 were rejected; decision 0008). Style pass complete at
-// 1.19.5: comments, clang-format and Google names, typed constants, one file per component in
-// src\, C++ casts; one compilation unit by decision 0008. Inline assembly, signature tables, the
-// assembly macros and this header are excluded from formatting. Runtime text says 1.19.8.
+// Version 1.19.9 (measurement build): D3DX profile. With D3DXProfile=1 (this build's
+// X3Perf.ini; built-in default 0) the D3DX effect methods the game uses, the preshader
+// interpreter and CEffect::FindValueByName are counted and timed, with their callers, in
+// X3Perf-d3dx.log (d3dx_profile.inc). D3DXCount=1 adds the maths import counts to the collide
+// log. Built from 1.19.8 (shot counter off by default); 1.19.5 completed the style pass; one
+// compilation unit by decision 0008. Inline assembly, signature tables, the assembly macros and
+// this header are excluded from formatting. Runtime text says 1.19.9.
 // ===========================================================================================
 // clang-format on
 
@@ -101,6 +103,7 @@
 #include "src/shots.inc"
 #include "src/collide_hook.inc"
 #include "src/d3dx_exports.inc"
+#include "src/d3dx_profile.inc"
 #include "src/frame_window.inc"
 #include "src/ui.inc"
 #include "src/controller.inc"
