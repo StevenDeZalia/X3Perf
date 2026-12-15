@@ -1,18 +1,18 @@
-# X3Perf 1.19.11 - SHA-256 of the files in C:\X3Logs\X3Perf\1.19.11\ (written by build.bat Tue 12/15/2026 12:15:56.80)
-# Check with: ..\verify.bat 1.19.11
-ffc3107778ae9b4e1430039bde0fad6baaab35283d390730f2bab1d296ebf751  build.bat
-1153f4e699f4b7ccca2ae855c6c12e3e9c0c493f6544309bd2379cf12d9d965f  HOTKEYS.txt
-594e0094124d1e7b635a1a1ed7072aa621833c09b8411aafc692ccac42403556  README.md
+# X3Perf 1.19.12 - SHA-256 of the files in C:\X3Logs\X3Perf\1.19.12\ (written by build.bat Tue 12/15/2026 12:36:44.83)
+# Check with: ..\verify.bat 1.19.12
+13f9af9470f42a54bca2da34cc056c0e58f64011b38c210b5f226c5062a07bce  build.bat
+8f6588fc58ec7aa2fc9b675901066954b13e214ac80110aaa4c06c36daf78dee  HOTKEYS.txt
+e49033a21748a123cf1f73d51eeac491f76fca120e1d1d0963bc2bcbe5d358cc  README.md
 3c4e16fdd0091ad86071978ea481627036ef59a3845560bf00c509e82f49f122  Slerp.h
 14f40aeefac1e6a37fc6186c9ba9d9530cd836140dcac1b5d780a3d7801c8214  SlerpAVX.cpp
 0872a02d299eea7b37c9a91e2fc65528d5c9ea1f0efe959961939f36406694e3  SlerpFast.inl
 f206a8cf40f3bbd5121c4f864be6b916f3ac64c10b6988f2e7b2f860419ac4fd  SlerpPort.cpp
 c5ef0a71601c72d572ea1fa03c29610d0664bdbfb3f76c63d8d0a7613facb49f  SlerpSSE2.cpp
-88ecd7b94fc86cb8f678a20cf0a78c0f2bb825cb20acfc4cbea2142f09a95eea  X3Perf.cpp
-89cc5219f4ad37179194bb8db656c6b2d95a7eba4f13141c669be352f9c3cf90  X3Perf.dll
+2dad04d91845f6176007aa1e65799055b32a8581a055b1654339e76a61ba92a2  X3Perf.cpp
+02004e2d5842773af1ad89c890414a5ab4ec5b344d7e9e2181871a3214b71efa  X3Perf.dll
 3ce4eb73f136c8702d71907f46a5a0d202428975e83e79a3c6ef7ccb8506d720  X3Perf.ini
 e53cc53a01a44308d11e8953f69932fcbb41a9efb0b5ecd9049812d4d97ff527  X3PerfInject.cpp
-540a529e500cd7674cc9a2d68c4795b05e413fea77e58e2304951f2ddcc2d265  X3PerfInject.exe
+23ebd35938d0f3db1cf7831683598b81ada035e0e3d8bbe602d55ff5209c27b1  X3PerfInject.exe
 108f3a90d4dbbfb071e9ada1be5aabeb8b145458816c08474ed4cb34bb0bd4f1  src\cached_walk.inc
 0c30ce7c3945db15f535387d5b93d61338570732a595d8b565e48ad8a26f46d5  src\census.inc
 353e17697fb3480df0cbd0b2df2073737a0a604834aa4c82d8a7a404c7ccfe7d  src\change_hooks.inc
@@ -21,11 +21,11 @@ f0e14e7e6269ace4f9cacfc81522f0ecd871b3fab61296557a703339763326e2  src\collision.
 2df31f083aa85c5000d834ed72c82e7c5f28bdf178c0869e0ea87a5e5fe2c205  src\controller.inc
 3bb633ea7f394edc4334405b6c7079b75a7c16b85e448701bcd88f95255664eb  src\d3dx_cache.inc
 ff14aba3875263b9c5e3a4f59913aa8f34b5502e7011665046928d2c382f502d  src\d3dx_exports.inc
-82e373c28c6e0dff94fad2dc3941fa0c89e67074a559bf4f829cc47ecf445149  src\d3dx_profile.inc
-e7f61a1230364fd337e931707ea6791ef681bc86839c45eb4900dfad52243a2b  src\driver.inc
+0422fae7a9e226c1bfb3daa33aaaf81a771fbeb4c460fcbf687d5abd2ec3d0d4  src\d3dx_profile.inc
+9034cf4aacfe11745b3d7a8c0dd39bafd49b2535fbdbc529a251b832c5e8914a  src\driver.inc
 81a510adef612dd974923005b33d13ce10d8def8cd50ed25f6ba589d91c0f7c0  src\frame_timing.inc
 d7de971971eed5f94fd3864af2555ccd6035d5a66218a9753b8dfba7f5d37ef2  src\frame_window.inc
-0a57e39baa62b9e66fc66b5532af1d8f7e98333aeb34b04e942750c97453d3c2  src\install.inc
+8c84ce0a9f25a924add9934560c9c2568bda2f1048d943885b166afef80a1634  src\install.inc
 e50cfb71f8241235a3c9d6bef7b2ddee0be53f4c6502a8e6bf22dd478f61c05e  src\key_hints.inc
 e03128d08b24e23d29337f97123c3cbb68bd1de6612a9dcaaae1203859eec514  src\math_speech.inc
 f371f057d78bc9d1d13fe5598301aa7e0386b30b6564f9e57e1d272658b1dfe0  src\patching.inc
@@ -36,11 +36,11 @@ ec7b32fe1d49f881844c1558d4e6aa46d859e90166686945345b8f0744984673  src\ui.inc
 a1e9a71186e1a305fad47f2ae31667d8afdc142593d9fa3e5d77101fe2063534  src\walk.inc
 f6e7304c6f5e7c5dfa40e39edf94fd6e5cec7fc81041296ba2f27b33e8d2dcba  src\walk_extras.inc
 428ecd1d9fbeae3091e56906a3eada7b56b36f26b1795d078c661c6994ceaecd  src\writer_trace.inc
-# Sealed 2026-12-15 after testing: D3DX lookup cache tables 8,192 slots / 32 probes. Session 12:17, 6.5 min, calm + one battle (peak 1,448 objects): all safety counters 0; D3DX cache at 361.9 s: on, lookups 22116477, hits 22115108, misses 1369, uncached 0, checks 345548, mismatches 0, effects released 0, table full 0, entries 1010 names + 359 used of 8192 each. Battle per call: GetParameterByName 0.128 -> 0.044 us, IsParameterUsed 0.036 -> 0.024, GetTechniqueByName 0.046 -> 0.060 (no gain); net ~0.07-0.08 ms per battle frame. Final logs:
-4c2823b861ed92745232b64cb090fdc8e18a4d2a9e6cee633d31f83be0dde1ea  X3Perf.log
-bb507807043a4df713ffe906e2de76447549b8e0d5bb4a990b2b6d89fa5777a7  X3Perf-d3dx.log
-0c1f57cc3bf07aa029ff6df2ee9d452b9ed053ab3734f3ebc46865e1b518bd48  X3Perf-cache.log
-42143b8a1912c529f3bf3406fa9da802bd8120762bead68d117786015f594926  X3Perf-collide.log
-0c6d2b4bc609c9e1b58431a07dea2844920dd37696db3603a40b977464f9b9d3  X3Perf-compare.log
+# Sealed 2026-12-15 after testing: preshader measurement (EvaluatePreShader wrapped, state-manager class logged). Session 13:20, 9.6 min, calm + one battle (peak 1,217 objects): all safety counters 0 (384 safety checks); D3DX cache at 543.5 s: lookups 26138895, checks 408395, mismatches 0, table full 0. State manager: method table 00562084 (the game's filtering manager). EvaluatePreShader runs with no input newer than the pass's last stamp: calm 26.2% of 103 per frame (0.051 ms); battle 700+ objects 49.8% of 614 per frame (0.402 ms); 1,000+ objects 55.7% of 750 (0.482 ms). Runs with no inputs: 0. Interpreter runs ~2x EvaluatePreShader calls; the rest come from EvaluateAssignment (Ghidra). Meets the ROADMAP R-1 step 2 confirm condition (>=25%, >=0.1 ms). Final logs:
+99e9ac4b28997e5c7cf0c49e517a898f74cbe1ce7fec765d97b2f6ecc9fdbd73  X3Perf.log
+e733d44902a35d213dcba21d52c54bb6d38765c490892a76f368c63f979e074b  X3Perf-d3dx.log
+a747c21a1d72b57da4e03029b7544be8dff7097a7492f9ee690a5140c144008c  X3Perf-cache.log
+f22b3d6b433c5f6f5e0e5973a14598c8d84f6a2d29b41b3e4a2d50c5146fc7a0  X3Perf-collide.log
+18acd4c7e50c7b14be8d0cf3e14faef8a0df5ff81e539d590293e429d51cb780  X3Perf-compare.log
 daebcd2c989ab2ae06fd1271fdbe05a8dbbcc7014c39a20ac6f630c63254f355  X3Perf-exports.log
-57ecce69be020ba1cc3658ce5a821609f25ce4016dd6bd8b907cb9d959ce7548  X3Perf-input.log
+f587ff06c716f1e8f90bc7a3862707b1271c7d17db9081a0c0360206d1dd102b  X3Perf-input.log

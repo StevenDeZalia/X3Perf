@@ -13,6 +13,9 @@
 //   Times are inclusive: ApplyParameterBlock, for example, includes preshader
 //   runs and the game's own state-manager callbacks. Setters also count
 //   repeated values (DxCheckSame).
+// - v1.19.12: CEffect::EvaluatePreShader (__thiscall, 2 arguments) is also
+//   hot-patched: runs, time, and runs where none of the preshader's inputs
+//   changed since the pass last ran (DxEvalPre).
 // - FXLExecutePreSortVM (preshader interpreter, __stdcall, 14 arguments) and
 //   CEffect::FindValueByName (__thiscall, 3 arguments): their first five bytes
 //   (mov edi,edi / push ebp / mov ebp,esp) become a jump to a wrapper, which
@@ -27,6 +30,8 @@ constexpr DWORD kDxImageSize = 0x003B7000;
 constexpr DWORD kDxRvaVtable = 0x00012278;  // CEffect method table
 constexpr DWORD kDxRvaPreVm = 0x0022C6CC;   // D3DXShader::FXLExecutePreSortVM
 constexpr DWORD kDxRvaFindByName = 0x00241E61;  // CEffect::FindValueByName
+constexpr DWORD kDxRvaEvalPre =
+    0x0024B67C;  // CEffect::EvaluatePreShader (v1.19.12)
 constexpr DWORD kGameCodeStart = 0x00401000;
 constexpr DWORD kGameCodeEnd = 0x0073A000;
 
@@ -56,7 +61,9 @@ static const BYTE kSigHotPatch[5] = {0x8B, 0xFF, 0x55, 0x8B, 0xEC};
 constexpr int kDxNumMethods = sizeof(kDxMethods) / sizeof(kDxMethods[0]);
 constexpr int kDxPreVm = kDxNumMethods;  // statistics slot
 constexpr int kDxFindByName = kDxNumMethods + 1;
-constexpr int kDxNumStats = kDxNumMethods + 2;
+constexpr int kDxEvalPre = kDxNumMethods + 2;       // v1.19.12
+constexpr int kDxEvalPreConst = kDxNumMethods + 3;  // v1.19.12 (count only)
+constexpr int kDxNumStats = kDxNumMethods + 4;
 
 struct DxStat {
   unsigned __int64 cycles;
@@ -264,6 +271,65 @@ static DWORD __fastcall DxFindByName(DWORD self, DWORD unused, DWORD name,
   return r;
 }
 
+// v1.19.12: EvaluatePreShader (__thiscall, 2 arguments: SBlock*, SAssignment*)
+// runs a shader's preshader. BeginPass marks the pass's shaders as changed on
+// every draw, so it runs every time, but it only unpacks inputs whose change
+// stamp is newer than the pass's last run (this+0x38). This counts runs where
+// no input changed (statistic "same"): with unchanged inputs the interpreter
+// recomputes the values it already produced, so these runs are the upper bound
+// of what skipping could save. Runs of preshaders without inputs are counted
+// separately (EvalPreNoInputs). Offsets from the decompiled EvaluatePreShader
+// (Ghidra, d3dx9_37.pdb): assignment+0x38 constant table (0 = no inputs),
+// +0x4A input count (16-bit), +0x30 input array (0x18 bytes each, +4 handle);
+// handle+8 points to the parameter's change stamp.
+static DWORD g_dxp_eval_faults;  // reads that raised an exception
+static int DxPreInputsChanged(DWORD self, DWORD assignment) {
+  __try {
+    if (*reinterpret_cast<const DWORD*>(assignment + 0x38) == 0) return -1;
+    WORD n = *reinterpret_cast<const WORD*>(assignment + 0x4A);
+    DWORD inputs = *reinterpret_cast<const DWORD*>(assignment + 0x30);
+    DWORD last = *reinterpret_cast<const DWORD*>(self + 0x38);
+    int changed = 0;
+    for (WORD i = 0; i < n; i++) {
+      DWORD handle = *reinterpret_cast<const DWORD*>(inputs + i * 0x18 + 4);
+      DWORD stamp = **reinterpret_cast<DWORD* const*>(handle + 8);
+      if (last < stamp) changed++;
+    }
+    return changed;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return -2;
+  }
+}
+
+typedef DWORD(__fastcall* DxEvalFn)(DWORD, DWORD, DWORD, DWORD);
+static DWORD __fastcall DxEvalPre(DWORD self, DWORD unused, DWORD block,
+                                  DWORD assignment) {
+  int changed = DxPreInputsChanged(self, assignment);
+  unsigned __int64 t0 = __rdtsc();
+  DWORD r = reinterpret_cast<DxEvalFn>(g_dxp_orig[kDxEvalPre])(
+      self, unused, block, assignment);
+  if (changed == 0) g_dxp_win[kDxEvalPre].same++;
+  if (changed == -1) g_dxp_win[kDxEvalPreConst].calls++;
+  if (changed == -2) g_dxp_eval_faults++;
+  DxAccount(kDxEvalPre, t0, 0);
+  return r;
+}
+
+// v1.19.12: which state manager the game gave its effects (logged once).
+static void DxLogStateManager(void) {
+  __try {
+    DWORD g = *reinterpret_cast<const DWORD*>(0x00604C34);
+    DWORD obj = g ? *reinterpret_cast<const DWORD*>(g + 0x1C) : 0;
+    DWORD vt = obj ? *reinterpret_cast<const DWORD*>(obj) : 0;
+    Log(g_log,
+        "# D3DX state manager: object %08lX, method table %08lX (00562084 = "
+        "the game's filtering manager, 00562014 = pass-through)\n",
+        obj, vt);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    Log(g_log, "# D3DX state manager: read failed\n");
+  }
+}
+
 static bool BytesMatch(DWORD addr, const BYTE* sig, size_t n);
 static DWORD MakeTrampoline(DWORD addr, int steal);
 static bool WriteJump(DWORD addr, int steal, DWORD target);
@@ -295,20 +361,25 @@ static bool DxProfPrepare(void) {
     g_dxp_orig[k] = vt[kDxMethods[k].index];
   }
   if (!BytesMatch(g_dxp_base + kDxRvaPreVm, kSigHotPatch, 5) ||
-      !BytesMatch(g_dxp_base + kDxRvaFindByName, kSigHotPatch, 5)) {
+      !BytesMatch(g_dxp_base + kDxRvaFindByName, kSigHotPatch, 5) ||
+      !BytesMatch(g_dxp_base + kDxRvaEvalPre, kSigHotPatch, 5)) {
     Log(g_log, "# D3DX profile: entry bytes differ - off\n");
     return false;
   }
   g_dxp_orig[kDxPreVm] = MakeTrampoline(g_dxp_base + kDxRvaPreVm, 5);
   g_dxp_orig[kDxFindByName] = MakeTrampoline(g_dxp_base + kDxRvaFindByName, 5);
-  if (!g_dxp_orig[kDxPreVm] || !g_dxp_orig[kDxFindByName]) {
+  g_dxp_orig[kDxEvalPre] = MakeTrampoline(g_dxp_base + kDxRvaEvalPre, 5);
+  if (!g_dxp_orig[kDxPreVm] || !g_dxp_orig[kDxFindByName] ||
+      !g_dxp_orig[kDxEvalPre]) {
     Log(g_log, "# D3DX profile: no memory for trampolines - off\n");
     return false;
   }
+  DxLogStateManager();
   return true;
 }
 
-// Writes the method-table entries and the two entry jumps (threads suspended).
+// Writes the method-table entries and the three entry jumps (threads
+// suspended).
 static bool DxProfPatch(void) {
   DWORD* vt = reinterpret_cast<DWORD*>(g_dxp_base + kDxRvaVtable);
   DWORD old;
@@ -319,12 +390,17 @@ static bool DxProfPatch(void) {
   return WriteJump(g_dxp_base + kDxRvaPreVm, 5,
                    reinterpret_cast<DWORD>(&DxPreVm)) &&
          WriteJump(g_dxp_base + kDxRvaFindByName, 5,
-                   reinterpret_cast<DWORD>(&DxFindByName));
+                   reinterpret_cast<DWORD>(&DxFindByName)) &&
+         WriteJump(g_dxp_base + kDxRvaEvalPre, 5,
+                   reinterpret_cast<DWORD>(&DxEvalPre));
 }
 
 static const char* DxStatName(int k) {
   if (k < kDxNumMethods) return kDxMethods[k].name;
-  return k == kDxPreVm ? "PreshaderVM" : "FindValueByName";
+  if (k == kDxPreVm) return "PreshaderVM";
+  if (k == kDxFindByName) return "FindValueByName";
+  if (k == kDxEvalPre) return "EvaluatePreShader";
+  return "EvalPreNoInputs";
 }
 
 // Column header of X3Perf-d3dx.log.

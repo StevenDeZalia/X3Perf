@@ -53,12 +53,12 @@
 //   (development standards). The long version history that used to open this file is in
 //   CHANGELOG.md and in the sealed 1.18.3 folder.
 //
-// Version 1.19.11: the D3DX lookup cache (1.19.10, d3dx_cache.inc) gets tables 8 times larger
-// (8,192 slots, up to 32 probes): in 1.19.10's battle the game's ~1,300 effect / name entries
-// overflowed 1,024 slots and 1.7 million lookups went uncached. The log line also reports how
-// full the tables are. Built from 1.19.10 (D3DX profile still on in this ini). One compilation
-// unit by decision 0008. Inline assembly, signature tables, the assembly macros and this header
-// are excluded from formatting. Runtime text says 1.19.11.
+// Version 1.19.12 (measurement): the D3DX profile also hooks CEffect::EvaluatePreShader and counts
+// preshader runs whose inputs did not change since the pass last ran (BeginPass forces a run on
+// every draw), and logs which state manager the game gave its effects. Built from 1.19.11 (lookup
+// cache, profile on in this ini). One compilation unit by decision 0008. Inline assembly,
+// signature tables, the assembly macros and this header are excluded from formatting. Runtime
+// text says 1.19.12.
 // ===========================================================================================
 // clang-format on
 

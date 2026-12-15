@@ -1,4 +1,4 @@
-X3Perf 1.19.11 - KEYBOARD SHORTCUTS
+X3Perf 1.19.12 - KEYBOARD SHORTCUTS
 ==================================
 All shortcuts are Ctrl + Shift + a key (a function key, or Insert), pressed while the game is in front.
 Each press is announced by voice and written to X3Perf.log ("# <time> s: ...").
@@ -35,8 +35,8 @@ Ctrl+Shift+F8      Math compare (check mode)       Off         Off <-> On       
 Automatic switching (no key): ColABSeconds in X3Perf.ini (0 here = off). When set, Collision
 switches On <-> Off by itself every that many seconds (used for unattended A/B runs).
 
-1.19.11 = 1.19.10 with larger D3DX lookup cache tables (D3DXCache=1 in X3Perf.ini): same
-shortcuts as 1.18.3 and the 1.19 builds. It announces itself as "1 point 19 point 11".
+1.19.12 = 1.19.11 plus a preshader measurement in the D3DX profile: same shortcuts as 1.18.3
+and the 1.19 builds. It announces itself as "1 point 19 point 12".
 The D3DX profile and cache have no shortcut: set them in X3Perf.ini (restart the game).
 
 The shot counter (1.18.3) has no shortcut: since 1.19.8 it is off (ShotCount=0 in X3Perf.ini);
