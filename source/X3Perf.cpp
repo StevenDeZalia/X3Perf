@@ -53,13 +53,12 @@
 //   (development standards). The long version history that used to open this file is in
 //   CHANGELOG.md and in the sealed 1.18.3 folder.
 //
-// Version 1.19.10: D3DX lookup cache (d3dx_cache.inc, D3DXCache=1 in this build's X3Perf.ini;
-// built-in default 0). The game looks up "g_TexMatrix", whether it is used, and its technique by
-// name on every draw (848 draws per battle frame, 1.19.9); the answers never change for an
-// effect, so they are remembered, with every 64th answer checked against D3DX. Built from
-// 1.19.9 (D3DX profile, still on in this ini to measure the change). One compilation unit by
-// decision 0008. Inline assembly, signature tables, the assembly macros and this header are
-// excluded from formatting. Runtime text says 1.19.10.
+// Version 1.19.11: the D3DX lookup cache (1.19.10, d3dx_cache.inc) gets tables 8 times larger
+// (8,192 slots, up to 32 probes): in 1.19.10's battle the game's ~1,300 effect / name entries
+// overflowed 1,024 slots and 1.7 million lookups went uncached. The log line also reports how
+// full the tables are. Built from 1.19.10 (D3DX profile still on in this ini). One compilation
+// unit by decision 0008. Inline assembly, signature tables, the assembly macros and this header
+// are excluded from formatting. Runtime text says 1.19.11.
 // ===========================================================================================
 // clang-format on
 

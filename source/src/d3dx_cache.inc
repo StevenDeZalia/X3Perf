@@ -13,7 +13,7 @@
 // by a technique, are fixed when the effect is compiled, so the answers do not
 // change for the effect's lifetime.
 //
-// HOOK CONTRACT (v1.19.10)
+// HOOK CONTRACT (v1.19.10; tables enlarged in v1.19.11)
 // - Method-table entries 2 (Release), 9 (GetParameterByName),
 //   13 (GetTechniqueByName) and 62 (IsParameterUsed) of d3dx9_37.dll's CEffect
 //   point at wrappers with the same __stdcall signature (or, with
@@ -38,7 +38,11 @@ constexpr int kDxIdxGetParam = 9;
 constexpr int kDxIdxGetTech = 13;
 constexpr int kDxIdxIsUsed = 62;
 constexpr int kDxcNameChars = 48;
-constexpr int kDxcSlots = 1024;  // power of two
+// v1.19.11: 8,192 slots, up to 32 probes (1.19.10 had 1,024 and 8: the
+// game uses one effect per material, ~1,300 entries by a battle, so lookups
+// found no free slot: "table full" 1.7 million in a 5-minute test).
+constexpr int kDxcSlots = 8192;  // power of two
+constexpr int kDxcProbes = 32;
 
 struct DxcName {
   DWORD effect;  // 0 = empty
@@ -66,6 +70,7 @@ static DWORD g_dxc_orig_release, g_dxc_orig_get_param, g_dxc_orig_get_tech,
 // Session totals (written every 60 s).
 static DWORD g_dxc_lookups, g_dxc_hits, g_dxc_misses, g_dxc_uncached,
     g_dxc_checks, g_dxc_mismatches, g_dxc_purged, g_dxc_full, g_dxc_seq;
+static DWORD g_dxc_name_entries, g_dxc_used_entries;  // v1.19.11: table fill
 static ULONGLONG g_dxc_last_log;
 
 typedef DWORD(__stdcall* DxcFn1)(DWORD);
@@ -111,7 +116,7 @@ static DWORD DxcNameLookup(DWORD kind, DWORD self, DWORD parent,
   g_dxc_lookups++;
   DWORD h = (hash ^ (self * 2654435761u) ^ (parent * 40503u) ^ kind) &
             (kDxcSlots - 1);
-  for (int probe = 0; probe < 8; probe++) {
+  for (int probe = 0; probe < kDxcProbes; probe++) {
     DxcName& e = g_dxc_names[(h + probe) & (kDxcSlots - 1)];
     if (e.effect == 0) {
       DWORD r = ask(self, parent, reinterpret_cast<DWORD>(name));
@@ -122,6 +127,7 @@ static DWORD DxcNameLookup(DWORD kind, DWORD self, DWORD parent,
       e.result = r;
       memcpy(e.name, name, len + 1);
       g_dxc_misses++;
+      g_dxc_name_entries++;
       return r;
     }
     if (e.effect == self && e.kind == kind && e.parent == parent &&
@@ -168,7 +174,7 @@ static DWORD __stdcall DxcIsUsed(DWORD self, DWORD param, DWORD tech) {
   g_dxc_lookups++;
   DWORD h = ((self * 2654435761u) ^ (param * 40503u) ^ (tech * 69069u)) &
             (kDxcSlots - 1);
-  for (int probe = 0; probe < 8; probe++) {
+  for (int probe = 0; probe < kDxcProbes; probe++) {
     DxcUsed& e = g_dxc_used[(h + probe) & (kDxcSlots - 1)];
     if (e.effect == 0) {
       DWORD r = ask(self, param, tech);
@@ -177,6 +183,7 @@ static DWORD __stdcall DxcIsUsed(DWORD self, DWORD param, DWORD tech) {
       e.tech = tech;
       e.result = r;
       g_dxc_misses++;
+      g_dxc_used_entries++;
       return r;
     }
     if (e.effect == self && e.param == param && e.tech == tech) {
@@ -205,16 +212,18 @@ static void DxcPurge(DWORD self) {
   memcpy(used, g_dxc_used, sizeof(used));
   memset(g_dxc_names, 0, sizeof(g_dxc_names));
   memset(g_dxc_used, 0, sizeof(g_dxc_used));
+  g_dxc_name_entries = g_dxc_used_entries = 0;
   for (int i = 0; i < kDxcSlots; i++) {
     const DxcName& e = names[i];
     if (e.effect && e.effect != self) {
       DWORD h =
           (e.hash ^ (e.effect * 2654435761u) ^ (e.parent * 40503u) ^ e.kind) &
           (kDxcSlots - 1);
-      for (int probe = 0; probe < 8; probe++) {
+      for (int probe = 0; probe < kDxcProbes; probe++) {
         DxcName& d = g_dxc_names[(h + probe) & (kDxcSlots - 1)];
         if (d.effect == 0) {
           d = e;
+          g_dxc_name_entries++;
           break;
         }
       }
@@ -224,10 +233,11 @@ static void DxcPurge(DWORD self) {
       DWORD h =
           ((u.effect * 2654435761u) ^ (u.param * 40503u) ^ (u.tech * 69069u)) &
           (kDxcSlots - 1);
-      for (int probe = 0; probe < 8; probe++) {
+      for (int probe = 0; probe < kDxcProbes; probe++) {
         DxcUsed& d = g_dxc_used[(h + probe) & (kDxcSlots - 1)];
         if (d.effect == 0) {
           d = u;
+          g_dxc_used_entries++;
           break;
         }
       }
@@ -306,8 +316,9 @@ static void DxCacheTick(ULONGLONG now) {
   Log(g_log,
       "# D3DX cache at %.1f s: %s, lookups %lu, hits %lu, misses %lu, "
       "uncached %lu, checks %lu, mismatches %lu, effects released %lu, "
-      "table full %lu\n",
+      "table full %lu, entries %lu names + %lu used of %d each\n",
       (now - g_start_tick) / 1000.0, g_dxc_off ? "OFF (mismatch)" : "on",
       g_dxc_lookups, g_dxc_hits, g_dxc_misses, g_dxc_uncached, g_dxc_checks,
-      g_dxc_mismatches, g_dxc_purged, g_dxc_full);
+      g_dxc_mismatches, g_dxc_purged, g_dxc_full, g_dxc_name_entries,
+      g_dxc_used_entries, kDxcSlots);
 }
