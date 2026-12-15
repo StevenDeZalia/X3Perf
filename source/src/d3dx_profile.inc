@@ -16,6 +16,9 @@
 // - v1.19.12: CEffect::EvaluatePreShader (__thiscall, 2 arguments) is also
 //   hot-patched: runs, time, and runs where none of the preshader's inputs
 //   changed since the pass last ran (DxEvalPre).
+// - v1.19.13: preshader shadow (D3DXPreShadow=1): for those runs, copies the
+//   preshader's output constants before the run and compares them after it
+//   (DxShadowCollect, DxShadowCompare). The game's results are not changed.
 // - FXLExecutePreSortVM (preshader interpreter, __stdcall, 14 arguments) and
 //   CEffect::FindValueByName (__thiscall, 3 arguments): their first five bytes
 //   (mov edi,edi / push ebp / mov ebp,esp) become a jump to a wrapper, which
@@ -63,7 +66,9 @@ constexpr int kDxPreVm = kDxNumMethods;  // statistics slot
 constexpr int kDxFindByName = kDxNumMethods + 1;
 constexpr int kDxEvalPre = kDxNumMethods + 2;       // v1.19.12
 constexpr int kDxEvalPreConst = kDxNumMethods + 3;  // v1.19.12 (count only)
-constexpr int kDxNumStats = kDxNumMethods + 4;
+constexpr int kDxPreShadow = kDxNumMethods + 4;     // v1.19.13
+constexpr int kDxPreControl = kDxNumMethods + 5;    // v1.19.13
+constexpr int kDxNumStats = kDxNumMethods + 6;
 
 struct DxStat {
   unsigned __int64 cycles;
@@ -301,10 +306,150 @@ static int DxPreInputsChanged(DWORD self, DWORD assignment) {
   }
 }
 
+// v1.19.13: preshader shadow. A skip is only safe if a run with unchanged
+// inputs writes exactly the output constants that are already there. Where the
+// outputs are, from the decompiled EvaluatePreShader: assignment+0x34 is a
+// buffer object whose fourth method (GetBufferPointer) returns the preshader's
+// description ("desc"). The outputs live in the block's memory (*block), in
+// three kinds, each a list of (first register, register count) pairs that
+// starts with its number of pairs:
+// - floats, if desc+0x4C is not 0: at *block + desc[0x28], list at
+//   desc + desc[0x5C], 16 bytes per register;
+// - integers, if desc+0x54 is not 0: at *block + desc[0x30], list at
+//   desc + desc[0x64], 16 bytes per register;
+// - bools, if desc+0x50 is not 0: at *block + desc[0x2C], list at
+//   desc + desc[0x60], 4 bytes per register.
+// For a run with no changed input, the regions are copied before the run and
+// compared after it (statistic PreShadow: calls = runs checked, same = outputs
+// identical). Every 16th run with changed inputs is checked the same way
+// (PreControl), to show that the comparison does see changes.
+struct DxShadowRegion {
+  DWORD addr;
+  DWORD bytes;
+  DWORD first_reg;
+  int kind;  // 0 float, 1 integer, 2 bool
+};
+constexpr int kDxShadowMaxRegions = 64;
+constexpr DWORD kDxShadowMaxBytes = 16384;
+static DxShadowRegion g_dxs_reg[kDxShadowMaxRegions];
+static int g_dxs_nreg;
+static BYTE g_dxs_copy[kDxShadowMaxBytes];
+static int g_d3dx_preshadow;  // setting D3DXPreShadow
+// Session totals (X3Perf.log every 60 s).
+static DWORD g_dxs_checked, g_dxs_identical, g_dxs_diff;
+static DWORD g_dxs_ctl_checked, g_dxs_ctl_diff;
+static DWORD g_dxs_too_big, g_dxs_faults, g_dxs_bytes_max;
+static DWORD g_dxs_ctl_seen;
+static ULONGLONG g_dxs_last_log;
+constexpr DWORD kDxShadowDetails = 16;  // first differences logged in full
+
+// Finds the output regions of this run and copies them. Returns false (and
+// counts why) if they cannot be read or are too large.
+static bool DxShadowCollect(DWORD block, DWORD assignment) {
+  static const DWORD kCountOff[3] = {0x4C, 0x54, 0x50};
+  static const DWORD kDestOff[3] = {0x28, 0x30, 0x2C};
+  static const DWORD kListOff[3] = {0x5C, 0x64, 0x60};
+  static const DWORD kUnit[3] = {16, 16, 4};
+  __try {
+    DWORD buf = *reinterpret_cast<const DWORD*>(assignment + 0x34);
+    DWORD get_ptr = *reinterpret_cast<const DWORD*>(
+        *reinterpret_cast<const DWORD*>(buf) + 0xC);
+    // Only call into d3dx9_37.dll itself (its buffer class).
+    if (get_ptr < g_dxp_base || get_ptr >= g_dxp_base + kDxImageSize) {
+      g_dxs_faults++;
+      return false;
+    }
+    typedef DWORD(__stdcall * DxGetPtrFn)(DWORD);
+    DWORD desc = reinterpret_cast<DxGetPtrFn>(get_ptr)(buf);
+    DWORD base = *reinterpret_cast<const DWORD*>(block);
+    g_dxs_nreg = 0;
+    DWORD total = 0;
+    for (int kind = 0; kind < 3; kind++) {
+      if (*reinterpret_cast<const DWORD*>(desc + kCountOff[kind]) == 0)
+        continue;
+      DWORD dest =
+          base + *reinterpret_cast<const DWORD*>(desc + kDestOff[kind]);
+      const DWORD* list = reinterpret_cast<const DWORD*>(
+          desc + *reinterpret_cast<const DWORD*>(desc + kListOff[kind]));
+      DWORD pairs = list[0];
+      for (DWORD i = 0; i < pairs; i++) {
+        DWORD first = list[1 + i * 2];
+        DWORD count = list[2 + i * 2];
+        DWORD bytes = count * kUnit[kind];
+        if (g_dxs_nreg == kDxShadowMaxRegions ||
+            bytes > kDxShadowMaxBytes - total) {
+          g_dxs_too_big++;
+          return false;
+        }
+        DxShadowRegion& r = g_dxs_reg[g_dxs_nreg++];
+        r.addr = dest + first * kUnit[kind];
+        r.bytes = bytes;
+        r.first_reg = first;
+        r.kind = kind;
+        memcpy(g_dxs_copy + total, reinterpret_cast<const void*>(r.addr),
+               bytes);
+        total += bytes;
+      }
+    }
+    if (total > g_dxs_bytes_max) g_dxs_bytes_max = total;
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    g_dxs_faults++;
+    return false;
+  }
+}
+
+// Compares the regions with the copy after the run. Returns true if every byte
+// is unchanged. If 'report' is set, the first differing register is logged
+// (up to kDxShadowDetails times per session).
+static bool DxShadowCompare(DWORD block, DWORD assignment, bool report) {
+  static const char* const kKind[3] = {"float", "integer", "bool"};
+  __try {
+    DWORD off = 0;
+    for (int i = 0; i < g_dxs_nreg; i++) {
+      const DxShadowRegion& r = g_dxs_reg[i];
+      const BYTE* now = reinterpret_cast<const BYTE*>(r.addr);
+      if (memcmp(now, g_dxs_copy + off, r.bytes) != 0) {
+        if (report && g_dxs_diff < kDxShadowDetails) {
+          DWORD b = 0;
+          while (b < r.bytes && now[b] == g_dxs_copy[off + b]) b++;
+          DWORD unit = r.kind == 2 ? 4 : 16;
+          DWORD w = b & ~3u;
+          Log(g_log,
+              "# D3DX preshader shadow DIFFERENCE %lu (inputs unchanged): "
+              "assignment %08lX, block %08lX, %s register %lu, before "
+              "%08lX, after %08lX\n",
+              g_dxs_diff + 1, assignment, block, kKind[r.kind],
+              r.first_reg + b / unit,
+              *reinterpret_cast<const DWORD*>(g_dxs_copy + off + w),
+              *reinterpret_cast<const DWORD*>(now + w));
+        }
+        return false;
+      }
+      off += r.bytes;
+    }
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    g_dxs_faults++;
+    return true;  // not counted as a difference; counted as a fault
+  }
+}
+
 typedef DWORD(__fastcall* DxEvalFn)(DWORD, DWORD, DWORD, DWORD);
 static DWORD __fastcall DxEvalPre(DWORD self, DWORD unused, DWORD block,
                                   DWORD assignment) {
   int changed = DxPreInputsChanged(self, assignment);
+  // v1.19.13: copy the outputs first if this run is checked.
+  bool shadow = false, control = false;
+  unsigned __int64 ts = 0;
+  if (g_d3dx_preshadow) {
+    ts = __rdtsc();
+    if (changed == 0)
+      shadow = DxShadowCollect(block, assignment);
+    else if (changed > 0 && (++g_dxs_ctl_seen & 15) == 0)
+      control = DxShadowCollect(block, assignment);
+    ts = __rdtsc() - ts;
+  }
   unsigned __int64 t0 = __rdtsc();
   DWORD r = reinterpret_cast<DxEvalFn>(g_dxp_orig[kDxEvalPre])(
       self, unused, block, assignment);
@@ -312,7 +457,43 @@ static DWORD __fastcall DxEvalPre(DWORD self, DWORD unused, DWORD block,
   if (changed == -1) g_dxp_win[kDxEvalPreConst].calls++;
   if (changed == -2) g_dxp_eval_faults++;
   DxAccount(kDxEvalPre, t0, 0);
+  if (shadow || control) {
+    unsigned __int64 t1 = __rdtsc();
+    if (shadow) {
+      g_dxs_checked++;
+      if (DxShadowCompare(block, assignment, true)) {
+        g_dxs_identical++;
+        g_dxp_win[kDxPreShadow].same++;
+      } else {
+        g_dxs_diff++;
+      }
+    } else {
+      g_dxs_ctl_checked++;
+      if (DxShadowCompare(block, assignment, false))
+        g_dxp_win[kDxPreControl].same++;
+      else
+        g_dxs_ctl_diff++;
+    }
+    // Statistic time = the shadow's own cost (copy + compare).
+    DxStat& st = g_dxp_win[shadow ? kDxPreShadow : kDxPreControl];
+    st.calls++;
+    st.cycles += ts + (__rdtsc() - t1);
+  }
   return r;
+}
+
+// v1.19.13: every 60 s on the game thread (from FlushWindow): session totals
+// of the preshader shadow.
+static void DxShadowTick(ULONGLONG now) {
+  if (!g_dxp_ok || !g_d3dx_preshadow || now - g_dxs_last_log < 60000) return;
+  g_dxs_last_log = now;
+  Log(g_log,
+      "# D3DX preshader shadow at %.1f s: unchanged-input runs checked %lu, "
+      "identical %lu, DIFFERENT %lu; changed-input runs checked %lu, "
+      "different %lu; too big %lu, faults %lu, largest output %lu bytes\n",
+      (now - g_start_tick) / 1000.0, g_dxs_checked, g_dxs_identical, g_dxs_diff,
+      g_dxs_ctl_checked, g_dxs_ctl_diff, g_dxs_too_big, g_dxs_faults,
+      g_dxs_bytes_max);
 }
 
 // v1.19.12: which state manager the game gave its effects (logged once).
@@ -400,6 +581,8 @@ static const char* DxStatName(int k) {
   if (k == kDxPreVm) return "PreshaderVM";
   if (k == kDxFindByName) return "FindValueByName";
   if (k == kDxEvalPre) return "EvaluatePreShader";
+  if (k == kDxPreShadow) return "PreShadow";
+  if (k == kDxPreControl) return "PreControl";
   return "EvalPreNoInputs";
 }
 

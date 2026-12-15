@@ -35,7 +35,7 @@
 //   shots.inc ............ shot counter (list 0)
 //   collide_hook.inc ..... Hook_Collide (per-frame entry to the collision pass)
 //   d3dx_exports.inc ..... D3DX counters, collide log, export map, module list
-//   d3dx_profile.inc ..... D3DX effect / preshader profile (D3DXProfile=1, measurement only)
+//   d3dx_profile.inc ..... D3DX effect / preshader profile and preshader shadow (measurement only)
 //   d3dx_cache.inc ....... D3DX lookup cache (D3DXCache): per-draw name / used lookups
 //   frame_window.inc ..... Present timing, core classes, once-a-second log row (FlushWindow)
 //   ui.inc ............... window title, walk / maths mode switches
@@ -53,12 +53,11 @@
 //   (development standards). The long version history that used to open this file is in
 //   CHANGELOG.md and in the sealed 1.18.3 folder.
 //
-// Version 1.19.12 (measurement): the D3DX profile also hooks CEffect::EvaluatePreShader and counts
-// preshader runs whose inputs did not change since the pass last ran (BeginPass forces a run on
-// every draw), and logs which state manager the game gave its effects. Built from 1.19.11 (lookup
-// cache, profile on in this ini). One compilation unit by decision 0008. Inline assembly,
-// signature tables, the assembly macros and this header are excluded from formatting. Runtime
-// text says 1.19.12.
+// Version 1.19.13 (measurement): preshader shadow (D3DXPreShadow=1). For each preshader run whose
+// inputs did not change, the output constants are copied before the run and compared after it,
+// to prove a skip would leave the same values. Built from 1.19.12 (profile and lookup cache on in
+// this ini). One compilation unit by decision 0008. Inline assembly, signature tables, the
+// assembly macros and this header are excluded from formatting. Runtime text says 1.19.13.
 // ===========================================================================================
 // clang-format on
 
