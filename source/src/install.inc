@@ -81,7 +81,12 @@ static DWORD WINAPI InstallThread(LPVOID) {
   g_d3dx_cache = GetPrivateProfileIntA("X3Perf", "D3DXCache", 0,
                                        ini);  // v1.19.10
   g_d3dx_preshadow = GetPrivateProfileIntA("X3Perf", "D3DXPreShadow", 0,
-                                           ini);  // v1.19.13 (needs profile)
+                                           ini);  // v1.19.13
+  g_d3dx_preskip = GetPrivateProfileIntA("X3Perf", "D3DXPreSkip", 0,
+                                         ini);  // v1.19.14
+  if (g_d3dx_preskip < 0 || g_d3dx_preskip > 2) g_d3dx_preskip = 0;
+  g_d3dx_preskip_ab = GetPrivateProfileIntA("X3Perf", "D3DXPreSkipAB", 0,
+                                            ini);  // v1.19.14
   if (g_d3dx_cache < 0 || g_d3dx_cache > 2) g_d3dx_cache = 0;
   g_col_shadow_every =
       GetPrivateProfileIntA("X3Perf", "ColShadowEvery", 8, ini);
@@ -139,35 +144,41 @@ static DWORD WINAPI InstallThread(LPVOID) {
     PathNextToDll(path, sizeof(path), name);
     g_dxp_log = _fsopen(path, "a", _SH_DENYWR);
   }
+  if (g_d3dx_preskip) {
+    GetPrivateProfileStringA("X3Perf", "D3DXPreSkipFile", "X3Perf-preskip.log",
+                             name, sizeof(name), ini);
+    PathNextToDll(path, sizeof(path), name);
+    g_dxk_log = _fsopen(path, "a", _SH_DENYWR);
+  }
 
   SYSTEMTIME st;
   GetLocalTime(&st);
   Log(g_log,
-      "# X3Perf 1.19.13 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, "
+      "# X3Perf 1.19.14 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, "
       "AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, "
       "ProjectEvery=%d\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
       kModeNames[g_mode], g_allow_replacement, math_str, g_math_compare,
       g_voice, g_census, g_project_every);
   Log(g_cmp_log,
-      "# X3Perf 1.19.13 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+      "# X3Perf 1.19.14 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_cache_log,
-      "# X3Perf 1.19.13 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+      "# X3Perf 1.19.14 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_col_log,
-      "# X3Perf 1.19.13 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: "
+      "# X3Perf 1.19.14 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: "
       "seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and "
       "seconds,d3dx_calls_per_s,name=calls/s\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_shot_log,
-      "# X3Perf 1.19.13 shots session %04d-%02d-%02d %02d:%02d:%02d (collision "
+      "# X3Perf 1.19.14 shots session %04d-%02d-%02d %02d:%02d:%02d (collision "
       "list 0, read once per pass)\n"
       "seconds,in_flight_max,new_per_s,ended_per_s,avg_lifetime_ms,max_"
       "lifetime_ms,own_ms_per_pass,new_by_type:subtype\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_xin_log,
-      "# X3Perf 1.19.13 input session %04d-%02d-%02d %02d:%02d:%02d\n"
+      "# X3Perf 1.19.14 input session %04d-%02d-%02d %02d:%02d:%02d\n"
       "seconds,mode,calls,real_calls,cached,connected,not_connected,other_"
       "result,real_ms,real_us_max,"
       "would_cache,would_be_wrong,failed_call_wrote_state,site_4CE458,site_"
@@ -175,13 +186,20 @@ static DWORD WINAPI InstallThread(LPVOID) {
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
   Log(g_dxp_log,
-      "# X3Perf 1.19.13 d3dx session %04d-%02d-%02d %02d:%02d:%02d; rows: "
+      "# X3Perf 1.19.14 d3dx session %04d-%02d-%02d %02d:%02d:%02d; rows: "
       "calls "
       "per second, ms per frame (inclusive) and repeated values of each D3DX "
       "effect method, "
       "the preshader interpreter (PreshaderVM) and CEffect::FindValueByName; "
       "every 60 s the call sites with the most time\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+  Log(g_dxk_log,
+      "# X3Perf 1.19.14 preskip session %04d-%02d-%02d %02d:%02d:%02d; "
+      "D3DXPreSkip=%d, D3DXPreSkipAB=%d s\n"
+      "seconds,frames,objects_avg,skip_on,evals,unchanged,skipped,checked,"
+      "check_diff,eval_ms_per_frame\n",
+      st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
+      g_d3dx_preskip, g_d3dx_preskip_ab);
 
   if (reinterpret_cast<DWORD>(GetModuleHandleA(NULL)) != 0x00400000) {
     Log(g_log, "# ABORT: game image not at 0x400000\n");
@@ -268,11 +286,19 @@ static DWORD WINAPI InstallThread(LPVOID) {
         : g_dxp_ok   ? "on: 23 effect methods, preshader interpreter, "
                        "FindValueByName, EvaluatePreShader (X3Perf-d3dx.log)"
                      : "off (see reason above)");
+    g_dxk_ok =
+        (g_dxp_ok || g_d3dx_preskip || g_d3dx_preshadow) && DxPreSkipPrepare();
+    Log(g_log, "# D3DX preshader skip (v1.19.14): %s; A/B every %d s\n",
+        !g_d3dx_preskip       ? "off (ini)"
+        : !g_dxk_ok           ? "off (see reason above)"
+        : g_d3dx_preskip == 2 ? "on, every skippable run checked (test mode)"
+                              : "on, every 64th skippable run checked",
+        g_d3dx_preskip_ab);
     Log(g_log, "# D3DX preshader shadow (v1.19.13): %s\n",
         !g_d3dx_preshadow ? "off (ini)"
-        : g_dxp_ok        ? "on: outputs of unchanged-input runs compared "
+        : g_dxk_ok        ? "on: outputs of unchanged-input runs compared "
                             "(every 16th changed-input run as a control)"
-                          : "off (needs the D3DX profile)");
+                          : "off (see reason above)");
     g_dxc_ok = g_d3dx_cache && DxCachePrepare();
     Log(g_log, "# D3DX cache (v1.19.11): %s\n",
         !g_d3dx_cache       ? "off (ini)"
@@ -365,7 +391,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
     g_prof_log = _fsopen(path, "a", _SH_DENYWR);
     if (g_prof_log) {
       fprintf(g_prof_log,
-              "# X3Perf 1.19.13 profile session %04d-%02d-%02d %02d:%02d:%02d; "
+              "# X3Perf 1.19.14 profile session %04d-%02d-%02d %02d:%02d:%02d; "
               "columns: table,address,samples_all,samples_in_walk\n",
               st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
       HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
@@ -498,6 +524,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
          WriteCall(kSiteCollideCall, reinterpret_cast<DWORD>(&Hook_Collide));
   if (ok && g_dx_n) ok = PatchD3DXSlots();
   if (ok && g_dxp_ok) ok = DxProfPatch();
+  if (ok && g_dxk_ok) ok = DxPreSkipPatch();  // v1.19.14
   if (ok && g_dxc_ok) ok = DxCachePatch();
   if (ok && g_xin_ok) ok = XinPatch();
   ResumeAll();
