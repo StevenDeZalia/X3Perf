@@ -1,30 +1,31 @@
-# X3Perf 1.19.9 - SHA-256 of the files in C:\X3Logs\X3Perf\1.19.9\ (written by build.bat Tue 12/15/2026 10:47:57.55)
-# Check with: ..\verify.bat 1.19.9
-ae140eb94b6659029bb583b3a29b39e2c5a23f65f920063a7e741996181301f6  build.bat
-9fc8b20134450b81097e125c31560e98fb1b43e1f22d9ee1b250ccb6f0bfba02  HOTKEYS.txt
-ad2876fb1e22706531ef76e12c1cc8cb95f911c1282749805dca4bcd8fd07962  README.md
+# X3Perf 1.19.10 - SHA-256 of the files in C:\X3Logs\X3Perf\1.19.10\ (written by build.bat Tue 12/15/2026 12:02:27.42)
+# Check with: ..\verify.bat 1.19.10
+89dbea9d647d4357f3a91b522f2ad4683706b03fe8d2b51267dae1556ce5cf85  build.bat
+9c886bb5603946eb86eea14327ac63ee7d1564a59306cc8978902f0923b8d657  HOTKEYS.txt
+0e239ee6dc40548770a0b05b2edd11c3dd0b3638a0de89eb5102e2fd3fdd184e  README.md
 3c4e16fdd0091ad86071978ea481627036ef59a3845560bf00c509e82f49f122  Slerp.h
 14f40aeefac1e6a37fc6186c9ba9d9530cd836140dcac1b5d780a3d7801c8214  SlerpAVX.cpp
 0872a02d299eea7b37c9a91e2fc65528d5c9ea1f0efe959961939f36406694e3  SlerpFast.inl
 f206a8cf40f3bbd5121c4f864be6b916f3ac64c10b6988f2e7b2f860419ac4fd  SlerpPort.cpp
 c5ef0a71601c72d572ea1fa03c29610d0664bdbfb3f76c63d8d0a7613facb49f  SlerpSSE2.cpp
-742f43d4968a2fb2c7550b41ed44714276f4601ec6fbdc0c365c41294f75e63f  X3Perf.cpp
-41b74613c731da73812ab911df8bc3626fcdcf46f9a24f90724c904923e6f0b4  X3Perf.dll
-bc4bcea0faf6ab9db81379d9526aa3fadd4d98cc329ca6e35bf8e288a7dc8576  X3Perf.ini
+5e8824eeff7369cf041af6f2d7c30fad5736b15e860f30891345769c96ceab8f  X3Perf.cpp
+4c8a2ad70f42c9fb8cff05eaf41824fde0d4ba2b7c06067eb73538fae86a3c10  X3Perf.dll
+3ce4eb73f136c8702d71907f46a5a0d202428975e83e79a3c6ef7ccb8506d720  X3Perf.ini
 e53cc53a01a44308d11e8953f69932fcbb41a9efb0b5ecd9049812d4d97ff527  X3PerfInject.cpp
-e6f41695e6d301225926e270d31fb01642b8753c071b06d0a90c3fbd55ae1cba  X3PerfInject.exe
+36f9fe67ee5e2fc792ad8091725598c3e47b770173cbf49397d960fd1e376e6d  X3PerfInject.exe
 108f3a90d4dbbfb071e9ada1be5aabeb8b145458816c08474ed4cb34bb0bd4f1  src\cached_walk.inc
 0c30ce7c3945db15f535387d5b93d61338570732a595d8b565e48ad8a26f46d5  src\census.inc
 353e17697fb3480df0cbd0b2df2073737a0a604834aa4c82d8a7a404c7ccfe7d  src\change_hooks.inc
 27922451744d93c2dcd7da0a9fa8002a81eb5bd04971993ace224759be88cd69  src\collide_hook.inc
 f0e14e7e6269ace4f9cacfc81522f0ecd871b3fab61296557a703339763326e2  src\collision.inc
 2df31f083aa85c5000d834ed72c82e7c5f28bdf178c0869e0ea87a5e5fe2c205  src\controller.inc
+6bbb9fc177ec855f14d420032422f021c310208e9b5b2eccce41841b037462d4  src\d3dx_cache.inc
 ff14aba3875263b9c5e3a4f59913aa8f34b5502e7011665046928d2c382f502d  src\d3dx_exports.inc
 82e373c28c6e0dff94fad2dc3941fa0c89e67074a559bf4f829cc47ecf445149  src\d3dx_profile.inc
-a8736e9837257d035ae9624475ad38872856e60347b9aba2f438eb5e3ca43a38  src\driver.inc
+d929c11a28125e1b800b82a200ddbd499c70ce2a6ce4448ef34bb01967d8c35e  src\driver.inc
 81a510adef612dd974923005b33d13ce10d8def8cd50ed25f6ba589d91c0f7c0  src\frame_timing.inc
-7e78ad21e0320353eec10cd037de7b5f38126955b47619e27f078703a9798ff6  src\frame_window.inc
-7f3e7b454721941aa9b60604c3e1d47c4c62f5f049f8c69cf675353c4c8ef3a3  src\install.inc
+d7de971971eed5f94fd3864af2555ccd6035d5a66218a9753b8dfba7f5d37ef2  src\frame_window.inc
+f4d0c93dc2a2d36e1367f4c09b0063eb972cea40d06cfea26f7cade8042132b6  src\install.inc
 e50cfb71f8241235a3c9d6bef7b2ddee0be53f4c6502a8e6bf22dd478f61c05e  src\key_hints.inc
 e03128d08b24e23d29337f97123c3cbb68bd1de6612a9dcaaae1203859eec514  src\math_speech.inc
 f371f057d78bc9d1d13fe5598301aa7e0386b30b6564f9e57e1d272658b1dfe0  src\patching.inc
@@ -35,11 +36,11 @@ ec7b32fe1d49f881844c1558d4e6aa46d859e90166686945345b8f0744984673  src\ui.inc
 a1e9a71186e1a305fad47f2ae31667d8afdc142593d9fa3e5d77101fe2063534  src\walk.inc
 f6e7304c6f5e7c5dfa40e39edf94fd6e5cec7fc81041296ba2f27b33e8d2dcba  src\walk_extras.inc
 428ecd1d9fbeae3091e56906a3eada7b56b36f26b1795d078c661c6994ceaecd  src\writer_trace.inc
-# Sealed 2026-12-15 after testing (measurement build): D3DX profile on, 23 effect methods + preshader interpreter + FindValueByName. Session 10:50, ~8 min, calm + one battle (peak 1,531 objects): all safety counters 0. Battle: 848 effect draws per frame; BeginPass 1.42 ms/frame (preshader 0.48), ApplyParameterBlock <=0.77, per-draw name lookups (g_TexMatrix, technique) ~0.18; matrix/vector sets 65-69% repeated. compare.bat 1.19.8 1.19.9: instructions differ (new code); injector code identical. Final logs:
-847fc5167bdb142fdc54fb634e598e3c1f096d73bb1217837454c4f92f2a535e  X3Perf.log
-069d6820e6bf8ecb8d877ddb1104a77d29953e724947e90588ff70e158aa52f2  X3Perf-d3dx.log
-ed14b2d807c74f5cd35f255c607cee548bed2ae81dcea1f49f09aa600027f011  X3Perf-cache.log
-b19ae6d362674149bbbdbf2107d4eb39b93e2a027aeee501ed266536a5f6f4ee  X3Perf-collide.log
-f260634fbc8b267b0fef2517c0fa7d5d3fc8ace8129ed01c5d1cafb434080996  X3Perf-compare.log
-d9285eb5078cd1ddecfcc2406fc8a6e03084fda23676ddb2b44db89f7b61360e  X3Perf-exports.log
-26b13677cf0cddf0616810a21734c204993c7580029564aed54748553fa07683  X3Perf-input.log
+# Sealed 2026-12-15 after testing: D3DX lookup cache on (every 64th answer checked). Session 12:03, ~5 min, calm + one battle: all safety counters 0; D3DX cache at 302.0 s: on, lookups 18536183, hits 16796557, misses 1268, uncached 0, checks 262446, mismatches 0, effects released 0, table full 1738358. Per call: GetParameterByName 0.128 -> 0.041 us (battle), IsParameterUsed 0.036 -> 0.023, internal name searches 843 -> 11 per battle frame; GetTechniqueByName no gain. Table too small for battle (table full): fixed in 1.19.11. Final logs:
+02d37880701b42f9542173ee2e5391131358b97eac370e22cc379ffe087b5e74  X3Perf.log
+b57dfaa9566cace0d2052ebcc028373a611cbb65a277ca191bd41f509e7c28cc  X3Perf-d3dx.log
+31a50cc2c19bb58d39cb8ecc84d5842b6bf6d23dbe85acefc319b2a03c35a7e3  X3Perf-cache.log
+c712054c807b6fda80ec3932cb2e98febfac8bb3d66226f36589015e8946841e  X3Perf-collide.log
+0148266042d9779845cdbebd5e1177e0e5030970d9843b8aeac209bb9f48fbb6  X3Perf-compare.log
+36d74743ea32ce2445a4a692643040335d9af5964af1d6da57d29cfe1f486cac  X3Perf-exports.log
+194cf568357c91e587237f1e1a207b5784e294b71e057ed85d992dacf730fdc5  X3Perf-input.log

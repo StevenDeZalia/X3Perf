@@ -36,6 +36,7 @@
 //   collide_hook.inc ..... Hook_Collide (per-frame entry to the collision pass)
 //   d3dx_exports.inc ..... D3DX counters, collide log, export map, module list
 //   d3dx_profile.inc ..... D3DX effect / preshader profile (D3DXProfile=1, measurement only)
+//   d3dx_cache.inc ....... D3DX lookup cache (D3DXCache): per-draw name / used lookups
 //   frame_window.inc ..... Present timing, core classes, once-a-second log row (FlushWindow)
 //   ui.inc ............... window title, walk / maths mode switches
 //   controller.inc ....... controller check (Hook_XInputGetState)
@@ -52,13 +53,13 @@
 //   (development standards). The long version history that used to open this file is in
 //   CHANGELOG.md and in the sealed 1.18.3 folder.
 //
-// Version 1.19.9 (measurement build): D3DX profile. With D3DXProfile=1 (this build's
-// X3Perf.ini; built-in default 0) the D3DX effect methods the game uses, the preshader
-// interpreter and CEffect::FindValueByName are counted and timed, with their callers, in
-// X3Perf-d3dx.log (d3dx_profile.inc). D3DXCount=1 adds the maths import counts to the collide
-// log. Built from 1.19.8 (shot counter off by default); 1.19.5 completed the style pass; one
-// compilation unit by decision 0008. Inline assembly, signature tables, the assembly macros and
-// this header are excluded from formatting. Runtime text says 1.19.9.
+// Version 1.19.10: D3DX lookup cache (d3dx_cache.inc, D3DXCache=1 in this build's X3Perf.ini;
+// built-in default 0). The game looks up "g_TexMatrix", whether it is used, and its technique by
+// name on every draw (848 draws per battle frame, 1.19.9); the answers never change for an
+// effect, so they are remembered, with every 64th answer checked against D3DX. Built from
+// 1.19.9 (D3DX profile, still on in this ini to measure the change). One compilation unit by
+// decision 0008. Inline assembly, signature tables, the assembly macros and this header are
+// excluded from formatting. Runtime text says 1.19.10.
 // ===========================================================================================
 // clang-format on
 
@@ -104,6 +105,7 @@
 #include "src/collide_hook.inc"
 #include "src/d3dx_exports.inc"
 #include "src/d3dx_profile.inc"
+#include "src/d3dx_cache.inc"
 #include "src/frame_window.inc"
 #include "src/ui.inc"
 #include "src/controller.inc"
