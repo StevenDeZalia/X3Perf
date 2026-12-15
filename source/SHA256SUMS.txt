@@ -1,29 +1,29 @@
-# X3Perf 1.19.7 - SHA-256 of the files in C:\X3Logs\X3Perf\1.19.7\ (written by build.bat Mon 12/14/2026 15:18:51.34)
-# Check with: ..\verify.bat 1.19.7
-f17c30893546742ba2249c0df3e50c1e7e2d4feaddc9f2f984c9a6e642fab547  build.bat
-ade00b5c85560838a3d67cb656cbbd36a0ac34774a316875763e0b78543e07e4  HOTKEYS.txt
-d70654d319612d7428ce2af29f0fce3b4fa85bb20fe5772f5daf7f3b1f8e1174  README.md
+# X3Perf 1.19.8 - SHA-256 of the files in C:\X3Logs\X3Perf\1.19.8\ (written by build.bat Tue 12/15/2026  9:19:02.58)
+# Check with: ..\verify.bat 1.19.8
+ad33e714cd5d5dc0023db3ef8b0e8587bd4033f75dc24f66dc8a659838eadfcd  build.bat
+84a32acb58515cbdcd96544640427edcce7896596f608c71e6540d6359d3da16  HOTKEYS.txt
+c9c7c94f7d5935f294f10023550f4c068ad407537ea4a31036114a018cfbbbc9  README.md
 3c4e16fdd0091ad86071978ea481627036ef59a3845560bf00c509e82f49f122  Slerp.h
 14f40aeefac1e6a37fc6186c9ba9d9530cd836140dcac1b5d780a3d7801c8214  SlerpAVX.cpp
 0872a02d299eea7b37c9a91e2fc65528d5c9ea1f0efe959961939f36406694e3  SlerpFast.inl
 f206a8cf40f3bbd5121c4f864be6b916f3ac64c10b6988f2e7b2f860419ac4fd  SlerpPort.cpp
 c5ef0a71601c72d572ea1fa03c29610d0664bdbfb3f76c63d8d0a7613facb49f  SlerpSSE2.cpp
-da22651fc515712375f85d30fa0b964ba909a55664b40ef402e8248b78cf2958  X3Perf.cpp
-4fd50aa7e4784c8e17376980c69e07bab793769d31ef09b27177b029e007fe55  X3Perf.dll
-fec108fcf97718b0522e596d8696c7de83e5b114cdbbbedd79e713f651d8cc45  X3Perf.ini
+0742ef9cf9d3e978980096fa2ff82b7534bc9fdbb2dd387c9ebcf4d5536ddc5a  X3Perf.cpp
+40146b12c51845b9d08097f21a477e151b753c6d17bea1d2478d299d01d7d325  X3Perf.dll
+6e82fe965f26d2ff83fe1d8c397a16e633f216a27ace3182a6453fcb8b21e366  X3Perf.ini
 e53cc53a01a44308d11e8953f69932fcbb41a9efb0b5ecd9049812d4d97ff527  X3PerfInject.cpp
-e02f2a584fefc24bf34ecc80950306db61fc455822d684325f9090a9ad0e47ee  X3PerfInject.exe
+abcb2de753a333afd7fe9f7a6ddceac032edfd6e290b64cdafee391878c60a4a  X3PerfInject.exe
 108f3a90d4dbbfb071e9ada1be5aabeb8b145458816c08474ed4cb34bb0bd4f1  src\cached_walk.inc
 0c30ce7c3945db15f535387d5b93d61338570732a595d8b565e48ad8a26f46d5  src\census.inc
 353e17697fb3480df0cbd0b2df2073737a0a604834aa4c82d8a7a404c7ccfe7d  src\change_hooks.inc
-8d4da9e7f4f6c448756a4e2c926c34d5587eae38e978f038e6f462cbdc50c00a  src\collide_hook.inc
-925bb4b6e7e3c9cec0868f388b71eedb38f891b58ce0af28d0994fc378807fc6  src\collision.inc
+27922451744d93c2dcd7da0a9fa8002a81eb5bd04971993ace224759be88cd69  src\collide_hook.inc
+f0e14e7e6269ace4f9cacfc81522f0ecd871b3fab61296557a703339763326e2  src\collision.inc
 2df31f083aa85c5000d834ed72c82e7c5f28bdf178c0869e0ea87a5e5fe2c205  src\controller.inc
 ff14aba3875263b9c5e3a4f59913aa8f34b5502e7011665046928d2c382f502d  src\d3dx_exports.inc
-873e2bf9f2e7bd3b6c6e28c811a6eac8646328dd3dd61f2b6b60b83f22b8d24f  src\driver.inc
+5e530becd7cd61f0e567521b46ab4a98ddd96bf71d5ca62c218b72230a3272d1  src\driver.inc
 81a510adef612dd974923005b33d13ce10d8def8cd50ed25f6ba589d91c0f7c0  src\frame_timing.inc
-a02f452b9861dc506711bb4b595f7b587d82c4e76c73f11b00480b608c3d8145  src\frame_window.inc
-131286ab5b8e0ba791aa36e6e40a9706c02d994b47b9c5687c8dbc2851e3f65a  src\install.inc
+04445f3916abd869d575052c0540394ae678e57a458f126cc64b3c1bc20ee34d  src\frame_window.inc
+b1afe3dc94dc9361efc80c127cf6d009cab7ec0c2eeaceb7b8de16d2cc13c2e2  src\install.inc
 e50cfb71f8241235a3c9d6bef7b2ddee0be53f4c6502a8e6bf22dd478f61c05e  src\key_hints.inc
 e03128d08b24e23d29337f97123c3cbb68bd1de6612a9dcaaae1203859eec514  src\math_speech.inc
 f371f057d78bc9d1d13fe5598301aa7e0386b30b6564f9e57e1d272658b1dfe0  src\patching.inc
@@ -34,11 +34,10 @@ ec7b32fe1d49f881844c1558d4e6aa46d859e90166686945345b8f0744984673  src\ui.inc
 a1e9a71186e1a305fad47f2ae31667d8afdc142593d9fa3e5d77101fe2063534  src\walk.inc
 f6e7304c6f5e7c5dfa40e39edf94fd6e5cec7fc81041296ba2f27b33e8d2dcba  src\walk_extras.inc
 428ecd1d9fbeae3091e56906a3eada7b56b36f26b1795d078c661c6994ceaecd  src\writer_trace.inc
-# Sealed 2026-12-14 as REJECTED (not a release; never use as a base). 1.19.6 + skip-pass state grouped in one aligned struct (test of the scattered-data explanation). A/B 15:23-16:08 against 1.19.5 (order 1.19.7, 1.19.5, 1.19.5, 1.19.7): standing still unchanged; battles at 1,000 objects collision pass +6.0%, frame +4.3%, so grouping did not remove the LTCG cost. 0 unsafe, 0 safety failures. Development continues from 1.19.5 (decision 0008). Final logs:
-3a229fd73d749a4db1d60bcf53cb9468c1f523a60a9735ff98f280ccea915ee4  X3Perf.log
-7591d67f23b2e3897637b793e491e7de976047e4e7aed8116a30d408fbdc7249  X3Perf-cache.log
-cd310d1d66a020a577090da8617cdd563e70b8627c1ea6e9b5e395a87fc91aa2  X3Perf-collide.log
-53a5010df0cfd9ec59598f60a98adcc73e1e0a5f194da911140023d9bb3f21e3  X3Perf-compare.log
-36d74743ea32ce2445a4a692643040335d9af5964af1d6da57d29cfe1f486cac  X3Perf-exports.log
-6b67f36213940e68acf25bad41da9f3310e517ee7f2b2629a20814820994c66f  X3Perf-input.log
-dc2a5be2a90a4b4de9c870818502ebbb0c080f719e01c99d648bb965135efd02  X3Perf-shots.log
+# Sealed 2026-12-15 after testing: shot counter off by default (ShotCount=0, built-in default 0). compare.bat 1.19.5 1.19.8: only instruction change push 1 -> push 0 (ShotCount default) plus two identical std::sort copies reordered; injector code identical. One battle (peak 1,562 objects): no shots log, all safety counters 0. Final logs:
+1e0ab8753915f4956d0e92312288f220762bd32f654ab9f238e2a9070c2a7a05  X3Perf.log
+fff46c5c64d52e6d5cf85b1ecff761a0d342cb709b89f7bd40b043e226f17c18  X3Perf-cache.log
+1a8004430e3a702ba058a46545ab34026765cd7290c9f54529198815db7e6564  X3Perf-collide.log
+89bb92beac8e82a154050a9f76146da3e55d25244831e9ec99f7746c2ecef308  X3Perf-compare.log
+beff3374fc3587a797c9559d4fc4322e6d3b313165fc8d9d329ffccd158efe12  X3Perf-exports.log
+e0fc10b41285398c3eb0324ecc16f33ac3791e6cc28965487ad339cd2c33e12c  X3Perf-input.log

@@ -51,14 +51,12 @@
 //   (development standards). The long version history that used to open this file is in
 //   CHANGELOG.md and in the sealed 1.18.3 folder.
 //
-// Version 1.19.7 (stage 7b of the style pass): the skip pass's state (the old g_sk_* globals)
-// grouped into one 64-byte-aligned struct, g_sk. 1.19.6 added link-time code generation; its A/B
-// showed slower battles, and its map file showed the linker had scattered these globals from 10
-// cache lines over 25. Built as 1.19.6 (/GL + /LTCG). Earlier stages: 1.19 comments; 1.19.1
-// clang-format and Google names; 1.19.2 locals and members; 1.19.3 macros to typed constants and
-// inline functions (kept: WIN32_LEAN_AND_MEAN, KEY_STUB, CHG_STUB); 1.19.4 one file per component
-// in src\; 1.19.5 C++ casts; 1.19.6 /GL + /LTCG. Inline assembly, signature tables, the assembly
-// macros and this header are excluded from formatting. Runtime text says 1.19.7 (same length).
+// Version 1.19.8: the shot counter (1.18.3) is off by default (ShotCount=0 in X3Perf.ini and as
+// the built-in default); it costs up to 0.08 ms per battle frame and its question is answered.
+// Built from 1.19.5 (1.19.6 and 1.19.7 were rejected; decision 0008). Style pass complete at
+// 1.19.5: comments, clang-format and Google names, typed constants, one file per component in
+// src\, C++ casts; one compilation unit by decision 0008. Inline assembly, signature tables, the
+// assembly macros and this header are excluded from formatting. Runtime text says 1.19.8.
 // ===========================================================================================
 // clang-format on
 

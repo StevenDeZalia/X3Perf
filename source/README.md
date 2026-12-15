@@ -1,26 +1,21 @@
-# X3Perf 1.19.7 (stage 7b): skip-pass state grouped
+# X3Perf 1.19.8: shot counter off by default
 
-One change from 1.19.6: the collision skip pass's state, 30 separate globals named `g_sk_*`, is now
-one struct, `g_sk` (`SkipState`, aligned to 64 bytes), with the fields SkipFrom reads on every call
-first. Built like 1.19.6 (`/GL` + `/LTCG`).
+Built from 1.19.5 (the tested base; 1.19.6 and 1.19.7 were rejected, decision 0008). One change:
+the shot counter added in 1.18.3 is off by default.
+- `X3Perf.ini`: `ShotCount=0` (was 1).
+- Built-in default when the setting is missing: 0 (was 1), in `src\install.inc`.
+- No `X3Perf-shots.log` is written unless `ShotCount=1`.
 
-Why: in the 1.19.6 A/B, battles were slower than 1.19.5 (collision pass +6%, frame +2.4% at 1,000
-objects; standing still unchanged). Map files of both builds (`diag-ltcg\`) showed:
-- SkipFrom's main loop is the same instructions in both builds;
-- but the globals SkipFrom uses moved from 10 cache lines (grouped, in source order) to 25,
-  each shared with unrelated data. More cache lines per call means more misses, which fits a
-  slowdown that grows with the number of objects and does not show when standing still.
-In one struct the fields stay together whatever order the compiler and linker choose, so the
-layout no longer depends on LTCG (or, later, on how the files are compiled).
+Why: it answered its question in 1.18.3 (shots in flight per battle) and costs up to 0.08 ms per
+battle frame. The 1.19.5 overnight run (16.7 h, 2026-12-14/15) already ran with ShotCount=0: no
+issues, all safety counters 0.
 
-Runtime text says 1.19.7 (same length as before). No behaviour change: same fields, same initial
-values (`hand_list` starts at 0xFFFFFFFF, everything else at 0).
-
-Checked before handing over: syntax check clean (32-bit Windows target); clang-format changed only
-the new struct.
+Runtime text says 1.19.8 (same length as before).
 
 Check on the laptop:
 1. Run build.bat in this folder.
-2. From C:\X3Logs\X3Perf run:  .\compare.bat 1.19.6 1.19.7
-   Expected: instructions DIFFER (addresses of the skip state change). Then an A/B against 1.19.5,
-   same procedure as for 1.19.6.
+2. From C:\X3Logs\X3Perf run:  .\compare.bat 1.19.5 1.19.8
+   Expected: the instructions differ by one value (the built-in default, 1 -> 0); everything else
+   the same, plus the version text in .rdata.
+3. Short test: load the test save, inject, hear "1 point 19 point 8 ready", run x3perf.battle and
+   let it finish. Pass: no X3Perf-shots.log in the folder, 0 unsafe and 0 safety failures.
