@@ -54,10 +54,10 @@
 //   (development standards). The long version history that used to open this file is in
 //   CHANGELOG.md and in the sealed 1.18.3 folder.
 //
-// Version 1.19.15: the preshader skip (1.19.14) is on by default (built-in D3DXPreSkip=1), after
-// overnight-1.19.14: 17.8 h, 0 differences in 2.4 million checks, battle frames 1.9% faster.
-// Built from 1.19.14. One compilation unit by decision 0008. Inline assembly, signature tables,
-// the assembly macros and this header are excluded from formatting. Runtime text says 1.19.15.
+// Version 1.19.16: the D3DX lookup cache no longer caches GetTechniqueByName (D3DX's own lookup
+// is quicker: 1.19.11 measured 0.046 us vs the cache's 0.060 us). Built from 1.19.15 (preshader
+// skip on by default). One compilation unit by decision 0008. Inline assembly, signature tables,
+// the assembly macros and this header are excluded from formatting. Runtime text says 1.19.16.
 // ===========================================================================================
 // clang-format on
 

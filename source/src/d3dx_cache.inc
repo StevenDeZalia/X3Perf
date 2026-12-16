@@ -1,6 +1,6 @@
 // X3Perf - src/d3dx_cache.inc (part of X3Perf.cpp; included once, in order,
 // by X3Perf.cpp). D3DX lookup cache (v1.19.10, D3DXCache): remembers the
-// answers of three D3DX effect lookups the game repeats on every draw.
+// answers of two D3DX effect lookups the game repeats on every draw.
 // Not a standalone file: it relies on the declarations of the files included
 // before it.
 //
@@ -8,16 +8,18 @@
 //   - its helper 0x4B9330 calls GetParameterByName(effect, 0, "g_TexMatrix")
 //     and IsParameterUsed(effect, parameter, current technique) on every draw;
 //   - the mesh draw function 0x4C0370 calls GetTechniqueByName(effect, name)
-//     on every draw.
-// An effect's parameter and technique handles, and whether a parameter is used
-// by a technique, are fixed when the effect is compiled, so the answers do not
+//     on every draw. v1.19.10-1.19.15 cached it too; v1.19.16 stopped: D3DX's
+//     own lookup is quicker than the cache's (1.19.11: 0.046 vs 0.060 us).
+// An effect's parameter handles, and whether a parameter is used by a
+// technique, are fixed when the effect is compiled, so the answers do not
 // change for the effect's lifetime.
 //
-// HOOK CONTRACT (v1.19.10; tables enlarged in v1.19.11)
-// - Method-table entries 2 (Release), 9 (GetParameterByName),
-//   13 (GetTechniqueByName) and 62 (IsParameterUsed) of d3dx9_37.dll's CEffect
-//   point at wrappers with the same __stdcall signature (or, with
-//   D3DXProfile=1, the profile's wrappers call these wrappers).
+// HOOK CONTRACT (v1.19.10; tables enlarged in v1.19.11; GetTechniqueByName
+// no longer hooked since v1.19.16)
+// - Method-table entries 2 (Release), 9 (GetParameterByName) and
+//   62 (IsParameterUsed) of d3dx9_37.dll's CEffect point at wrappers with the
+//   same __stdcall signature (or, with D3DXProfile=1, the profile's wrappers
+//   call these wrappers).
 // - A lookup is answered from the cache when the effect, parent handle and the
 //   full name (or parameter and technique) match; otherwise D3DX answers and
 //   the result is stored. Names longer than 47 characters are not cached.
@@ -31,11 +33,9 @@
 
 constexpr DWORD kDxRvaRelease = 0x0023EDFF;   // CEffect::Release
 constexpr DWORD kDxRvaGetParam = 0x00241FBD;  // CEffect::GetParameterByName
-constexpr DWORD kDxRvaGetTech = 0x0023F373;   // CEffect::GetTechniqueByName
 constexpr DWORD kDxRvaIsUsed = 0x00240603;    // CEffect::IsParameterUsed
 constexpr int kDxIdxRelease = 2;
 constexpr int kDxIdxGetParam = 9;
-constexpr int kDxIdxGetTech = 13;
 constexpr int kDxIdxIsUsed = 62;
 constexpr int kDxcNameChars = 48;
 // v1.19.11: 8,192 slots, up to 32 probes (1.19.10 had 1,024 and 8: the
@@ -46,7 +46,7 @@ constexpr int kDxcProbes = 32;
 
 struct DxcName {
   DWORD effect;  // 0 = empty
-  DWORD kind;    // 1 = parameter, 2 = technique
+  DWORD kind;    // 1 = parameter (2 = technique until v1.19.15)
   DWORD parent;
   DWORD hash;
   DWORD result;
@@ -65,8 +65,7 @@ static int g_d3dx_cache;         // 0 off, 1 on (check every 64th), 2 check all
 static bool g_dxc_ok;            // installed
 static volatile bool g_dxc_off;  // turned off after a mismatch
 static DWORD g_dxc_base;
-static DWORD g_dxc_orig_release, g_dxc_orig_get_param, g_dxc_orig_get_tech,
-    g_dxc_orig_is_used;
+static DWORD g_dxc_orig_release, g_dxc_orig_get_param, g_dxc_orig_is_used;
 // Session totals (written every 60 s).
 static DWORD g_dxc_lookups, g_dxc_hits, g_dxc_misses, g_dxc_uncached,
     g_dxc_checks, g_dxc_mismatches, g_dxc_purged, g_dxc_full, g_dxc_seq;
@@ -74,7 +73,6 @@ static DWORD g_dxc_name_entries, g_dxc_used_entries;  // v1.19.11: table fill
 static ULONGLONG g_dxc_last_log;
 
 typedef DWORD(__stdcall* DxcFn1)(DWORD);
-typedef DWORD(__stdcall* DxcFn2)(DWORD, DWORD);
 typedef DWORD(__stdcall* DxcFn3)(DWORD, DWORD, DWORD);
 
 // FNV-1a of the name; 0 if it is too long to cache.
@@ -103,7 +101,8 @@ static void DxcMismatch(const char* what, DWORD effect, DWORD cached,
       what, effect, cached, real);
 }
 
-// Shared by GetParameterByName (kind 1) and GetTechniqueByName (kind 2).
+// Name lookups: GetParameterByName (kind 1; GetTechniqueByName was kind 2
+// until v1.19.15).
 static DWORD DxcNameLookup(DWORD kind, DWORD self, DWORD parent,
                            const char* name,
                            DWORD (*ask)(DWORD, DWORD, DWORD)) {
@@ -136,8 +135,7 @@ static DWORD DxcNameLookup(DWORD kind, DWORD self, DWORD parent,
         g_dxc_checks++;
         DWORD r = ask(self, parent, reinterpret_cast<DWORD>(name));
         if (r != e.result) {
-          DxcMismatch(kind == 1 ? "GetParameterByName" : "GetTechniqueByName",
-                      self, e.result, r);
+          DxcMismatch("GetParameterByName", self, e.result, r);
           return r;
         }
       }
@@ -152,17 +150,10 @@ static DWORD DxcNameLookup(DWORD kind, DWORD self, DWORD parent,
 static DWORD AskGetParam(DWORD self, DWORD parent, DWORD name) {
   return reinterpret_cast<DxcFn3>(g_dxc_orig_get_param)(self, parent, name);
 }
-static DWORD AskGetTech(DWORD self, DWORD /*parent*/, DWORD name) {
-  return reinterpret_cast<DxcFn2>(g_dxc_orig_get_tech)(self, name);
-}
 
 static DWORD __stdcall DxcGetParam(DWORD self, DWORD parent, DWORD name) {
   return DxcNameLookup(1, self, parent, reinterpret_cast<const char*>(name),
                        &AskGetParam);
-}
-static DWORD __stdcall DxcGetTech(DWORD self, DWORD name) {
-  return DxcNameLookup(2, self, 0, reinterpret_cast<const char*>(name),
-                       &AskGetTech);
 }
 
 static DWORD __stdcall DxcIsUsed(DWORD self, DWORD param, DWORD tech) {
@@ -270,22 +261,18 @@ static bool DxCachePrepare(void) {
   const DWORD* vt = reinterpret_cast<const DWORD*>(g_dxc_base + kDxRvaVtable);
   if (vt[kDxIdxRelease] != g_dxc_base + kDxRvaRelease ||
       vt[kDxIdxGetParam] != g_dxc_base + kDxRvaGetParam ||
-      vt[kDxIdxGetTech] != g_dxc_base + kDxRvaGetTech ||
       vt[kDxIdxIsUsed] != g_dxc_base + kDxRvaIsUsed) {
     Log(g_log, "# D3DX cache: method table differs - off\n");
     return false;
   }
   g_dxc_orig_release = vt[kDxIdxRelease];
   g_dxc_orig_get_param = vt[kDxIdxGetParam];
-  g_dxc_orig_get_tech = vt[kDxIdxGetTech];
   g_dxc_orig_is_used = vt[kDxIdxIsUsed];
   // With the profile on, its wrappers call the cache instead of D3DX.
   if (g_dxp_ok) {
     for (int k = 0; k < kDxNumMethods; k++) {
       if (kDxMethods[k].index == kDxIdxGetParam)
         g_dxp_orig[k] = reinterpret_cast<DWORD>(&DxcGetParam);
-      if (kDxMethods[k].index == kDxIdxGetTech)
-        g_dxp_orig[k] = reinterpret_cast<DWORD>(&DxcGetTech);
       if (kDxMethods[k].index == kDxIdxIsUsed)
         g_dxp_orig[k] = reinterpret_cast<DWORD>(&DxcIsUsed);
     }
@@ -294,7 +281,7 @@ static bool DxCachePrepare(void) {
 }
 
 // Writes the method-table entries (threads suspended). Run after DxProfPatch:
-// with the profile on, entries 9, 13 and 62 keep the profile's wrappers.
+// with the profile on, entries 9 and 62 keep the profile's wrappers.
 static bool DxCachePatch(void) {
   DWORD* vt = reinterpret_cast<DWORD*>(g_dxc_base + kDxRvaVtable);
   DWORD old;
@@ -302,7 +289,6 @@ static bool DxCachePatch(void) {
   vt[kDxIdxRelease] = reinterpret_cast<DWORD>(&DxcRelease);
   if (!g_dxp_ok) {
     vt[kDxIdxGetParam] = reinterpret_cast<DWORD>(&DxcGetParam);
-    vt[kDxIdxGetTech] = reinterpret_cast<DWORD>(&DxcGetTech);
     vt[kDxIdxIsUsed] = reinterpret_cast<DWORD>(&DxcIsUsed);
   }
   VirtualProtect(vt, 79 * 4, old, &old);
