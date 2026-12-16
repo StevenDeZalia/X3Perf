@@ -54,10 +54,11 @@
 //   (development standards). The long version history that used to open this file is in
 //   CHANGELOG.md and in the sealed 1.18.3 folder.
 //
-// Version 1.19.16: the D3DX lookup cache no longer caches GetTechniqueByName (D3DX's own lookup
-// is quicker: 1.19.11 measured 0.046 us vs the cache's 0.060 us). Built from 1.19.15 (preshader
-// skip on by default). One compilation unit by decision 0008. Inline assembly, signature tables,
-// the assembly macros and this header are excluded from formatting. Runtime text says 1.19.16.
+// Version 1.19.17 (measurement): CEffect::EvaluateAssignment, the other caller of the preshader
+// interpreter, is counted and timed (D3DXAssignMeasure=1): runs, runs with no changed input, runs
+// without inputs, and callers. Built from 1.19.16. One compilation unit by decision 0008. Inline
+// assembly, signature tables, the assembly macros and this header are excluded from formatting.
+// Runtime text says 1.19.17.
 // ===========================================================================================
 // clang-format on
 

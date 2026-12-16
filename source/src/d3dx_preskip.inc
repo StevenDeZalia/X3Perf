@@ -23,6 +23,14 @@
 // - A/B: D3DXPreSkipAB=N switches the skip on <-> off every N seconds (0 = no
 //   switching), for a same-session comparison. X3Perf-preskip.log has one row
 //   per second.
+// - v1.19.17 (measurement, D3DXAssignMeasure=1): CEffect::EvaluateAssignment
+//   (__thiscall, ECX = effect, 3 stack arguments: SBlock*, SAssignment*, int;
+//   no return value) is hot-patched the same way (DxEvalAssign). It runs the
+//   preshader of a state or parameter expression; it unpacks inputs newer than
+//   this+0x38 like EvaluatePreShader and always runs the interpreter. Counted:
+//   runs, runs with no changed input, runs of expressions without inputs, time
+//   (D3DX included), and the callers (every 60 s in X3Perf.log). The game's
+//   results are not changed.
 
 // Settings and state of the skip.
 static int g_d3dx_preshadow;   // D3DXPreShadow (v1.19.13)
@@ -44,6 +52,23 @@ static unsigned __int64 g_dxk_cycles_win;  // time in DxEvalPre, D3DX included
 // Session.
 static DWORD g_dxk_skipped, g_dxk_checks, g_dxk_diffs;
 static ULONGLONG g_dxk_last_log;
+// v1.19.17: EvaluateAssignment measurement.
+constexpr DWORD kDxRvaEvalAssign = 0x0024B4FD;  // CEffect::EvaluateAssignment
+static int g_d3dx_assign;                       // D3DXAssignMeasure
+static bool g_dxa_ok;                           // hook installed
+static DWORD g_dxa_orig;                        // trampoline
+static DWORD g_dxa_calls_win, g_dxa_unchanged_win, g_dxa_noinputs_win;
+static unsigned __int64 g_dxa_cycles_win;
+static DWORD g_dxa_calls, g_dxa_unchanged, g_dxa_noinputs, g_dxa_faults;
+// Callers (return address in d3dx9_37.dll), session totals.
+struct DxaSite {
+  DWORD ret;  // 0 = empty
+  DWORD calls, unchanged, noinputs;
+  unsigned __int64 cycles;
+};
+constexpr int kDxaSites = 32;
+static DxaSite g_dxa_sites[kDxaSites];
+static DWORD g_dxa_site_overflow;
 
 // v1.19.12: EvaluatePreShader (__thiscall, 2 arguments: SBlock*, SAssignment*)
 // runs a shader's preshader. BeginPass marks the pass's shaders as changed on
@@ -308,6 +333,44 @@ static DWORD __fastcall DxEvalPre(DWORD self, DWORD unused, DWORD block,
   return r;
 }
 
+// v1.19.17: EvaluateAssignment, measured. Runs D3DX unchanged.
+typedef void(__fastcall* DxAssignFn)(DWORD, DWORD, DWORD, DWORD, DWORD);
+static void __fastcall DxEvalAssign(DWORD self, DWORD unused, DWORD block,
+                                    DWORD assignment, DWORD flag) {
+  unsigned __int64 t0 = __rdtsc();
+  DWORD ret = reinterpret_cast<DWORD>(_ReturnAddress());
+  int changed = DxPreInputsChanged(self, assignment);
+  reinterpret_cast<DxAssignFn>(g_dxa_orig)(self, unused, block, assignment,
+                                           flag);
+  unsigned __int64 dt = __rdtsc() - t0;
+  g_dxa_calls_win++;
+  g_dxa_calls++;
+  g_dxa_cycles_win += dt;
+  bool unch = changed == 0, noin = changed == -1;
+  if (unch) {
+    g_dxa_unchanged_win++;
+    g_dxa_unchanged++;
+  }
+  if (noin) {
+    g_dxa_noinputs_win++;
+    g_dxa_noinputs++;
+  }
+  if (changed == -2) g_dxa_faults++;
+  DWORD h = (ret * 2654435761u) >> 27;  // 0..31
+  for (int probe = 0; probe < kDxaSites; probe++) {
+    DxaSite& s = g_dxa_sites[(h + probe) & (kDxaSites - 1)];
+    if (s.ret == 0) s.ret = ret;
+    if (s.ret == ret) {
+      s.calls++;
+      if (unch) s.unchanged++;
+      if (noin) s.noinputs++;
+      s.cycles += dt;
+      return;
+    }
+  }
+  g_dxa_site_overflow++;
+}
+
 // Checks d3dx9_37.dll and builds the trampoline (before threads are
 // suspended). Returns false, with a reason in the log, if anything differs.
 static bool DxPreSkipPrepare(void) {
@@ -334,13 +397,26 @@ static bool DxPreSkipPrepare(void) {
     return false;
   }
   g_dxk_active = g_d3dx_preskip != 0;
+  // v1.19.17: EvaluateAssignment measurement (its own entry jump).
+  if (g_d3dx_assign) {
+    if (!BytesMatch(g_dxk_base + kDxRvaEvalAssign, kSigHotPatch, 5)) {
+      Log(g_log, "# D3DX EvaluateAssignment: entry bytes differ - off\n");
+    } else {
+      g_dxa_orig = MakeTrampoline(g_dxk_base + kDxRvaEvalAssign, 5);
+      g_dxa_ok = g_dxa_orig != 0;
+    }
+  }
   return true;
 }
 
 // Writes the entry jump (threads suspended).
 static bool DxPreSkipPatch(void) {
-  return WriteJump(g_dxk_base + kDxRvaEvalPre, 5,
-                   reinterpret_cast<DWORD>(&DxEvalPre));
+  bool ok = WriteJump(g_dxk_base + kDxRvaEvalPre, 5,
+                      reinterpret_cast<DWORD>(&DxEvalPre));
+  if (ok && g_dxa_ok)  // v1.19.17
+    ok = WriteJump(g_dxk_base + kDxRvaEvalAssign, 5,
+                   reinterpret_cast<DWORD>(&DxEvalAssign));
+  return ok;
 }
 
 // Once per second on the game thread (from FlushWindow): one row in
@@ -351,17 +427,22 @@ static void DxPreSkipTick(ULONGLONG now, double objects_avg) {
   if (g_dxk_log) {
     double per_frame_ms =
         (g_frames && g_tsc_per_ms > 0) ? 1.0 / (g_tsc_per_ms * g_frames) : 0.0;
-    fprintf(g_dxk_log, "%.1f,%lu,%.0f,%d,%lu,%lu,%lu,%lu,%lu,%.4f\n",
+    fprintf(g_dxk_log,
+            "%.1f,%lu,%.0f,%d,%lu,%lu,%lu,%lu,%lu,%.4f,%lu,%lu,%lu,%.4f\n",
             (now - g_start_tick) / 1000.0, g_frames, objects_avg,
             g_dxk_active && !g_dxk_off ? 1 : 0, g_dxk_evals_win,
             g_dxk_unchanged_win, g_dxk_skipped_win, g_dxk_checks_win,
             g_dxk_diff_win,
-            static_cast<double>(g_dxk_cycles_win) * per_frame_ms);
+            static_cast<double>(g_dxk_cycles_win) * per_frame_ms,
+            g_dxa_calls_win, g_dxa_unchanged_win, g_dxa_noinputs_win,
+            static_cast<double>(g_dxa_cycles_win) * per_frame_ms);
     fflush(g_dxk_log);
   }
   g_dxk_evals_win = g_dxk_unchanged_win = g_dxk_skipped_win = 0;
   g_dxk_checks_win = g_dxk_diff_win = 0;
   g_dxk_cycles_win = 0;
+  g_dxa_calls_win = g_dxa_unchanged_win = g_dxa_noinputs_win = 0;
+  g_dxa_cycles_win = 0;
   if (g_d3dx_preskip && g_d3dx_preskip_ab > 0) {
     if (!g_dxk_phase_start) g_dxk_phase_start = now;
     if (now - g_dxk_phase_start >=
@@ -381,6 +462,23 @@ static void DxPreSkipTick(ULONGLONG now, double objects_avg) {
         : g_dxk_active ? "on"
                        : "off (A/B phase)",
         g_dxk_skipped, g_dxk_checks, g_dxk_diffs);
+  if (g_dxa_ok) {  // v1.19.17
+    Log(g_log,
+        "# D3DX EvaluateAssignment at %.1f s: runs %lu, unchanged inputs %lu, "
+        "no inputs %lu, faults %lu; callers (RVA: runs / unchanged / no "
+        "inputs / ms total):",
+        (now - g_start_tick) / 1000.0, g_dxa_calls, g_dxa_unchanged,
+        g_dxa_noinputs, g_dxa_faults);
+    for (int i = 0; i < kDxaSites; i++) {
+      const DxaSite& s = g_dxa_sites[i];
+      if (!s.ret) continue;
+      Log(g_log, " %08lX: %lu / %lu / %lu / %.1f;", s.ret - g_dxk_base, s.calls,
+          s.unchanged, s.noinputs,
+          g_tsc_per_ms > 0 ? static_cast<double>(s.cycles) / g_tsc_per_ms
+                           : 0.0);
+    }
+    Log(g_log, " overflow %lu\n", g_dxa_site_overflow);
+  }
   if (g_d3dx_preshadow)
     Log(g_log,
         "# D3DX preshader shadow at %.1f s: unchanged-input runs checked %lu, "
