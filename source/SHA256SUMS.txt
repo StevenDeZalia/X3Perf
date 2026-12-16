@@ -1,18 +1,18 @@
-# X3Perf 1.19.14 - SHA-256 of the files in C:\X3Logs\X3Perf\1.19.14\ (written by build.bat Tue 12/15/2026 15:05:32.98)
-# Check with: ..\verify.bat 1.19.14
-de7521a9e3fb7d682346ebf1c3491328b926d5977908edf45e2c86ad2ff953dc  build.bat
-689dea8668cac0b8cd72c06d181387d8f240d34e8f7a7a6e0a04dbcabc79d7d6  HOTKEYS.txt
-c1b24b6e1ffd16c16c22185918f9c8608b3fbe4c2c1e6a042733612316ba3a8c  README.md
+# X3Perf 1.19.15 - SHA-256 of the files in C:\X3Logs\X3Perf\1.19.15\ (written by build.bat Wed 12/16/2026  9:51:51.89)
+# Check with: ..\verify.bat 1.19.15
+9b3aace4757c1989629db874771eff7edf9a19e6b07425fcc46c242a85dbf9e1  build.bat
+c1d40ac36d86c1a228728a71378845e2afbe81e2defb31504a8d708b9db84cd3  HOTKEYS.txt
+a5f2d8dc43d83a5b35a676cbc148a6be77a09917d49a7e7a51c4d83e4df866e8  README.md
 3c4e16fdd0091ad86071978ea481627036ef59a3845560bf00c509e82f49f122  Slerp.h
 14f40aeefac1e6a37fc6186c9ba9d9530cd836140dcac1b5d780a3d7801c8214  SlerpAVX.cpp
 0872a02d299eea7b37c9a91e2fc65528d5c9ea1f0efe959961939f36406694e3  SlerpFast.inl
 f206a8cf40f3bbd5121c4f864be6b916f3ac64c10b6988f2e7b2f860419ac4fd  SlerpPort.cpp
 c5ef0a71601c72d572ea1fa03c29610d0664bdbfb3f76c63d8d0a7613facb49f  SlerpSSE2.cpp
-80c8bff2c49903e8832a220bb0249e97a696738f2253caf8ac8fe375dafcf341  X3Perf.cpp
-a2ae95f5fa08f047fd060a75b330b324bd0a524a50797cd2ad875aab2435854b  X3Perf.dll
-70fa8fbb309cc15ae29303951eff29324081fbbb941fc8223fb42c3b151da1ea  X3Perf.ini
+2cfe7ec8682d77ceb7d500061582d0af11baf48cc048a2fa7751d38b46944e49  X3Perf.cpp
+a1fc0763ae65762db1667bf4a6fa6d5eb3ab8e45fa69b9cfba8aadb16869ff2d  X3Perf.dll
+d3d128227de669da13a5c03f621d6da943afb10dd2651dd247937ef047b40529  X3Perf.ini
 e53cc53a01a44308d11e8953f69932fcbb41a9efb0b5ecd9049812d4d97ff527  X3PerfInject.cpp
-1db73b7029f6ae3fbfe9c1b31377c899cf7980b7fa71201edc755a1ffb61d87a  X3PerfInject.exe
+fee307865e74508dd552e74f4a7ca3b56034d37f8f0f455ae871223533292b0c  X3PerfInject.exe
 108f3a90d4dbbfb071e9ada1be5aabeb8b145458816c08474ed4cb34bb0bd4f1  src\cached_walk.inc
 0c30ce7c3945db15f535387d5b93d61338570732a595d8b565e48ad8a26f46d5  src\census.inc
 353e17697fb3480df0cbd0b2df2073737a0a604834aa4c82d8a7a404c7ccfe7d  src\change_hooks.inc
@@ -23,10 +23,10 @@ f0e14e7e6269ace4f9cacfc81522f0ecd871b3fab61296557a703339763326e2  src\collision.
 ff14aba3875263b9c5e3a4f59913aa8f34b5502e7011665046928d2c382f502d  src\d3dx_exports.inc
 2a5c3625e610dad37d1cdbd6efbef5b15a137b710b470bbeaaf4fbd8067bf4a7  src\d3dx_preskip.inc
 80eec3fa68a031b6670c7be66b61e221d7e030f76d4ce295d14745885b588fe7  src\d3dx_profile.inc
-80007b168f639f37dc8ef668a1f26cebf1f88b4e514bec9cb803aed2258f47b8  src\driver.inc
+2cfa8dd37e278d72454cade52cea4adb96055ba0c295bdc7ba9569ff1bdf3679  src\driver.inc
 81a510adef612dd974923005b33d13ce10d8def8cd50ed25f6ba589d91c0f7c0  src\frame_timing.inc
 425b6e724e521d6e3fb7aabff83abb65dbe315c7554225197e6653f794358b2f  src\frame_window.inc
-0377cbf1242187862367490918ea89b7e2fd9cb89c45a966e0216ccdd842981c  src\install.inc
+93f6522bc9c869428693c3c01223e9c20f3abc5aa4f55912ece5a97ee0f5e8ea  src\install.inc
 e50cfb71f8241235a3c9d6bef7b2ddee0be53f4c6502a8e6bf22dd478f61c05e  src\key_hints.inc
 e03128d08b24e23d29337f97123c3cbb68bd1de6612a9dcaaae1203859eec514  src\math_speech.inc
 f371f057d78bc9d1d13fe5598301aa7e0386b30b6564f9e57e1d272658b1dfe0  src\patching.inc
@@ -37,11 +37,11 @@ ec7b32fe1d49f881844c1558d4e6aa46d859e90166686945345b8f0744984673  src\ui.inc
 a1e9a71186e1a305fad47f2ae31667d8afdc142593d9fa3e5d77101fe2063534  src\walk.inc
 f6e7304c6f5e7c5dfa40e39edf94fd6e5cec7fc81041296ba2f27b33e8d2dcba  src\walk_extras.inc
 428ecd1d9fbeae3091e56906a3eada7b56b36f26b1795d078c661c6994ceaecd  src\writer_trace.inc
-# Sealed 2026-12-15 after testing: preshader skip with automatic A/B (30 s on / 30 s off). Session 15:08, 32.1 min, about 30 min standing still then one battle (~90 s, peak 1,430 objects): all safety counters 0. Skip: 3,072,327 runs skipped, 48,767 checked (every 64th), 0 differences; never turned off. EvaluatePreShader time per frame, off vs on: calm 0.049 / 0.042 ms; battle 700+ objects 0.349 / 0.222 ms (-0.13); by object count 900s 0.32 / 0.23, 1100s 0.39 / 0.23, 1200s 0.48 / 0.23, 1300s 0.62 / 0.23 ms (-0.39). Frame time not comparable in this run: the on phase fell in the battle's build-up and the off phase in its wind-down. No visual problems reported by the tester. Meets ROADMAP R-1 step 2c's confirm condition on EvaluatePreShader time; frame-time effect to be measured overnight (overnight-1.19.14). Final logs:
-8f15881adf801e2532675efdfda4ae2f69afad786d75fb2ab40bbbfd9bab27cb  X3Perf.log
-afdd35812597110c6da847fe7e0350aff9281ccba82ad4f2bffb56cf56d41eec  X3Perf-preskip.log
-ffe15c3d08e256fc0ee8d50ba21bb1cddabc396b67bd3b69d5dfce8c578d0a36  X3Perf-cache.log
-8fa32076c9085ff27d3a86c81db7e2dac84ab2cdec3e76c7ddeb36201cdc8256  X3Perf-collide.log
-a196067b347ae9c87e5e6eac907f8765d9f454cf6890b180dc8d8d8d249fd7b7  X3Perf-compare.log
-9c11afde23235e1332fcb733183a2db6bf848af9027299e4d069f915a8e7b16c  X3Perf-exports.log
-125b2c6903ec4e612c399deb02b6ec13ec51429647b7c94404510f27a87ad933  X3Perf-input.log
+# Sealed 2026-12-16 after testing: preshader skip on by default. compare.bat 1.19.14 1.19.15: .text 1 byte (default push 0 -> push 1), .rdata 14 bytes (version text); injector .rdata 3 bytes (version text), .text identical. Session 09:58, 8.8 min, calm + one battle (peak 1,268 objects): all safety counters 0 (393 safety checks); skip always on (no A/B): 2,787,975 runs skipped, 44,253 checked, 0 differences; EvaluatePreShader 0.236 ms per frame at 700+ objects. No visual problems (tester). Final logs:
+b7ed58298def20da13d8b71eaadd5a92b70184a51dc0ce8692920778cc8008f6  X3Perf.log
+a940d10d353925615fb0200af1d9aa8b3b3ea460e07ccdc2e994e5578b4902aa  X3Perf-preskip.log
+6a794f154a77bdfb479217176ef211e526cf4d1442cfb76f773aa897a279a5c9  X3Perf-cache.log
+ebf63a457638af5105fa29d17337ce3475885d0eeb1de2a1a20d3c43245d8aeb  X3Perf-collide.log
+85770bbb876da14425d40c87fc79e603d2107ce36d0a49b02f8e49e0f20eb4ab  X3Perf-compare.log
+daebcd2c989ab2ae06fd1271fdbe05a8dbbcc7014c39a20ac6f630c63254f355  X3Perf-exports.log
+960289906aadcb806c901f3dd263a3535e014fddc2f44de14aea58236fff473b  X3Perf-input.log

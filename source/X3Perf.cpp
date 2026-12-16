@@ -54,11 +54,10 @@
 //   (development standards). The long version history that used to open this file is in
 //   CHANGELOG.md and in the sealed 1.18.3 folder.
 //
-// Version 1.19.14: preshader skip (D3DXPreSkip=1). A preshader run whose inputs have not changed
-// since the pass last ran is skipped (1.19.13: 1,993,100 such runs, outputs always identical);
-// every 64th is still run and compared. D3DXPreSkipAB switches it on and off for an A/B. Built
-// from 1.19.13. One compilation unit by decision 0008. Inline assembly, signature tables, the
-// assembly macros and this header are excluded from formatting. Runtime text says 1.19.14.
+// Version 1.19.15: the preshader skip (1.19.14) is on by default (built-in D3DXPreSkip=1), after
+// overnight-1.19.14: 17.8 h, 0 differences in 2.4 million checks, battle frames 1.9% faster.
+// Built from 1.19.14. One compilation unit by decision 0008. Inline assembly, signature tables,
+// the assembly macros and this header are excluded from formatting. Runtime text says 1.19.15.
 // ===========================================================================================
 // clang-format on
 
