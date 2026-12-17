@@ -54,11 +54,11 @@
 //   (development standards). The long version history that used to open this file is in
 //   CHANGELOG.md and in the sealed 1.18.3 folder.
 //
-// Version 1.19.17 (measurement): CEffect::EvaluateAssignment, the other caller of the preshader
-// interpreter, is counted and timed (D3DXAssignMeasure=1): runs, runs with no changed input, runs
-// without inputs, and callers. Built from 1.19.16. One compilation unit by decision 0008. Inline
-// assembly, signature tables, the assembly macros and this header are excluded from formatting.
-// Runtime text says 1.19.17.
+// Version 1.19.18 (measurement): repeated SetVector / SetMatrix values (D3DXSetMeasure=1). Counts
+// how many preshader runs only look changed because a parameter was set again to the same value,
+// and their time. Built from 1.19.16 (1.19.17's EvaluateAssignment measurement not carried over).
+// One compilation unit by decision 0008. Inline assembly, signature tables, the assembly macros
+// and this header are excluded from formatting. Runtime text says 1.19.18.
 // ===========================================================================================
 // clang-format on
 
