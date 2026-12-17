@@ -1,28 +1,37 @@
-# X3Perf 1.19.22: system summary, display line states facts only
+# X3Perf 1.19.23: all-features A/B (whole-mod gain against the unmodified game)
 
-Built from 1.19.21 (system summary at the top of X3Perf.log, `SystemInfo`, built-in default 1;
-src/sysinfo.inc; game window found on the game thread; power mode names its setting). One
-change: the display line no longer guesses full screen or windowed.
+Built from 1.19.22 (the base: 1.19.16 plus the system summary). One change: `AllABSeconds=N`
+(built-in default 0; 60 in this folder's X3Perf.ini for the short check) switches all of X3Perf's
+speed-ups to the game's own code every N seconds and back, so one run measures the whole gain
+against the unmodified game, matched by object count.
 
-Why: 1.19.21 logged X3's window as "1600x900, borderless, not covering the screen" on a
-1920x1080 screen, but X3 was set to full screen at 1600x900. Windows 10/11 usually runs a
-Direct3D 9 full-screen game as a frameless window at the game's resolution and scales it up, so
-the desktop stays at its own mode and the window cannot tell full screen from windowed. The line
-now reads, for example: "game window 1600x900 (game thread's window), no title bar; screen
-1920x1080 at 60 Hz". The game's resolution and the screen's are what matter for performance.
+OFF phase: walk ORIGINAL (the game's walk), rotation maths x87 (the game's function), key search
+and millisecond loop original, collision off (the game's pass), controller check off, D3DX lookup
+cache bypassed, preshader skip off. ON phase: everything back as set in the ini. Every one of
+these switches was already used at runtime (hotkeys, ColABSeconds, D3DXPreSkipAB); the D3DX
+cache keeps purging released effects while bypassed, so turning it back on is safe. The hooks
+stay installed in the OFF phase, so their small pass-through cost remains and the measured gain
+is slightly understated. Switches are silent and logged in X3Perf.log ("all features OFF / ON");
+the per-second rows show the phase in the mode column (ORIGINAL = off, CACHED = on).
 
-Decision (written before the test):
-- Keep: the display line shows the game's resolution, title bar or not, and the screen mode, the
-  rest of the summary is unchanged, and the test is clean (0 safety failures, 0 cache mismatches,
-  0 skip differences, no crash).
-- Fix again: any wrong value.
+Why: the gains so far were measured one feature at a time (walk 1.9.8, collision 1.18.2,
+preshader skip overnight-1.19.14). Their combination against the unmodified game has never been
+measured in one run; the README's headline (~+20% fps calm, an estimated +11-13% in big battles)
+is partly an estimate.
 
-Check on the laptop:
+What the overnight run (AllABSeconds=210) will report, decided before the run: frame time ON vs
+OFF matched by 100-object bins (calm and each battle bin), the first 5 s after each switch left
+out (the cache rebuilds after switching ON), plus walk and collision time per phase. It is a
+measurement, so there is no keep / reject decision; the result replaces the estimates in
+PERFORMANCE.md and README.md.
+
+Check on the laptop (short, before the overnight run):
 1. Run build.bat in this folder.
-2. From C:\X3Logs\X3Perf run:  .\compare.bat 1.19.21 1.19.22   (instructions DIFFER slightly: the
-   display line's code)
-3. Test: load the test save, inject, hear "1 point 19 point 22 ready". Run
-   x3perf.3mindelay.battle and let it finish. Exit the game. (No charger step: the power lines
-   passed in 1.19.20 and 1.19.21.)
-   Pass: "# system: display: game window 1600x900 (...), no title bar; screen 1920x1080 at 60 Hz";
-   0 unsafe and 0 safety failures; skip differences 0; no crash.
+2. From C:\X3Logs\X3Perf run:  .\compare.bat 1.19.22 1.19.23   (instructions DIFFER: the A/B
+   controller in the driver and a bypass flag in the D3DX cache)
+3. Test: load the test save, inject, hear "1 point 19 point 23 ready". Run
+   x3perf.3mindelay.battle and let it finish (about 7 minutes: several 60 s phases, calm and in
+   battle). Exit the game.
+   Pass: X3Perf.log has "all features OFF" / "ON" lines every 60 s and the rows alternate
+   ORIGINAL / CACHED; nothing looks wrong on screen at the switches; 0 unsafe and 0 safety
+   failures; D3DX cache mismatches 0; skip differences 0; no crash.

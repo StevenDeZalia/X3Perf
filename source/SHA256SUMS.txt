@@ -1,48 +1,48 @@
-# X3Perf 1.19.22 - SHA-256 of the files in C:\X3Logs\X3Perf\1.19.22\ (written by build.bat Thu 12/17/2026 14:16:20.02)
-# Check with: ..\verify.bat 1.19.22
-ecd46968c8bc8f81f776e912ac9e0147545dedf1c383c8a6a24a9208bcf265ad  build.bat
-8d9e81c7a46a408ddb82379363f75b804ec538a3c7e866d17f66f65b9fc57622  HOTKEYS.txt
-7d32cef74b755d5492e1ef3a5c33c4721ed4b54a8868db848e132911b24dbab4  README.md
+# X3Perf 1.19.23 - SHA-256 of the files in C:\X3Logs\X3Perf\1.19.23\ (written by build.bat Thu 12/17/2026 15:30:06.95)
+# Check with: ..\verify.bat 1.19.23
+91beae2d0dd9d9edaeb5ad158094d633cb33fa3df94838c54cc54b24b66430fb  build.bat
+6e172061980398dc992813f889c8e7946d18929ea5490b8fce6fe00773261e19  HOTKEYS.txt
+35cf21952a8ebe51610974ad60002b58d43bac082bc9164c70bdd055ee7984b0  README.md
 3c4e16fdd0091ad86071978ea481627036ef59a3845560bf00c509e82f49f122  Slerp.h
 14f40aeefac1e6a37fc6186c9ba9d9530cd836140dcac1b5d780a3d7801c8214  SlerpAVX.cpp
 0872a02d299eea7b37c9a91e2fc65528d5c9ea1f0efe959961939f36406694e3  SlerpFast.inl
 f206a8cf40f3bbd5121c4f864be6b916f3ac64c10b6988f2e7b2f860419ac4fd  SlerpPort.cpp
 c5ef0a71601c72d572ea1fa03c29610d0664bdbfb3f76c63d8d0a7613facb49f  SlerpSSE2.cpp
-4dd14c81a930da9a0946ef33fa39f9a6579e0004dc172d6a348ec140acc2a1d3  X3Perf.cpp
-bd0a8f978eb1b64df2028ed2826ea51ac2f89d6d8d3cb64891afbd517dd10845  X3Perf.dll
-f57f90aa1fc85695193714c54e53cc6f3e481aad9bbcb6439308c3ed669bb9a3  X3Perf.ini
+5703bc2f6a803e426118290f3026dcb646f33b6258e1fb416619531ab8b83973  X3Perf.cpp
+5ddd508f3853704aedfbc1f1410e98cb05503ec4e3383703010d3e13697b1693  X3Perf.dll
+b5c2656960936b6a77783285b4fb7ad953c7a8aee7fdf9b9099dbd4e8b59fe24  X3Perf.ini
 e53cc53a01a44308d11e8953f69932fcbb41a9efb0b5ecd9049812d4d97ff527  X3PerfInject.cpp
-8460e225b553cbfd2c0f41f2f8c34604c1bd941cdca2a18002696b897dd55ded  X3PerfInject.exe
+9eeb340aa9f271f7ebd9900f2dc8686d9abe547de132062a48a5030b5c65642c  X3PerfInject.exe
 108f3a90d4dbbfb071e9ada1be5aabeb8b145458816c08474ed4cb34bb0bd4f1  src\cached_walk.inc
 0c30ce7c3945db15f535387d5b93d61338570732a595d8b565e48ad8a26f46d5  src\census.inc
 353e17697fb3480df0cbd0b2df2073737a0a604834aa4c82d8a7a404c7ccfe7d  src\change_hooks.inc
 27922451744d93c2dcd7da0a9fa8002a81eb5bd04971993ace224759be88cd69  src\collide_hook.inc
 f0e14e7e6269ace4f9cacfc81522f0ecd871b3fab61296557a703339763326e2  src\collision.inc
 2df31f083aa85c5000d834ed72c82e7c5f28bdf178c0869e0ea87a5e5fe2c205  src\controller.inc
-3f948c8cd36ee73b287ee38d34a7d76aadf100141e0f75a75eacf8a01aaff999  src\d3dx_cache.inc
+91b4447071daa435ecc02cf13717b4918d8a89759830ec3103ab032bf8c4606c  src\d3dx_cache.inc
 ff14aba3875263b9c5e3a4f59913aa8f34b5502e7011665046928d2c382f502d  src\d3dx_exports.inc
 2a5c3625e610dad37d1cdbd6efbef5b15a137b710b470bbeaaf4fbd8067bf4a7  src\d3dx_preskip.inc
 80eec3fa68a031b6670c7be66b61e221d7e030f76d4ce295d14745885b588fe7  src\d3dx_profile.inc
-940fe5d0af29142432858781e318cc88bf0999d957bd35c8839fdb2d5353d906  src\driver.inc
+b11d1b37dece535eca3dfa6b0e07667d3c6c758b1a6ddfc697b5e8c84013afaf  src\driver.inc
 81a510adef612dd974923005b33d13ce10d8def8cd50ed25f6ba589d91c0f7c0  src\frame_timing.inc
 21e7c8f3ba048a7107e599a682fc1c39c059c3942d9575c2de35b5812411b83b  src\frame_window.inc
-efb4d09a5129ee232c47f1b6679ceb221bfa1951f147f471ef5f05aa777185af  src\install.inc
+2a5e27c18c4fccef2b07b5acb50005aa870f660f97f212fb2b731cf0be0de785  src\install.inc
 e50cfb71f8241235a3c9d6bef7b2ddee0be53f4c6502a8e6bf22dd478f61c05e  src\key_hints.inc
 e03128d08b24e23d29337f97123c3cbb68bd1de6612a9dcaaae1203859eec514  src\math_speech.inc
 f371f057d78bc9d1d13fe5598301aa7e0386b30b6564f9e57e1d272658b1dfe0  src\patching.inc
 fe11e259a63533c591c6a6fe46c49fe26af1f5aebdfbfa22d5e3bf4ad4f0e99c  src\profiler.inc
 753f651f03d0d9bc167455d858094342a5b54a1a87728e6f4f02d9bddae87d92  src\shots.inc
 ffd0335d03d75e40722b278305fc0dede5bb776228df60e6fce9ece4398a023f  src\state.inc
-e08b817b43324c4241d43cf65aa6b025bdf2bdedb90d04f7e456cfe2ac44ca7b  src\sysinfo.inc
+6292daf95fc4bf20b316cec138995a15ad644ee621792eb996d52b666749e72c  src\sysinfo.inc
 ec7b32fe1d49f881844c1558d4e6aa46d859e90166686945345b8f0744984673  src\ui.inc
 a1e9a71186e1a305fad47f2ae31667d8afdc142593d9fa3e5d77101fe2063534  src\walk.inc
 f6e7304c6f5e7c5dfa40e39edf94fd6e5cec7fc81041296ba2f27b33e8d2dcba  src\walk_extras.inc
 428ecd1d9fbeae3091e56906a3eada7b56b36f26b1795d078c661c6994ceaecd  src\writer_trace.inc
-# Sealed 2026-12-17 after testing: system summary, display line states facts only. Session 14:18, 5.6 min, calm with a charger unplug and plug-in, then one battle (peak 1,562 objects): all safety counters 0 (255 safety checks), 0 uncovered; D3DX cache 0 mismatches in 168,853 checks; preshader skip 30,337 checked, 0 differences. Display: game window 1600x900, no title bar; screen 1920x1080 at 60 Hz. Power changes logged with the setting that applied (on-battery / plugged-in). Passed: all summary values confirmed. Final logs:
-e9ac2b18022237b7cba0e6de2d639aa073e47ca7e0f07535b00c2d3386fd2516  X3Perf.log
-51ab5cead019154db601b31687a9578d33f7ce514555ed9d2ba109a1610185ec  X3Perf-preskip.log
-60aebb148caef3eab01bcc0afdf89d4475330b11938115acdf6625ed828b5119  X3Perf-cache.log
-a37a2ced8c3d5c192099ed243bb3cb0dc5f8bc2b66d17fa7ad367b2a4c0aab20  X3Perf-collide.log
-0a9279e9251ae816c213fe88193bf25ccda3cd71fbe8ca08afb8ee5c7638c8d5  X3Perf-compare.log
-09b39fab57c02eedcbad48f6bee91c378d1900fa933693086fa7334533b91270  X3Perf-exports.log
-74feb38f2641e51f85a581812124f85970ee519ec4a8e140f0ca1f6bbb8de8fb  X3Perf-input.log
+# Sealed 2026-12-17 after testing: all-features A/B (AllABSeconds=60 in this ini). Session 15:31, 7.2 min, calm + one battle (x3perf.3mindelay.battle, peak 1,629 objects): 7 switches on schedule (OFF at 62 s, then every 60 s), rows alternate ORIGINAL / CACHED, collision 0 / 2; safety failures 0 (182 safety checks), 0 uncovered, snap_unsafe 0 (snap_diff 7 in one second at the 1,629-object peak, as in the overnight runs: diagnostic, not a failure); D3DX cache 0 mismatches (5.85 million lookups bypassed in the OFF phases); preshader skip 29,799 checked, 0 differences. Too short to quote a gain (calm 12.81 ms off vs 9.51 ms on; battle bins only seconds). Passed; the measurement is overnight-1.19.23. Final logs:
+a3a7dc31dbeed7cc41e75ba307ee8b53d39dc1262732245bf464ab5b81054665  X3Perf.log
+88d2ab94dbfb25cd3ec5e18ae9a01cc15219aa3d50fdc750bff1361a2884e313  X3Perf-preskip.log
+3201d06744332643f9aa67d1bf6c3f7c2e06aec622be039341c76ebff38b722a  X3Perf-cache.log
+fab74c89f9022e56dd3e6274e5b9b9ba89ec25167f2e359a124cbbc2170acf29  X3Perf-collide.log
+2270644925750efc8e5152d9ec3003c754586718575a3c97bef77f438cdbcf9f  X3Perf-compare.log
+191606e738cdfb8a6c87c2aa72d3d262c5b87e2d70e7b119e0ea1bce8808cb25  X3Perf-exports.log
+f0b64d3fd5130ef4015e22ff556d0ecab32f573565a06236ee79c809631e306f  X3Perf-input.log

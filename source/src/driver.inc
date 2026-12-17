@@ -3,7 +3,71 @@
 // standalone file: it relies on the declarations of the files included before
 // it.
 
+// v1.19.23: automatic A/B of everything (AllABSeconds=N). Every N seconds all
+// of X3Perf's speed-ups switch to the game's own behaviour together and back:
+// walk ORIGINAL (the game's walk), rotation maths x87 (the game's function),
+// key search and millisecond loop original, collision off (the game's pass),
+// controller check off, D3DX lookup cache bypassed, preshader skip off. The
+// hooks stay installed, so the OFF phase still carries their small
+// pass-through cost and the measured gain slightly understates the real one.
+// Switches are silent (no speech) and logged in X3Perf.log; the per-second
+// rows show the phase in the mode column (ORIGINAL = OFF, CACHED = ON).
+static int g_all_ab_secs;  // 0 = off
+static bool g_all_ab_off;  // true during an OFF phase
+static ULONGLONG g_all_ab_last;
+struct AllAbSaved {
+  int mode, key_fast, ms_fast, col_mode, xin_mode;
+  bool dxk_active;
+};
+static AllAbSaved g_all_ab_saved;
+static void AllAbSwitch(ULONGLONG now) {
+  FlushWindow(now);  // close the second under the old phase
+  if (g_xin_ok) XinFlush(now);
+  if (!g_all_ab_off) {
+    g_all_ab_saved.mode = g_mode;
+    g_all_ab_saved.key_fast = g_key_fast;
+    g_all_ab_saved.ms_fast = g_ms_fast;
+    g_all_ab_saved.col_mode = g_col_mode;
+    g_all_ab_saved.xin_mode = g_xin_mode;
+    g_all_ab_saved.dxk_active = g_dxk_active;
+    g_mode = kModeOriginal;
+    g_math_active = kMathX87;
+    g_key_fast = 0;
+    g_ms_fast = 0;
+    g_col_mode = 0;
+    g_xin_mode = 0;
+    g_dxk_active = false;
+    g_dxc_ab_off = true;
+    g_all_ab_off = true;
+  } else {
+    g_mode = g_all_ab_saved.mode;
+    g_math_active = ResolvePath(g_math_path);
+    g_key_fast = g_all_ab_saved.key_fast;
+    g_ms_fast = g_all_ab_saved.ms_fast;
+    g_col_mode = g_all_ab_saved.col_mode;
+    g_xin_mode = g_all_ab_saved.xin_mode;
+    g_dxk_active = g_all_ab_saved.dxk_active;
+    g_dxc_ab_off = false;
+    g_all_ab_off = false;
+  }
+  Log(g_log, "# %.1f s: all features %s (automatic A/B every %d s)\n",
+      (now - g_start_tick) / 1000.0,
+      g_all_ab_off ? "OFF (game's own code)" : "ON", g_all_ab_secs);
+}
+static void AllAbTick(ULONGLONG now) {
+  if (g_all_ab_secs <= 0) return;
+  if (!g_all_ab_last) {
+    g_all_ab_last = now;
+    return;
+  }
+  if (now - g_all_ab_last < static_cast<ULONGLONG>(g_all_ab_secs) * 1000)
+    return;
+  g_all_ab_last = now;
+  AllAbSwitch(now);
+}
+
 static void PollHotkey(ULONGLONG now) {
+  AllAbTick(now);  // v1.19.23
   bool mods = (GetAsyncKeyState(VK_CONTROL) & 0x8000) &&
               (GetAsyncKeyState(VK_SHIFT) & 0x8000);
   bool down = mods && (GetAsyncKeyState(VK_F9) & 0x8000);
@@ -198,7 +262,7 @@ static void __cdecl Hook_Driver(void) {
     MathSpoken(math, sizeof(math));
     _snprintf_s(
         say, sizeof(say), _TRUNCATE,
-        "X 3 Perf 1 point 19 point 22 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s",
+        "X 3 Perf 1 point 19 point 23 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s",
         kWalkSpoken[g_mode], g_math_ok ? math : "Math: off",
         g_math_ok && g_math_compare_active ? " Compare on." : "",
         (g_census && g_chg_ok) ? " Cache compare on." : " Cache compare off.",

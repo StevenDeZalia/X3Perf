@@ -101,6 +101,13 @@ static DWORD WINAPI InstallThread(LPVOID) {
   if (g_xin_retry_ms < 1) g_xin_retry_ms = 1;
   if (g_col_mode < 0 || g_col_mode > 2) g_col_mode = 2;
   g_col_ab_secs = GetPrivateProfileIntA("X3Perf", "ColABSeconds", 0, ini);
+  g_all_ab_secs = GetPrivateProfileIntA("X3Perf", "AllABSeconds", 0,
+                                        ini);  // v1.19.23
+  if (g_all_ab_secs < 0) g_all_ab_secs = 0;
+  if (g_all_ab_secs > 0) {  // it switches collision and the skip itself
+    g_col_ab_secs = 0;
+    g_d3dx_preskip_ab = 0;
+  }
   g_col_skip_min = GetPrivateProfileIntA("X3Perf", "ColSkipMinObjects", 0,
                                          ini);  // v1.15.3 (v1.17: default 0)
   if (g_pend_mode < 0 || g_pend_mode > 2) g_pend_mode = 1;
@@ -157,31 +164,31 @@ static DWORD WINAPI InstallThread(LPVOID) {
   SYSTEMTIME st;
   GetLocalTime(&st);
   Log(g_log,
-      "# X3Perf 1.19.22 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, "
+      "# X3Perf 1.19.23 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, "
       "AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, "
       "ProjectEvery=%d\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
       kModeNames[g_mode], g_allow_replacement, math_str, g_math_compare,
       g_voice, g_census, g_project_every);
   Log(g_cmp_log,
-      "# X3Perf 1.19.22 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+      "# X3Perf 1.19.23 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_cache_log,
-      "# X3Perf 1.19.22 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+      "# X3Perf 1.19.23 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_col_log,
-      "# X3Perf 1.19.22 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: "
+      "# X3Perf 1.19.23 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: "
       "seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and "
       "seconds,d3dx_calls_per_s,name=calls/s\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_shot_log,
-      "# X3Perf 1.19.22 shots session %04d-%02d-%02d %02d:%02d:%02d (collision "
+      "# X3Perf 1.19.23 shots session %04d-%02d-%02d %02d:%02d:%02d (collision "
       "list 0, read once per pass)\n"
       "seconds,in_flight_max,new_per_s,ended_per_s,avg_lifetime_ms,max_"
       "lifetime_ms,own_ms_per_pass,new_by_type:subtype\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_xin_log,
-      "# X3Perf 1.19.22 input session %04d-%02d-%02d %02d:%02d:%02d\n"
+      "# X3Perf 1.19.23 input session %04d-%02d-%02d %02d:%02d:%02d\n"
       "seconds,mode,calls,real_calls,cached,connected,not_connected,other_"
       "result,real_ms,real_us_max,"
       "would_cache,would_be_wrong,failed_call_wrote_state,site_4CE458,site_"
@@ -189,7 +196,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
   Log(g_dxp_log,
-      "# X3Perf 1.19.22 d3dx session %04d-%02d-%02d %02d:%02d:%02d; rows: "
+      "# X3Perf 1.19.23 d3dx session %04d-%02d-%02d %02d:%02d:%02d; rows: "
       "calls "
       "per second, ms per frame (inclusive) and repeated values of each D3DX "
       "effect method, "
@@ -197,7 +204,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
       "every 60 s the call sites with the most time\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_dxk_log,
-      "# X3Perf 1.19.22 preskip session %04d-%02d-%02d %02d:%02d:%02d; "
+      "# X3Perf 1.19.23 preskip session %04d-%02d-%02d %02d:%02d:%02d; "
       "D3DXPreSkip=%d, D3DXPreSkipAB=%d s\n"
       "seconds,frames,objects_avg,skip_on,evals,unchanged,skipped,checked,"
       "check_diff,eval_ms_per_frame\n",
@@ -222,7 +229,15 @@ static DWORD WINAPI InstallThread(LPVOID) {
   }
   Log(g_log,
       "# game: X3TC.exe at 0x400000, Steam 3.4 signatures matched\n");  // v1.19.20
-  SysInfoWrite();  // v1.19.20: system summary (SystemInfo)
+  SysInfoWrite();         // v1.19.20: system summary (SystemInfo)
+  if (g_all_ab_secs > 0)  // v1.19.23
+    Log(g_log,
+        "# all-features A/B (v1.19.23): every %d s all speed-ups switch to the "
+        "game's own code and back (starts ON; ColABSeconds and D3DXPreSkipAB "
+        "ignored)\n",
+        g_all_ab_secs);
+  else
+    Log(g_log, "# all-features A/B (v1.19.23): off (AllABSeconds=0)\n");
 
   // v1.4/v1.5: CPU features and math path
   DetectCpu();
@@ -397,7 +412,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
     g_prof_log = _fsopen(path, "a", _SH_DENYWR);
     if (g_prof_log) {
       fprintf(g_prof_log,
-              "# X3Perf 1.19.22 profile session %04d-%02d-%02d %02d:%02d:%02d; "
+              "# X3Perf 1.19.23 profile session %04d-%02d-%02d %02d:%02d:%02d; "
               "columns: table,address,samples_all,samples_in_walk\n",
               st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
       HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
