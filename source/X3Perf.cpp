@@ -55,13 +55,13 @@
 //   (development standards). The long version history that used to open this file is in
 //   CHANGELOG.md and in the sealed 1.18.3 folder.
 //
-// Version 1.19.21: 1.19.20's system summary (SystemInfo=1, built-in default on: CPU name, memory
-// per slot, graphics adapter and driver, display, Windows version and power state) with the game
-// window found on the game thread (1.19.20 missed it) and the power mode marked plugged-in or
-// on-battery setting. 1.19.20 was built from 1.19.16 (D3DX lookup cache without
+// Version 1.19.22: 1.19.20's system summary (SystemInfo=1, built-in default on: CPU name, memory
+// per slot, graphics adapter and driver, display, Windows version and power state); 1.19.21
+// found the game window on the game thread and named the power-mode setting; 1.19.22's display
+// line states only the window size, title bar or not, and the screen mode. 1.19.20 was built from 1.19.16 (D3DX lookup cache without
 // GetTechniqueByName; preshader skip on by default). One compilation unit by decision 0008.
 // Inline assembly, signature tables, the assembly macros and this header are excluded from
-// formatting. Runtime text says 1.19.21.
+// formatting. Runtime text says 1.19.22.
 // ===========================================================================================
 // clang-format on
 

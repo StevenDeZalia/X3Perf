@@ -336,7 +336,9 @@ static void SysGraphics(char* sum, size_t sum_n) {
 // game thread (first once-a-second tick), from that thread's own windows; any
 // owner allowed (1.19.20 skipped owned windows and missed X3TC's). If nothing
 // is found, every window of the process is listed with the reason it was
-// skipped (visible, owned, client size, class; no titles).
+// skipped (visible, owned, client size, class; no titles). v1.19.22: the
+// line states the window size, title bar or not, and the screen mode, without
+// guessing full screen or windowed.
 // ---------------------------------------------------------------------------
 struct SysWinFind {
   HWND best;
@@ -417,21 +419,18 @@ static void SysDisplay(void) {
     if (n == 0) Log(g_log, "# system: display: the process has no windows\n");
     return;
   }
-  RECT cr, wr;
+  // v1.19.22: facts only. 1.19.21 called X3's full-screen 1600x900 window
+  // "borderless, not covering the screen": Windows 10/11 usually shows a
+  // Direct3D 9 full-screen game as a frameless window at the game's
+  // resolution and scales it up, so the desktop keeps its own mode and the
+  // window alone cannot tell full screen from windowed.
+  RECT cr;
   GetClientRect(f.best, &cr);
-  GetWindowRect(f.best, &wr);
   LONG style = GetWindowLongA(f.best, GWL_STYLE);
-  const char* kind;
-  if ((style & WS_CAPTION) == WS_CAPTION)
-    kind = "windowed";
-  else if (have_mon && wr.left == mi.rcMonitor.left &&
-           wr.top == mi.rcMonitor.top && wr.right == mi.rcMonitor.right &&
-           wr.bottom == mi.rcMonitor.bottom)
-    kind = "full screen or borderless covering the screen";
-  else
-    kind = "borderless, not covering the screen";
   Log(g_log, "# system: display: game window %ldx%ld (%s), %s; screen %s\n",
-      cr.right - cr.left, cr.bottom - cr.top, found_by, kind, screen);
+      cr.right - cr.left, cr.bottom - cr.top, found_by,
+      (style & WS_CAPTION) == WS_CAPTION ? "with title bar" : "no title bar",
+      screen);
 }
 
 // ---------------------------------------------------------------------------
@@ -633,7 +632,7 @@ static void SysInfoWrite(void) {
     return;
   }
   Log(g_log,
-      "# system summary (v1.19.21): read on this computer at injection; no "
+      "# system summary (v1.19.22): read on this computer at injection; no "
       "names, serial numbers or folder paths\n");
   char win[64], cpu[64], mem[96], gpu[200];
   SysWindows(win, sizeof(win));

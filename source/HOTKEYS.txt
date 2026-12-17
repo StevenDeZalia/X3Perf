@@ -1,4 +1,4 @@
-X3Perf 1.19.21 - KEYBOARD SHORTCUTS
+X3Perf 1.19.22 - KEYBOARD SHORTCUTS
 ==================================
 All shortcuts are Ctrl + Shift + a key (a function key, or Insert), pressed while the game is in front.
 Each press is announced by voice and written to X3Perf.log ("# <time> s: ...").
@@ -35,9 +35,9 @@ Ctrl+Shift+F8      Math compare (check mode)       Off         Off <-> On       
 Automatic switching (no key): ColABSeconds in X3Perf.ini (0 here = off). When set, Collision
 switches On <-> Off by itself every that many seconds (used for unattended A/B runs).
 
-1.19.21 = 1.19.20 (system summary at the top of X3Perf.log; SystemInfo in X3Perf.ini; no
-shortcut) with the game-window line fixed: same shortcuts as 1.18.3 and the 1.19 builds. It
-announces itself as "1 point 19 point 21".
+1.19.22 = 1.19.21 (system summary at the top of X3Perf.log; SystemInfo in X3Perf.ini; no
+shortcut) with the display line stating facts only: same shortcuts as 1.18.3 and the 1.19
+builds. It announces itself as "1 point 19 point 22".
 The D3DX profile, cache, preshader shadow and preshader skip have no shortcut (set them in
 X3Perf.ini): set them in X3Perf.ini (restart the game).
 
