@@ -1,20 +1,20 @@
-# X3Perf 1.19.19 - SHA-256 of the files in C:\X3Logs\X3Perf\1.19.19\ (written by build.bat Thu 12/17/2026 10:35:27.76)
-# Check with: ..\verify.bat 1.19.19
-e3bb5e6cb63bd5318fb95d90881e968e7d336b0c798588141aa50b7085f11fe4  build.bat
-26101ce12a57b46e89cc3f6c62465b22af692bffbec2b0243e859dc0859c9f2e  HOTKEYS.txt
-22e4d278100a08e684d337176c60784b19071229403fb1ec298183798b729ece  README.md
+# X3Perf 1.19.20 - SHA-256 of the files in C:\X3Logs\X3Perf\1.19.20\ (written by build.bat Thu 12/17/2026 12:39:58.03)
+# Check with: ..\verify.bat 1.19.20
+aac5e9b7e7a91ae36c18ebf5b39e8c407eda9fed905338625a1e453a91563ef9  build.bat
+05ff4c8751e9e29dc675355252678a576dae6b45b4857feb9b1b977a78eba7b8  HOTKEYS.txt
+b0b90d95ba74876b239c86f901c04ba7d2623ae67e9ecac10b491502f50bb2ef  README.md
 3c4e16fdd0091ad86071978ea481627036ef59a3845560bf00c509e82f49f122  Slerp.h
 14f40aeefac1e6a37fc6186c9ba9d9530cd836140dcac1b5d780a3d7801c8214  SlerpAVX.cpp
 0872a02d299eea7b37c9a91e2fc65528d5c9ea1f0efe959961939f36406694e3  SlerpFast.inl
 f206a8cf40f3bbd5121c4f864be6b916f3ac64c10b6988f2e7b2f860419ac4fd  SlerpPort.cpp
 c5ef0a71601c72d572ea1fa03c29610d0664bdbfb3f76c63d8d0a7613facb49f  SlerpSSE2.cpp
-979f132b3954a2e50f5400cd25791f842807b04611e8c8b4a275272ab4b106b2  X3Perf.cpp
-883997eb07b5d9839a488e86f932c00bb9a50592a9c5999722191a2423ce3b9c  X3Perf.dll
-e3cd47d67d0700b33a3f6d2fff1429ec9ed3754553e30232824fee1e72895d5c  X3Perf.ini
+64e0b8e2c57a05842c9aa0d14ee7e5bd1029e51fe4f4a75535524970ff09c5e2  X3Perf.cpp
+cd7f909cc783cf5bbc5116d8d25133f12380070ac80c489a30ba1e381b79b056  X3Perf.dll
+fd8cd8c1bb4e7aad26d5b80d0e8170fb827bd4803998a526368ed919107f34f6  X3Perf.ini
 e53cc53a01a44308d11e8953f69932fcbb41a9efb0b5ecd9049812d4d97ff527  X3PerfInject.cpp
-9459f8e4fb1f9e81530f36bfea4ac92d5a46c7be625a0b226cb16dab882196dd  X3PerfInject.exe
+16ba5d1933635c43163118fa32fd899b5711f2285e0792c712fa1456554424db  X3PerfInject.exe
 108f3a90d4dbbfb071e9ada1be5aabeb8b145458816c08474ed4cb34bb0bd4f1  src\cached_walk.inc
-7d9c253263a509e9eaa9756c1fe06973403194b033e8f3fc4cae20fa8835a78f  src\census.inc
+0c30ce7c3945db15f535387d5b93d61338570732a595d8b565e48ad8a26f46d5  src\census.inc
 353e17697fb3480df0cbd0b2df2073737a0a604834aa4c82d8a7a404c7ccfe7d  src\change_hooks.inc
 27922451744d93c2dcd7da0a9fa8002a81eb5bd04971993ace224759be88cd69  src\collide_hook.inc
 f0e14e7e6269ace4f9cacfc81522f0ecd871b3fab61296557a703339763326e2  src\collision.inc
@@ -23,26 +23,26 @@ f0e14e7e6269ace4f9cacfc81522f0ecd871b3fab61296557a703339763326e2  src\collision.
 ff14aba3875263b9c5e3a4f59913aa8f34b5502e7011665046928d2c382f502d  src\d3dx_exports.inc
 2a5c3625e610dad37d1cdbd6efbef5b15a137b710b470bbeaaf4fbd8067bf4a7  src\d3dx_preskip.inc
 80eec3fa68a031b6670c7be66b61e221d7e030f76d4ce295d14745885b588fe7  src\d3dx_profile.inc
-c2772bf7ec6f7e88df45916bbb18d3860591681955187d2bc7a468f596c42078  src\driver.inc
+f52eabc4d3c9f23c8c8eb6a56010a8875b8253fb2ec7f17577204c972a232d05  src\driver.inc
 81a510adef612dd974923005b33d13ce10d8def8cd50ed25f6ba589d91c0f7c0  src\frame_timing.inc
-f80a2ee0e25878ded50a5637c6ade38c1a3fe6c564dff422e53340064ece39b5  src\frame_window.inc
-f6640dba198ff31359b2877f0c86dfd238bf81ec3fcbb92d85d8d864165e7a52  src\install.inc
+21e7c8f3ba048a7107e599a682fc1c39c059c3942d9575c2de35b5812411b83b  src\frame_window.inc
+2b8bb77dae8fb68810026da33ceb35ff6efd2a144e7b9c76af175fe391ace73c  src\install.inc
 e50cfb71f8241235a3c9d6bef7b2ddee0be53f4c6502a8e6bf22dd478f61c05e  src\key_hints.inc
 e03128d08b24e23d29337f97123c3cbb68bd1de6612a9dcaaae1203859eec514  src\math_speech.inc
 f371f057d78bc9d1d13fe5598301aa7e0386b30b6564f9e57e1d272658b1dfe0  src\patching.inc
 fe11e259a63533c591c6a6fe46c49fe26af1f5aebdfbfa22d5e3bf4ad4f0e99c  src\profiler.inc
 753f651f03d0d9bc167455d858094342a5b54a1a87728e6f4f02d9bddae87d92  src\shots.inc
 ffd0335d03d75e40722b278305fc0dede5bb776228df60e6fce9ece4398a023f  src\state.inc
+ce79fce00426cbf8a62bea8aacb4a96e57612af220799e02925e1d8c6bcb54ed  src\sysinfo.inc
 ec7b32fe1d49f881844c1558d4e6aa46d859e90166686945345b8f0744984673  src\ui.inc
 a1e9a71186e1a305fad47f2ae31667d8afdc142593d9fa3e5d77101fe2063534  src\walk.inc
 f6e7304c6f5e7c5dfa40e39edf94fd6e5cec7fc81041296ba2f27b33e8d2dcba  src\walk_extras.inc
 428ecd1d9fbeae3091e56906a3eada7b56b36f26b1795d078c661c6994ceaecd  src\writer_trace.inc
-# Sealed 2026-12-17 after testing: rebuild-reason measurement (measurement only). Session 10:38, 10.1 min, calm + one battle (x3perf.3mindelay.battle, peak 1,724 objects): all safety counters 0 (473 safety checks), 0 uncovered; preshader skip 47,620 checked, 0 differences. 2,447 rebuild frames. At 800+ objects (63 s): 56.0% of frames rebuilt, rebuild walk 6.65 ms; anim, create and attach always together (one new object): new object + destroy 35.6%, list sort only 18.7%, destroy only 17.7%, new object only 14.1%; new objects and destroys cover 68.1% of rebuild frames, with sorts 99.8%; best two groups (destroy + sort) 39.8%: between ROADMAP R-6 step 1's conditions; decision after an overnight run. Not a base build: further work continues from 1.19.16. Final logs:
-3a43d35d14146d8bf5c983ea982a2cb2e2b59da9b6770ceb3075b66189e3f1e6  X3Perf.log
-fc291e224ab3a22fdb422f9a356ed54714654c4e19f57e02ecfab8d82d52fbf6  X3Perf-rebuild.log
-5beb89dbceb0cb3206f6a74ece27f0e084720b42077c0289bd1d96d71063e731  X3Perf-preskip.log
-2e07c1cf7b45f0c4e63d8b30b5f2496c2a14ccea9c6581fcf7f214c0c7b959ea  X3Perf-cache.log
-34f4ea7938aa41a9cda32b40edbdfad258618023e17d65340a5f5056d3263d65  X3Perf-collide.log
-196c697cd22c541ac4fa9dc30aa1e909c233a927636bb247503938f2b4a084fb  X3Perf-compare.log
-7852153c952ee4847974b0165fd7408d09872b60651df0278e4be741f79a081c  X3Perf-exports.log
-00d66ca5798da4acc9532662cb45eb9668c8294a184bb544ff71af7acb3a353e  X3Perf-input.log
+# Sealed 2026-12-17 after testing: system summary (SystemInfo). Session 12:44, 11.3 min, calm with the charger unplugged ~2 min, then one battle (x3perf.3mindelay.battle, peak 1,228 objects): all safety counters 0 (562 safety checks), 0 uncovered; D3DX cache 0 mismatches in 329,483 checks; preshader skip 64,657 checked, 0 differences. Summary confirmed by the owner against Task Manager and Settings (Windows 11 26H2 build 26300, i7-1265U, 2 x 16 GB soldered DDR4-3200, Iris Xe driver 32.0.101.7088, power mode Best performance on both settings); unplug and plug-in logged. Fault: game window not found (owned windows skipped); fixed in 1.19.21. Final logs:
+5371362e020a3d6e3b3f5b337c60e5704ea55e4371c66e115293261a51f833e7  X3Perf.log
+173c483540a6642c78735f4e6c6a6409fda6b0c4d5e84b214cda3eb82ef030d4  X3Perf-preskip.log
+254e64a01625a5d8228129a8b7b991ba57aea060b15b26ed4a558ee8ce44ca00  X3Perf-cache.log
+5a997a27625b1a515db1d581294deda92c51908614c4ccc5b50c66077739610e  X3Perf-collide.log
+21d0597ada7965eba0f99bc03515cd862fe8360298c898c60819877f8087b5c5  X3Perf-compare.log
+a4866c8b8705c3760a6164c7e85ffed6aad0ac6302b158441ef2e38cae2636a5  X3Perf-exports.log
+fae0296cfac0979f304a4e1db103f5b144e3051ade63d017f90de733fc4dde09  X3Perf-input.log

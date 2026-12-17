@@ -107,6 +107,7 @@ static void FrameTimingBase(void)  // v1.11: start a timing window (main thread)
 // Once per second on the game thread: writes the X3Perf.log row (frame, walk,
 // cache, collision, controller, safety counters), the 10 s collide-log line and
 // the shot-counter line, then resets the per-second counters.
+static void SysPowerTick(ULONGLONG now);  // v1.19.20: src/sysinfo.inc
 static void FlushWindow(ULONGLONG now) {
   if (g_frames == 0) {
     g_window_start = now;
@@ -232,13 +233,13 @@ static void FlushWindow(ULONGLONG now) {
       g_col_obj_samples ? static_cast<double>(g_col_obj_sum) / g_col_obj_samples
                         : 0.0;
   DxPreSkipTick(now, dx_objects);  // v1.19.14 (v1.19.13 shadow totals)
-  RbTick(now, dx_objects);         // v1.19.19
   DxProfTick(now, dx_objects);     // v1.19.9
   g_col_calls_win = g_col_pairs_win = g_col_obj_samples = g_col_obj_sum =
       g_col_obj_max = 0;
   g_col_ms_sum = g_col_ms_max = 0;
   ColLogTick(now);
   ShotTick(now);
+  SysPowerTick(now);  // v1.19.20: power source / plan / mode changes
   FrameTimingBase();
   g_new_win = g_new_active_win = g_create_only_win = g_shadow_ok_win =
       g_shadow_bad_win = g_shadow_fb_win = 0;

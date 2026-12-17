@@ -29,7 +29,7 @@
 //   change_hooks.inc ..... change hooks (kChgHooks, ChgCheck), pending set, new nodes, list sort
 //   writer_trace.inc ..... data-breakpoint writer trace (development)
 //   profiler.inc ......... sampling profiler (Profile=1)
-//   census.inc ........... SimulateCached, CensusCheck, DumpHooks, rebuild reasons (RbTick)
+//   census.inc ........... SimulateCached, CensusCheck, DumpHooks
 //   frame_timing.inc ..... live node count, frame-timing state, CPU time
 //   collision.inc ........ collision copy, trusted-order skipping, prediction, order / shadow checks
 //   shots.inc ............ shot counter (list 0)
@@ -41,6 +41,7 @@
 //   frame_window.inc ..... Present timing, core classes, once-a-second log row (FlushWindow)
 //   ui.inc ............... window title, walk / maths mode switches
 //   controller.inc ....... controller check (Hook_XInputGetState)
+//   sysinfo.inc .......... system summary at the top of X3Perf.log (SystemInfo), power changes
 //   driver.inc ........... hotkeys (PollHotkey), per-frame driver hook (Hook_Driver)
 //   patching.inc ......... BytesMatch, trampolines, WriteJump, thread suspension
 //   install.inc .......... InstallThread (settings, logs, checks, patching), DllMain
@@ -54,11 +55,12 @@
 //   (development standards). The long version history that used to open this file is in
 //   CHANGELOG.md and in the sealed 1.18.3 folder.
 //
-// Version 1.19.19: rebuild-reason measurement (RebuildReasons=1, measurement only): why the
-// cached walk is rebuilt in battles (overnight runs: 57-84% of frames at 800+ objects). Built
-// from 1.19.16 (D3DX lookup cache without GetTechniqueByName; preshader skip on by default). One
-// compilation unit by decision 0008. Inline assembly, signature tables, the assembly macros and
-// this header are excluded from formatting. Runtime text says 1.19.19.
+// Version 1.19.20: system summary at the top of X3Perf.log (SystemInfo=1, built-in default on):
+// CPU name, memory per slot, graphics adapter and driver, display, Windows version and power
+// state, so testers' logs say what they ran on. Built from 1.19.16 (D3DX lookup cache without
+// GetTechniqueByName; preshader skip on by default). One compilation unit by decision 0008.
+// Inline assembly, signature tables, the assembly macros and this header are excluded from
+// formatting. Runtime text says 1.19.20.
 // ===========================================================================================
 // clang-format on
 
@@ -77,6 +79,7 @@
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "sapi.lib")    // v1.5: CLSID_SpVoice / IID_ISpVoice
 #pragma comment(lib, "user32.lib")  // v1.2 build fix: GetAsyncKeyState (hotkey)
+#pragma comment(lib, "advapi32.lib")  // v1.19.20: RegGetValueA (Windows build)
 #pragma comment(lib, "winmm.lib")   // v1.8: timeBeginPeriod (1 ms sleep
                                     // resolution for the sampler)
 #include <mmsystem.h>
@@ -109,6 +112,7 @@
 #include "src/frame_window.inc"
 #include "src/ui.inc"
 #include "src/controller.inc"
+#include "src/sysinfo.inc"
 #include "src/driver.inc"
 #include "src/patching.inc"
 #include "src/install.inc"

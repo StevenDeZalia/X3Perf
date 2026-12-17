@@ -198,7 +198,7 @@ static void __cdecl Hook_Driver(void) {
     MathSpoken(math, sizeof(math));
     _snprintf_s(
         say, sizeof(say), _TRUNCATE,
-        "X 3 Perf 1 point 19 point 19 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s",
+        "X 3 Perf 1 point 19 point 20 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s",
         kWalkSpoken[g_mode], g_math_ok ? math : "Math: off",
         g_math_ok && g_math_compare_active ? " Compare on." : "",
         (g_census && g_chg_ok) ? " Cache compare on." : " Cache compare off.",
@@ -377,7 +377,6 @@ static void __cdecl Hook_Driver(void) {
       g_full_frames++;
     }
   }
-  RbRecordFrame(ms);  // v1.19.19: rebuild reasons (RebuildReasons=1)
   if (now - g_window_start >= 1000) FlushWindow(now);
   if (now - g_last_hook_dump >= 60000) {
     g_last_hook_dump = now;
