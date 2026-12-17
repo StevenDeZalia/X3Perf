@@ -332,19 +332,25 @@ static void SysGraphics(char* sum, size_t sum_n) {
 }
 
 // ---------------------------------------------------------------------------
-// Display: the game's window and the screen it is on
+// Display: the game's window and the screen it is on. v1.19.21: read on the
+// game thread (first once-a-second tick), from that thread's own windows; any
+// owner allowed (1.19.20 skipped owned windows and missed X3TC's). If nothing
+// is found, every window of the process is listed with the reason it was
+// skipped (visible, owned, client size, class; no titles).
 // ---------------------------------------------------------------------------
 struct SysWinFind {
   HWND best;
   long area;
+  bool thread_only;  // false: any window of this process
 };
 static BOOL CALLBACK SysEnumWin(HWND h, LPARAM lp) {
   SysWinFind* f = reinterpret_cast<SysWinFind*>(lp);
-  DWORD pid = 0;
-  GetWindowThreadProcessId(h, &pid);
-  if (pid != GetCurrentProcessId() || !IsWindowVisible(h) ||
-      GetWindow(h, GW_OWNER))
-    return TRUE;
+  if (!f->thread_only) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (pid != GetCurrentProcessId()) return TRUE;
+  }
+  if (!IsWindowVisible(h)) return TRUE;
   RECT rc;
   if (!GetClientRect(h, &rc)) return TRUE;
   long area = (rc.right - rc.left) * (rc.bottom - rc.top);
@@ -354,9 +360,37 @@ static BOOL CALLBACK SysEnumWin(HWND h, LPARAM lp) {
   }
   return TRUE;
 }
+// Lists up to 8 windows of this process and why none was taken.
+static BOOL CALLBACK SysEnumDiag(HWND h, LPARAM lp) {
+  int* n = reinterpret_cast<int*>(lp);
+  DWORD pid = 0;
+  DWORD tid = GetWindowThreadProcessId(h, &pid);
+  if (pid != GetCurrentProcessId()) return TRUE;
+  if (++*n > 8) return FALSE;
+  RECT rc = {0, 0, 0, 0};
+  GetClientRect(h, &rc);
+  char cls[64];
+  if (!GetClassNameA(h, cls, sizeof(cls))) cls[0] = 0;
+  for (char* c = cls; *c; c++)
+    if (*c < 0x20 || *c >= 0x7F || *c == '"') *c = '?';
+  Log(g_log,
+      "# system: display: process window %d: class \"%s\", %s, %s, client "
+      "%ldx%ld, %s thread\n",
+      *n, cls, IsWindowVisible(h) ? "visible" : "hidden",
+      GetWindow(h, GW_OWNER) ? "owned" : "not owned", rc.right - rc.left,
+      rc.bottom - rc.top, tid == GetCurrentThreadId() ? "game" : "other");
+  return TRUE;
+}
 static void SysDisplay(void) {
-  SysWinFind f = {NULL, 0};
-  EnumWindows(SysEnumWin, reinterpret_cast<LPARAM>(&f));
+  SysWinFind f = {NULL, 0, true};
+  EnumThreadWindows(GetCurrentThreadId(), SysEnumWin,
+                    reinterpret_cast<LPARAM>(&f));
+  const char* found_by = "game thread's window";
+  if (!f.best) {
+    f.thread_only = false;
+    EnumWindows(SysEnumWin, reinterpret_cast<LPARAM>(&f));
+    found_by = "largest window of the process";
+  }
   MONITORINFOEXA mi;
   memset(&mi, 0, sizeof(mi));
   mi.cbSize = sizeof(mi);
@@ -378,6 +412,9 @@ static void SysDisplay(void) {
     strncpy_s(screen, sizeof(screen), "not reported", _TRUNCATE);
   if (!f.best) {
     Log(g_log, "# system: display: game window not found; screen %s\n", screen);
+    int n = 0;
+    EnumWindows(SysEnumDiag, reinterpret_cast<LPARAM>(&n));
+    if (n == 0) Log(g_log, "# system: display: the process has no windows\n");
     return;
   }
   RECT cr, wr;
@@ -393,8 +430,8 @@ static void SysDisplay(void) {
     kind = "full screen or borderless covering the screen";
   else
     kind = "borderless, not covering the screen";
-  Log(g_log, "# system: display: game window %ldx%ld, %s; screen %s\n",
-      cr.right - cr.left, cr.bottom - cr.top, kind, screen);
+  Log(g_log, "# system: display: game window %ldx%ld (%s), %s; screen %s\n",
+      cr.right - cr.left, cr.bottom - cr.top, found_by, kind, screen);
 }
 
 // ---------------------------------------------------------------------------
@@ -520,14 +557,18 @@ static const char* SysGuidLookup(const GUID& g, const SysGuidName* t, int n) {
 static void SysPowerState(char* out, size_t n, int* battery_pct) {
   SYSTEM_POWER_STATUS ps;
   const char* source = "power source not reported";
+  const char* side = "";  // v1.19.21: which power-mode setting applies
   *battery_pct = -1;
   if (GetSystemPowerStatus(&ps)) {
     if (ps.BatteryFlag == 128)
       source = "no battery (desktop)";
-    else if (ps.ACLineStatus == 1)
+    else if (ps.ACLineStatus == 1) {
       source = "plugged in";
-    else if (ps.ACLineStatus == 0)
+      side = " (plugged-in setting)";
+    } else if (ps.ACLineStatus == 0) {
       source = "on battery";
+      side = " (on-battery setting)";
+    }
     if (ps.BatteryFlag != 128 && ps.BatteryLifePercent <= 100)
       *battery_pct = ps.BatteryLifePercent;
   }
@@ -540,14 +581,14 @@ static void SysPowerState(char* out, size_t n, int* battery_pct) {
       LocalFree(g);
     }
   }
-  char mode[48] = "";
+  char mode[80] = "";
   if (g_sys_overlay) {
     GUID g;
     memset(&g, 0, sizeof(g));
     if (g_sys_overlay(&g) == ERROR_SUCCESS) {
       const char* nm = SysGuidLookup(g, kSysModes, 4);
-      _snprintf_s(mode, sizeof(mode), _TRUNCATE, "; power mode %s",
-                  nm ? nm : "other");
+      _snprintf_s(mode, sizeof(mode), _TRUNCATE, "; power mode %s%s",
+                  nm ? nm : "other", side);
     }
   }
   _snprintf_s(out, n, _TRUNCATE, "%s; %s%s", source, plan, mode);
@@ -562,10 +603,17 @@ static void SysPowerLog(const char* when) {
   else
     Log(g_log, "# %s power: %s\n", when, st);
 }
-// Once a minute on the game thread (from FlushWindow): logs a line only when
-// the power source, plan or mode changed.
+// Once a second on the game thread (from FlushWindow): the display line on the
+// first call; once a minute, a power line only when the source, plan or mode
+// changed.
+static bool g_sys_display_done;
 static void SysPowerTick(ULONGLONG now) {
-  if (!g_sys_power_ok || now - g_sys_power_checked < 60000) return;
+  if (!g_sys_power_ok) return;
+  if (!g_sys_display_done) {  // v1.19.21: display line from the game thread
+    g_sys_display_done = true;
+    SysDisplay();
+  }
+  if (now - g_sys_power_checked < 60000) return;
   g_sys_power_checked = now;
   char st[200];
   int pct;
@@ -585,7 +633,7 @@ static void SysInfoWrite(void) {
     return;
   }
   Log(g_log,
-      "# system summary (v1.19.20): read on this computer at injection; no "
+      "# system summary (v1.19.21): read on this computer at injection; no "
       "names, serial numbers or folder paths\n");
   char win[64], cpu[64], mem[96], gpu[200];
   SysWindows(win, sizeof(win));
@@ -596,7 +644,7 @@ static void SysInfoWrite(void) {
       cpu);
   SysMemory(mem, sizeof(mem));
   SysGraphics(gpu, sizeof(gpu));
-  SysDisplay();
+  // v1.19.21: the display line follows from the game thread (SysPowerTick).
   HMODULE pp = LoadLibraryA("powrprof.dll");
   if (pp) {
     g_sys_get_scheme = reinterpret_cast<SysGetSchemeFn>(

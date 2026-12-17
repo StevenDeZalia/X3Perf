@@ -1,41 +1,32 @@
-# X3Perf 1.19.20: system summary in the logs
+# X3Perf 1.19.21: system summary, game-window line fixed
 
-Built from 1.19.16 (1.19.17-1.19.19's measurements not carried over). One change: a system
-summary at the top of X3Perf.log (`SystemInfo`, built-in default 1; src/sysinfo.inc), so a
-tester's log says what it ran on without the tester having to report it. Nothing in the game's
-code paths changes.
-
-What is written, read once at injection with standard Windows calls on this computer:
-- Windows version and build;
-- CPU name (the core count and P-/E-core layout stay in the existing frame-timing line);
-- memory: total visible to Windows, then per filled slot (from the firmware's SMBIOS table) the
-  slot label, size, form factor (DIMM, SODIMM, soldered), type (DDR4, LPDDR5, ...), rated and
-  running speed, and rank; a channel count guessed from the slot labels, marked as a guess;
-- graphics: each Direct3D 9 adapter's name, vendor / device id and driver version;
-- display: the game window's size and whether it is windowed or covers the screen, and the
-  screen's resolution and refresh rate;
-- power: plugged in, on battery or no battery, the power plan (standard plans by name, any
-  other as "custom") and the Windows power mode; checked once a minute and logged again only
-  when it changes;
-- a line confirming the X3TC.exe Steam 3.4 signatures matched.
-The other logs get a one-line summary (Windows, CPU, memory, graphics). Nothing is sent
-anywhere. Not written: computer or user names, serial numbers, memory manufacturer or part
-numbers, network addresses, folder paths. Memory timings (CL and the rest) cannot be read without
-a kernel driver; testers who tune their memory can send a CPU-Z memory screenshot instead.
+Built from 1.19.20 (system summary at the top of X3Perf.log, `SystemInfo`, built-in default 1;
+src/sysinfo.inc). One change, fixing what 1.19.20's test found:
+- The game window: 1.19.20 searched all of the process's windows at injection and skipped
+  windows owned by another window, which missed X3TC's ("game window not found"). 1.19.21 reads
+  the display line on the game thread, about a second after injection, from that thread's own
+  windows with any owner allowed; if none is found it tries every window of the process. If it
+  still finds nothing, each window of the process is logged with why it was skipped (visible,
+  owned, client size, class name, which thread; no window titles).
+- The power mode now says which of Windows' two settings applies: "(plugged-in setting)" or
+  "(on-battery setting)", following the power source.
+Everything else is as in 1.19.20 (whose test confirmed CPU, memory, graphics, Windows and power
+against Task Manager and Settings).
 
 Decision (written before the test):
-- Keep: the summary is correct for this laptop (CPU, memory, graphics, display, Windows, power
-  all match what Windows itself shows), a power change is logged, and the test is otherwise
-  clean (0 safety failures, 0 cache mismatches, 0 skip differences, no crash).
-- Fix or reject: any wrong value, anything personal in the output, or any problem in the game.
+- Keep: the display line shows the game window's size and mode and the screen's, the power lines
+  name the setting, the rest of the summary is unchanged, and the test is clean (0 safety
+  failures, 0 cache mismatches, 0 skip differences, no crash).
+- Fix again: the window is still not found (the diagnostic lines will say why), or any wrong value.
 
 Check on the laptop:
 1. Run build.bat in this folder.
-2. From C:\X3Logs\X3Perf run:  .\compare.bat 1.19.16 1.19.20   (instructions DIFFER: code added
-   for the summary and the once-a-minute power check)
-3. Test: load the test save, inject, hear "1 point 19 point 20 ready". During the calm part,
-   unplug the charger for about 2 minutes, then plug it back in. Run x3perf.3mindelay.battle and
-   let it finish. Exit the game.
-   Pass: the "# system" lines at the top of X3Perf.log match the laptop (compare with Task
-   Manager's Performance tab and Settings > System > About); two "power:" lines appear for the
-   unplug and the plug-in; 0 unsafe and 0 safety failures; skip differences 0; no crash.
+2. From C:\X3Logs\X3Perf run:  .\compare.bat 1.19.20 1.19.21   (instructions DIFFER: code changed
+   in the summary's display and power parts)
+3. Test: load the test save, inject, hear "1 point 19 point 21 ready". Unplug the charger for
+   about 2 minutes, then plug it back in. Run x3perf.3mindelay.battle and let it finish. Exit the
+   game.
+   Pass: X3Perf.log has a "# system: display: game window WxH (...)" line a second or so after
+   injection, matching the game's resolution and windowed / full-screen setting; the power lines
+   end in "(plugged-in setting)" / "(on-battery setting)"; 0 unsafe and 0 safety failures; skip
+   differences 0; no crash.
