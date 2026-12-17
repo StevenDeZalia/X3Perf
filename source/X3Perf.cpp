@@ -29,7 +29,7 @@
 //   change_hooks.inc ..... change hooks (kChgHooks, ChgCheck), pending set, new nodes, list sort
 //   writer_trace.inc ..... data-breakpoint writer trace (development)
 //   profiler.inc ......... sampling profiler (Profile=1)
-//   census.inc ........... SimulateCached, CensusCheck, DumpHooks
+//   census.inc ........... SimulateCached, CensusCheck, DumpHooks, rebuild reasons (RbTick)
 //   frame_timing.inc ..... live node count, frame-timing state, CPU time
 //   collision.inc ........ collision copy, trusted-order skipping, prediction, order / shadow checks
 //   shots.inc ............ shot counter (list 0)
@@ -54,11 +54,11 @@
 //   (development standards). The long version history that used to open this file is in
 //   CHANGELOG.md and in the sealed 1.18.3 folder.
 //
-// Version 1.19.18 (measurement): repeated SetVector / SetMatrix values (D3DXSetMeasure=1). Counts
-// how many preshader runs only look changed because a parameter was set again to the same value,
-// and their time. Built from 1.19.16 (1.19.17's EvaluateAssignment measurement not carried over).
-// One compilation unit by decision 0008. Inline assembly, signature tables, the assembly macros
-// and this header are excluded from formatting. Runtime text says 1.19.18.
+// Version 1.19.19: rebuild-reason measurement (RebuildReasons=1, measurement only): why the
+// cached walk is rebuilt in battles (overnight runs: 57-84% of frames at 800+ objects). Built
+// from 1.19.16 (D3DX lookup cache without GetTechniqueByName; preshader skip on by default). One
+// compilation unit by decision 0008. Inline assembly, signature tables, the assembly macros and
+// this header are excluded from formatting. Runtime text says 1.19.19.
 // ===========================================================================================
 // clang-format on
 

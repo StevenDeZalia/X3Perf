@@ -232,6 +232,7 @@ static void FlushWindow(ULONGLONG now) {
       g_col_obj_samples ? static_cast<double>(g_col_obj_sum) / g_col_obj_samples
                         : 0.0;
   DxPreSkipTick(now, dx_objects);  // v1.19.14 (v1.19.13 shadow totals)
+  RbTick(now, dx_objects);         // v1.19.19
   DxProfTick(now, dx_objects);     // v1.19.9
   g_col_calls_win = g_col_pairs_win = g_col_obj_samples = g_col_obj_sum =
       g_col_obj_max = 0;
