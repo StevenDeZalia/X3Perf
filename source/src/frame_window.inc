@@ -153,7 +153,8 @@ static void FlushWindow(ULONGLONG now) {
       "%lu,%.3f,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,"
       "%d,%lu,%.3f,%lu,%lu,%lu,%lu,%lu,"
       "%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,"
-      "%lu,%lu,%lu,%lu,%lu\n",
+      "%lu,%lu,%lu,%lu,%lu,"
+      "%d,%lu,%lu\n",  // v1.19.24: walk fallback
       secs, kModeNames[g_frame_mode], g_frames, g_ms_sum / g_frames, g_ms_max,
       static_cast<double>(g_visits_sum) / g_frames,
       static_cast<double>(g_active_sum) / g_frames, g_cmp_frames,
@@ -213,7 +214,9 @@ static void FlushWindow(ULONGLONG now) {
       g_oc_loops_win, g_oc_match_win, g_oc_start_miss_win, g_oc_new_tail_win,
       g_oc_new_mid_win, g_oc_ahead_win, g_oc_behind_win, g_oc_other_win,
       g_sk_trust_win, g_sk_fallback_win, g_sk_fall_prev_win, g_sk_fall_tail_win,
-      g_sk_hash_win);  // v1.17, v1.17.1
+      g_sk_hash_win,                                // v1.17, v1.17.1
+      g_wfb, g_wfb_frames_win, g_wfb_entries_win);  // v1.19.24
+  g_wfb_frames_win = g_wfb_entries_win = 0;
   g_sk_trust_win = g_sk_fallback_win = g_sk_fall_prev_win = g_sk_fall_tail_win =
       g_sk_hash_win = 0;
   g_oc_loops_win = g_oc_match_win = g_oc_start_miss_win = g_oc_new_tail_win =

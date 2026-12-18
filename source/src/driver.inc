@@ -3,71 +3,57 @@
 // standalone file: it relies on the declarations of the files included before
 // it.
 
-// v1.19.23: automatic A/B of everything (AllABSeconds=N). Every N seconds all
-// of X3Perf's speed-ups switch to the game's own behaviour together and back:
-// walk ORIGINAL (the game's walk), rotation maths x87 (the game's function),
-// key search and millisecond loop original, collision off (the game's pass),
-// controller check off, D3DX lookup cache bypassed, preshader skip off. The
-// hooks stay installed, so the OFF phase still carries their small
-// pass-through cost and the measured gain slightly understates the real one.
-// Switches are silent (no speech) and logged in X3Perf.log; the per-second
-// rows show the phase in the mode column (ORIGINAL = OFF, CACHED = ON).
-static int g_all_ab_secs;  // 0 = off
-static bool g_all_ab_off;  // true during an OFF phase
-static ULONGLONG g_all_ab_last;
-struct AllAbSaved {
-  int mode, key_fast, ms_fast, col_mode, xin_mode;
-  bool dxk_active;
-};
-static AllAbSaved g_all_ab_saved;
-static void AllAbSwitch(ULONGLONG now) {
-  FlushWindow(now);  // close the second under the old phase
-  if (g_xin_ok) XinFlush(now);
-  if (!g_all_ab_off) {
-    g_all_ab_saved.mode = g_mode;
-    g_all_ab_saved.key_fast = g_key_fast;
-    g_all_ab_saved.ms_fast = g_ms_fast;
-    g_all_ab_saved.col_mode = g_col_mode;
-    g_all_ab_saved.xin_mode = g_xin_mode;
-    g_all_ab_saved.dxk_active = g_dxk_active;
-    g_mode = kModeOriginal;
-    g_math_active = kMathX87;
-    g_key_fast = 0;
-    g_ms_fast = 0;
-    g_col_mode = 0;
-    g_xin_mode = 0;
-    g_dxk_active = false;
-    g_dxc_ab_off = true;
-    g_all_ab_off = true;
-  } else {
-    g_mode = g_all_ab_saved.mode;
-    g_math_active = ResolvePath(g_math_path);
-    g_key_fast = g_all_ab_saved.key_fast;
-    g_ms_fast = g_all_ab_saved.ms_fast;
-    g_col_mode = g_all_ab_saved.col_mode;
-    g_xin_mode = g_all_ab_saved.xin_mode;
-    g_dxk_active = g_all_ab_saved.dxk_active;
-    g_dxc_ab_off = false;
-    g_all_ab_off = false;
-  }
-  Log(g_log, "# %.1f s: all features %s (automatic A/B every %d s)\n",
-      (now - g_start_tick) / 1000.0,
-      g_all_ab_off ? "OFF (game's own code)" : "ON", g_all_ab_secs);
+// v1.19.24: walk fallback (ROADMAP R-6 step 1b). In battle most frames
+// rebuild the cache (a full walk plus census, ~6.7-7 ms), which costs more than
+// the game's own walk (~5.3 ms): overnight-1.19.23 measured X3Perf's walk
+// slower than the game's above ~950 objects. While at least WalkFallbackPct %
+// of the last kWfbWindow CACHED frames were rebuilds, the next WalkFallbackHold
+// frames run the game's own walk (mode ORIGINAL in the log rows); then the
+// cache is tried again (its first frame is a rebuild). Break-even: with a
+// cached frame ~2.45 ms, a rebuild ~6.8 ms and the game's walk ~5.2 ms, the
+// cache only wins while under ~63% of frames rebuild. WalkFallbackAB=N
+// switches the fallback on and off every N s for a matched A/B.
+// (state: src/state.inc)
+static void WfbReset(void) {
+  memset(g_wfb_ring, 0, sizeof(g_wfb_ring));
+  g_wfb_pos = g_wfb_filled = g_wfb_rebuilds = 0;
 }
-static void AllAbTick(ULONGLONG now) {
-  if (g_all_ab_secs <= 0) return;
-  if (!g_all_ab_last) {
-    g_all_ab_last = now;
+// After each CACHED-mode frame (not a fallback frame): records whether it
+// rebuilt and starts a fallback when rebuilds dominate.
+static void WfbNote(bool rebuilt) {
+  if (!g_wfb) return;
+  g_wfb_rebuilds += (rebuilt ? 1 : 0) - g_wfb_ring[g_wfb_pos];
+  g_wfb_ring[g_wfb_pos] = rebuilt ? 1 : 0;
+  g_wfb_pos = (g_wfb_pos + 1) % kWfbWindow;
+  if (g_wfb_filled < kWfbWindow) g_wfb_filled++;
+  if (g_wfb_filled == kWfbWindow &&
+      g_wfb_rebuilds * 100 >= g_wfb_pct * kWfbWindow) {
+    g_wfb_active = true;
+    g_wfb_left = g_wfb_hold;
+    g_wfb_entries_win++;
+    g_wfb_tot_entries++;
+    WfbReset();
+  }
+}
+static void WfbAbTick(ULONGLONG now) {
+  if (g_wfb_ab_secs <= 0) return;
+  if (!g_wfb_ab_last) {
+    g_wfb_ab_last = now;
     return;
   }
-  if (now - g_all_ab_last < static_cast<ULONGLONG>(g_all_ab_secs) * 1000)
+  if (now - g_wfb_ab_last < static_cast<ULONGLONG>(g_wfb_ab_secs) * 1000)
     return;
-  g_all_ab_last = now;
-  AllAbSwitch(now);
+  g_wfb_ab_last = now;
+  FlushWindow(now);  // close the second under the old phase
+  g_wfb = !g_wfb;
+  g_wfb_active = false;
+  WfbReset();
+  Log(g_log, "# %.1f s: walk fallback %s (automatic A/B every %d s)\n",
+      (now - g_start_tick) / 1000.0, g_wfb ? "ON" : "OFF", g_wfb_ab_secs);
 }
 
 static void PollHotkey(ULONGLONG now) {
-  AllAbTick(now);  // v1.19.23
+  WfbAbTick(now);  // v1.19.24
   bool mods = (GetAsyncKeyState(VK_CONTROL) & 0x8000) &&
               (GetAsyncKeyState(VK_SHIFT) & 0x8000);
   bool down = mods && (GetAsyncKeyState(VK_F9) & 0x8000);
@@ -262,7 +248,7 @@ static void __cdecl Hook_Driver(void) {
     MathSpoken(math, sizeof(math));
     _snprintf_s(
         say, sizeof(say), _TRUNCATE,
-        "X 3 Perf 1 point 19 point 23 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s",
+        "X 3 Perf 1 point 19 point 24 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s",
         kWalkSpoken[g_mode], g_math_ok ? math : "Math: off",
         g_math_ok && g_math_compare_active ? " Compare on." : "",
         (g_census && g_chg_ok) ? " Cache compare on." : " Cache compare off.",
@@ -308,9 +294,18 @@ static void __cdecl Hook_Driver(void) {
     FrameTimingBase();  // v1.11: first window starts here
   }
   if (g_writer_trace) FlushHits(now);
-  if (g_mode != g_frame_mode) {
+  // v1.19.24: during a walk fallback, a CACHED session runs this frame as
+  // ORIGINAL (the game's own walk; the cache is invalidated as usual).
+  int want_mode = g_mode;
+  if (want_mode == kModeCached && g_wfb && g_wfb_active) {
+    want_mode = kModeOriginal;
+    if (--g_wfb_left <= 0) g_wfb_active = false;  // next frame tries the cache
+    g_wfb_frames_win++;
+    g_wfb_tot_frames++;
+  }
+  if (want_mode != g_frame_mode) {
     FlushWindow(now);
-    g_frame_mode = g_mode;
+    g_frame_mode = want_mode;
   }
   g_frame_no++;
   g_slerp_sum += g_slerp_calls;
@@ -354,6 +349,7 @@ static void __cdecl Hook_Driver(void) {
     g_force_dirty = 0;
   }  // v1.7.5: cached frame fell back
   bool cached_mode = g_frame_mode == kModeCached && !g_cache_broken;
+  if (g_mode == kModeCached) g_wfb_tot_all++;  // v1.19.24: frames counted
   bool safety = cached_mode && g_safety_every > 0 &&
                 (g_safety_pending || (g_frame_no % g_safety_every) == 0);
   g_frame_cached = cached_mode && g_chg_ok && g_cache_valid && g_rel_valid &&
@@ -422,6 +418,7 @@ static void __cdecl Hook_Driver(void) {
       g_tree_valid = false;
   } else
     InvalidateCache();  // not recording: start fresh when census resumes
+  if (cached_mode) WfbNote(!g_frame_cached);  // v1.19.24
   g_census_on = false;
 
   double ms = static_cast<double>(t1.QuadPart - t0.QuadPart) * 1000.0 /
@@ -445,5 +442,10 @@ static void __cdecl Hook_Driver(void) {
   if (now - g_last_hook_dump >= 60000) {
     g_last_hook_dump = now;
     DumpHooks((now - g_start_tick) / 1000.0);
+    Log(g_log,
+        "# walk fallback at %.1f s: %s, entries %I64u, fallback frames %I64u "
+        "of %I64u CACHED-session frames\n",
+        (now - g_start_tick) / 1000.0, g_wfb ? "on" : "off", g_wfb_tot_entries,
+        g_wfb_tot_frames, g_wfb_tot_all);  // v1.19.24
   }
 }

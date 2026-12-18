@@ -55,13 +55,13 @@
 //   (development standards). The long version history that used to open this file is in
 //   CHANGELOG.md and in the sealed 1.18.3 folder.
 //
-// Version 1.19.23: all-features A/B (AllABSeconds=N, built-in default 0): every N seconds all of
-// X3Perf's speed-ups switch to the game's own code together and back, so one run measures the
-// whole gain against the unmodified game, matched by object count. Built from 1.19.22 (the
-// base: 1.19.16 plus the system summary at the top of X3Perf.log). 1.19.20 was built from 1.19.16 (D3DX lookup cache without
+// Version 1.19.24: walk fallback (WalkFallback=1, ROADMAP R-6 step 1b): while most recent frames
+// rebuild the cache, the game's own walk runs for a while instead (overnight-1.19.23 found
+// X3Perf's walk slower than the game's above ~950 objects). Built from 1.19.22 (the base: 1.19.16
+// plus the system summary at the top of X3Perf.log). 1.19.20 was built from 1.19.16 (D3DX lookup cache without
 // GetTechniqueByName; preshader skip on by default). One compilation unit by decision 0008.
 // Inline assembly, signature tables, the assembly macros and this header are excluded from
-// formatting. Runtime text says 1.19.23.
+// formatting. Runtime text says 1.19.24.
 // ===========================================================================================
 // clang-format on
 

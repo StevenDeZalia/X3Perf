@@ -104,3 +104,18 @@ static void Log(FILE* f, const char* fmt, ...) {
   va_end(ap);
   fflush(f);
 }
+
+// v1.19.24: walk fallback state (logic in src/driver.inc, row columns in
+// src/frame_window.inc).
+constexpr int kWfbWindow = 30;
+static int g_wfb = 1;         // WalkFallback: 0 off, 1 on
+static int g_wfb_pct = 63;    // WalkFallbackPct
+static int g_wfb_hold = 240;  // WalkFallbackHold (frames)
+static int g_wfb_ab_secs;     // WalkFallbackAB (0 = no A/B)
+static bool g_wfb_active;     // running the game's walk now
+static int g_wfb_left;        // fallback frames left
+static BYTE g_wfb_ring[kWfbWindow];
+static int g_wfb_pos, g_wfb_filled, g_wfb_rebuilds;
+static DWORD g_wfb_frames_win, g_wfb_entries_win;
+static ULONGLONG g_wfb_tot_frames, g_wfb_tot_entries, g_wfb_tot_all;
+static ULONGLONG g_wfb_ab_last;

@@ -64,8 +64,6 @@ static DxcUsed g_dxc_used[kDxcSlots];
 static int g_d3dx_cache;         // 0 off, 1 on (check every 64th), 2 check all
 static bool g_dxc_ok;            // installed
 static volatile bool g_dxc_off;  // turned off after a mismatch
-static volatile bool
-    g_dxc_ab_off;  // v1.19.23: bypassed in the all-features A/B OFF phase
 static DWORD g_dxc_base;
 static DWORD g_dxc_orig_release, g_dxc_orig_get_param, g_dxc_orig_is_used;
 // Session totals (written every 60 s).
@@ -109,8 +107,7 @@ static DWORD DxcNameLookup(DWORD kind, DWORD self, DWORD parent,
                            const char* name,
                            DWORD (*ask)(DWORD, DWORD, DWORD)) {
   size_t len = 0;
-  DWORD hash =
-      (g_dxc_off || g_dxc_ab_off || !name) ? 0 : DxcHashName(name, &len);
+  DWORD hash = (g_dxc_off || !name) ? 0 : DxcHashName(name, &len);
   if (!hash) {
     g_dxc_uncached++;
     return ask(self, parent, reinterpret_cast<DWORD>(name));
@@ -161,7 +158,7 @@ static DWORD __stdcall DxcGetParam(DWORD self, DWORD parent, DWORD name) {
 
 static DWORD __stdcall DxcIsUsed(DWORD self, DWORD param, DWORD tech) {
   DxcFn3 ask = reinterpret_cast<DxcFn3>(g_dxc_orig_is_used);
-  if (g_dxc_off || g_dxc_ab_off || !self) {
+  if (g_dxc_off || !self) {
     g_dxc_uncached++;
     return ask(self, param, tech);
   }
