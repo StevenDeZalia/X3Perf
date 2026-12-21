@@ -1,35 +1,61 @@
-# X3Perf 1.19.24: walk fallback in battle (ROADMAP R-6 step 1b)
+# X3Perf 1.19.25: patch shadow (ROADMAP R-6 step 2, measurement only)
 
-Built from 1.19.22 (the base: 1.19.16 plus the system summary). One change: the walk fallback
-(`WalkFallback`, built-in default 1; src/driver.inc, state in src/state.inc).
+Built from 1.19.24 (the base: 1.19.22 plus the walk fallback, on by default). One change: the
+patch shadow (`PatchShadow`, built-in default 0, 1 in this folder's X3Perf.ini; new file
+src/patch_shadow.inc, records in src/change_hooks.inc, calls in src/driver.inc and
+src/census.inc). Nothing the game runs changes.
 
-Why: overnight-1.19.23 measured X3Perf's walk slower than the game's own above about 950 objects
-(1,000s 5.34 vs 5.18 ms, 1,400s 6.28 vs 5.37): most battle frames rebuild the cache, and a rebuild
-frame (a full walk plus census, ~6.7-7 ms) costs more than the game's walk (~5.3 ms).
+Why: in battle most frames rebuild the cache with a full walk. 1.19.19 found that new objects,
+destroyed objects and root-list sorts cause 99.8% of rebuilds. Step 2 would apply those changes to
+the cache directly instead of rebuilding it. Before building that, this shadow measures whether it
+would give the right cache, and how long it would take.
 
-What it does: after every CACHED frame it notes whether the frame rebuilt. When at least
-`WalkFallbackPct` % (63) of the last 30 CACHED frames rebuilt, the next `WalkFallbackHold` frames
-(240, about 5 s in battle) run the game's own walk; then the cache is tried again. 63% is the
-break-even share: a cached frame ~2.45 ms, a rebuild ~6.8 ms, the game's walk ~5.2 ms. Calm frames
-rebuild about 1% of the time, so the fallback should never start when calm. While it runs, the log
-rows show mode ORIGINAL; three new columns at the end of each X3Perf.log row: walk_fallback (the
-setting, 0/1), walk_fallback_frames, walk_fallback_entries; totals every 60 s ("walk fallback at").
-`WalkFallbackAB=N` switches the fallback on and off every N s for a matched A/B (60 in this
-folder's X3Perf.ini for the short check; 210 for the overnight run).
+What it does, on every frame that rebuilds the cache while the old cache is valid:
+1. The change hooks record, for every call that marks the cache dirty, the root of the node
+   (looked up at the time of the call, and again at the next frame for nodes that may have moved),
+   plus every destroyed node. A dirty call without a node (ObjectDestroy) makes the frame
+   "unlocalized".
+2. Before the walk (not counted in the walk time): only the roots that a change touched are
+   re-walked without running anything, in the walker's order, keeping the active nodes. Every
+   other root keeps its cached nodes. Destroyed roots get no nodes. The time is measured.
+3. After the full walk, before the cache is rebuilt from it: root by root, every node that did work
+   must be in the prediction, in order (extra nodes are allowed, as in the cache, because the
+   cached walk checks each node's activity). Also checked: roots with work that nothing predicted,
+   predicted roots that did no work, the order of the cached roots, and whether each new root
+   would be placed before the right cached root (following its list).
 
-Decision (ROADMAP R-6 step 1b, written before the test; decided by an overnight A/B):
-- Keep (on by default): with the fallback on, the walk at 1,000+ objects is no slower than the
-  game's own walk (overnight-1.19.23: ~5.2-5.4 ms) and battle frame time at 1,000+ objects is lower
-  than with it off, matched by object count; calm frame time unchanged and no fallback when calm;
-  all safety counters 0.
-- Reject: the battle walk is still slower than the game's, or calm frames lose the cache.
+Not compared: frames with an unlocalized change, frames after a cached frame fell back (cause not
+recorded), frames with a change during the walk, frames over a record limit or unreadable.
+
+Logs: 16 new columns at the end of each X3Perf.log row: patch_shadow, ps_rebuilds, ps_compared,
+ps_exact, ps_skip_unlocalized, ps_skip_fell_back, ps_skip_walk_change, ps_skip_other,
+ps_bad_untouched, ps_bad_rewalked, ps_bad_roots, ps_bad_order (frames per second),
+ps_touched_roots_avg, ps_visits_avg, ps_ms_avg (per predicted frame) and ps_walk_ms_avg (full walk
+of the compared frames); totals every 60 s ("# patch shadow at"); the first 60 mismatches in
+X3Perf-cache.log ("PATCH-MISS").
+
+This folder's X3Perf.ini sets `WalkFallback=0` so that every battle frame runs the cached walk and
+the shadow sees every rebuild frame. Frame times of this build are not comparable with other
+builds (the dry walks cost time, and the fallback is off).
+
+Decision (ROADMAP R-6 step 2, written before the test; decided by an overnight run, seconds binned
+by collide_objects_avg; exact share = ps_exact / ps_rebuilds, so frames not compared count as not
+exact):
+- Build step 2b (use the patched cache): at 800+ objects the exact share is at least 50% and the
+  prediction costs at most 1.5 ms per frame on average (ps_ms_avg), so a patched frame (cached walk
+  ~2.5 ms plus the prediction) stays well under the game's own walk (~5.5-6 ms in battle).
+- Reject this approach: exact share under 25% at 800+ objects, or the prediction costs 3 ms or more
+  (no gain over the walk fallback).
+- In between: decide from the reasons (which misses and which skips dominate) whether a narrower
+  step 2 is worth a build.
+- In every case all safety counters stay 0 (the shadow must not disturb the cache).
 
 Check on the laptop (short, before the overnight run):
 1. Run build.bat in this folder.
-2. From C:\X3Logs\X3Perf run:  .\compare.bat 1.19.22 1.19.24   (instructions DIFFER: the fallback
-   in the driver, three log columns)
-3. Test: load the test save, inject, hear "1 point 19 point 24 ready". Run x3perf.3mindelay.battle
+2. From C:\X3Logs\X3Perf run:  .\compare.bat 1.19.24 1.19.25   (instructions DIFFER: the patch
+   shadow and its records in the change hooks, 16 log columns, version text)
+3. Test: load the test save, inject, hear "1 point 19 point 25 ready". Run x3perf.3mindelay.battle
    and let it finish. Exit the game.
-   Pass: "walk fallback ON / OFF" lines every 60 s; fallback entries only in battle (none in the
-   calm minutes), rows with mode ORIGINAL during them; nothing looks wrong on screen when it
-   switches; 0 unsafe and 0 safety failures; skip differences 0; no crash.
+   Pass: "# patch shadow (v1.19.25): on" at the top of X3Perf.log and a "patch shadow at" line every
+   60 s; ps_rebuilds and ps_compared above 0 in battle; 0 unsafe and 0 safety failures; skip
+   differences 0; no crash.

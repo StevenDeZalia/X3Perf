@@ -154,7 +154,8 @@ static void FlushWindow(ULONGLONG now) {
       "%d,%lu,%.3f,%lu,%lu,%lu,%lu,%lu,"
       "%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,"
       "%lu,%lu,%lu,%lu,%lu,"
-      "%d,%lu,%lu\n",  // v1.19.24: walk fallback
+      "%d,%lu,%lu,"  // v1.19.24: walk fallback
+      "%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%.1f,%.0f,%.3f,%.3f\n",
       secs, kModeNames[g_frame_mode], g_frames, g_ms_sum / g_frames, g_ms_max,
       static_cast<double>(g_visits_sum) / g_frames,
       static_cast<double>(g_active_sum) / g_frames, g_cmp_frames,
@@ -214,9 +215,26 @@ static void FlushWindow(ULONGLONG now) {
       g_oc_loops_win, g_oc_match_win, g_oc_start_miss_win, g_oc_new_tail_win,
       g_oc_new_mid_win, g_oc_ahead_win, g_oc_behind_win, g_oc_other_win,
       g_sk_trust_win, g_sk_fallback_win, g_sk_fall_prev_win, g_sk_fall_tail_win,
-      g_sk_hash_win,                                // v1.17, v1.17.1
-      g_wfb, g_wfb_frames_win, g_wfb_entries_win);  // v1.19.24
+      g_sk_hash_win,                               // v1.17, v1.17.1
+      g_wfb, g_wfb_frames_win, g_wfb_entries_win,  // v1.19.24
+      g_ps, g_ps_rebuild_win, g_ps_cmp_win, g_ps_exact_win, g_ps_unloc_win,
+      g_ps_force_win, g_ps_walkchg_win, g_ps_other_win, g_ps_bad_keep_win,
+      g_ps_bad_rewalk_win, g_ps_bad_roots_win, g_ps_bad_order_win,
+      g_ps_armed_win ? static_cast<double>(g_ps_roots_win) / g_ps_armed_win
+                     : 0.0,
+      g_ps_armed_win ? static_cast<double>(g_ps_visits_win) / g_ps_armed_win
+                     : 0.0,
+      (g_ps_armed_win && g_tsc_per_ms > 0)
+          ? static_cast<double>(g_ps_ticks_win) / g_tsc_per_ms / g_ps_armed_win
+          : 0.0,
+      g_ps_cmp_win ? g_ps_walk_ms_win / g_ps_cmp_win : 0.0);  // v1.19.25
   g_wfb_frames_win = g_wfb_entries_win = 0;
+  g_ps_rebuild_win = g_ps_cmp_win = g_ps_exact_win = g_ps_unloc_win =
+      g_ps_force_win = g_ps_walkchg_win = g_ps_other_win = g_ps_bad_keep_win =
+          g_ps_bad_rewalk_win = g_ps_bad_roots_win = g_ps_bad_order_win =
+              g_ps_armed_win = 0;
+  g_ps_roots_win = g_ps_visits_win = g_ps_ticks_win = 0;
+  g_ps_walk_ms_win = 0.0;
   g_sk_trust_win = g_sk_fallback_win = g_sk_fall_prev_win = g_sk_fall_tail_win =
       g_sk_hash_win = 0;
   g_oc_loops_win = g_oc_match_win = g_oc_start_miss_win = g_oc_new_tail_win =

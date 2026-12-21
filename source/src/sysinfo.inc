@@ -632,7 +632,7 @@ static void SysInfoWrite(void) {
     return;
   }
   Log(g_log,
-      "# system summary (v1.19.24): read on this computer at injection; no "
+      "# system summary (v1.19.25): read on this computer at injection; no "
       "names, serial numbers or folder paths\n");
   char win[64], cpu[64], mem[96], gpu[200];
   SysWindows(win, sizeof(win));

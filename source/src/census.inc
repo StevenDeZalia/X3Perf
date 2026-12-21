@@ -81,6 +81,7 @@ static void CensusCheck(DWORD dirty_mask, DWORD called_mask, bool safety) {
         }
       }
     }
+    if (g_ps_armed) PsCompare();  // v1.19.25: before the cache is replaced
     for (int k = 0; k < kNumChg; k++)
       if (dirty_mask & (1u << k)) g_chg_dirty_frames[k]++;
     g_cen_rebuilds++;
