@@ -122,7 +122,9 @@ feature between its fast path and the game's own code. See [USAGE.md](USAGE.md) 
 
 ## Licence
 
-Not yet chosen. All rights reserved until a `LICENSE` file is added.
+MIT licence: see [LICENSE](LICENSE). You may use, copy, change and share X3Perf, including in
+other projects, as long as the copyright notice and licence text stay with it. The licence covers
+X3Perf's own code and documents only; X3: Terran Conflict and its files belong to Egosoft.
 
 ## Acknowledgements
 

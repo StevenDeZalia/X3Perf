@@ -45,6 +45,11 @@ its result is recorded.
 One owner today. A reviewer checks: the signature checks, the fallback path, the shadow evidence,
 and that the measurement supports the claim.
 
+## Licence of contributions
+
+X3Perf is under the MIT licence ([LICENSE](LICENSE)). By contributing, you agree that your
+contribution is licensed under the same terms.
+
 ## Reporting issues
 
 Include the version, `X3Perf.log` (its header lists settings, CPU and loaded modules), what you did
