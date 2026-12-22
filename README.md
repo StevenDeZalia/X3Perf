@@ -13,11 +13,39 @@ contains none of its files.
 Research and testing builds, tested on one laptop (see [COMPATIBILITY.md](COMPATIBILITY.md)). Not
 yet packaged for general use.
 
-- **Latest sealed build:** 1.19.24 (2026-12-18: walk fallback in big battles, R-6 step 1b; kept on by default 2026-12-21 after overnight-1.19.24: battle frames 6.6-10% faster at 1,000+ objects). 1.19.23 (2026-12-17): all-features A/B, the measurement in overnight-1.19.23. 1.19.22 (2026-12-17: system summary at the top of X3Perf.log for outside testers; 1.19.20 and 1.19.21 were its first two attempts, sealed with their faults). 1.19.19 (2026-12-17): rebuild-reason measurement; R-6 step 1. 1.19.18 (2026-12-17): repeated SetMatrix / SetVector measurement; 0.007 ms per battle frame, step 3 dropped. 1.19.17 (2026-12-16): EvaluateAssignment measurement; nothing skippable, step 4 dropped. **Base for further work:** 1.19.24 (2026-12-21: 1.19.22 plus the walk fallback, on by default). 1.19.22 (2026-12-17: 1.19.16 plus the system summary at the top of X3Perf.log; nothing else changed). 1.19.16 (2026-12-16): GetTechniqueByName no longer cached; the base until 1.19.22. 1.19.15 (2026-12-16): preshader skip on by default; battle frames ~1.9% faster per overnight-1.19.14. 1.19.14 (2026-12-15): preshader skip with A/B. 1.19.13 (2026-12-15): preshader shadow; 1,993,100 unchanged-input runs, outputs always identical. 1.19.12 (2026-12-15): preshader measurement; 50-56% of battle preshader runs have no changed input. 1.19.11 (2026-12-15): D3DX lookup cache, 8,192-slot tables. 1.19.10 (2026-12-15): first D3DX lookup cache. 1.19.9 (2026-12-15): D3DX profile, a measurement feature off by default. 1.19.8 (2026-12-15): shot counter off by default. 1.19.5 (2026-12-14) completed the style pass: comments, formatting, names, macros to constants, one file per component, C++ casts; same instructions as 1.18.3. 1.19.6 and 1.19.7 (link-time code generation) are sealed as rejected; never use them as a base.
-- **Latest tested build:** 1.19.24 (calm + one battle, 2026-12-18, 0 safety failures, 0 skip differences). 1.19.22 (calm + one battle, 2026-12-17, 0 safety failures, 0 skip differences). 1.19.19 (2026-12-17): the same. 1.19.18 (2026-12-16): the same. 1.19.17 (2026-12-16): the same. 1.19.16 (2026-12-16): 0 cache mismatches, 0 skip differences. 1.19.14, including overnight-1.19.14 (2026-12-15/16: 17.8 h, 121 battles, 0 safety failures, 0 skip differences in 2.4 million checks, battle frame -1.9% with the skip on). 1.19.5: 16.6-hour overnight battle loop 2026-12-14/15: 102 battles, 0 safety failures, collision pass -30% calm and -43 to -46% at 800-1,400 objects, same as 1.18.2.
-- **Longest test:** 1.18.2, 65.7-hour unattended battle run, 0 safety failures.
-- **Next:** cache rebuilds in battle (ROADMAP.md, R-6): in both overnight runs most battle frames (57-84% at 800+ objects) rebuild the cached walk with a full walk, costing about 3 ms per battle frame. overnight-1.19.23 measured the whole gain: +26% fps calm, +5 to +7% in battles; above ~950 objects X3Perf's walk was slower than the game's own. Step 1b (1.19.24, walk fallback) fixed that and is kept: battle frames 6.6-10% faster at 1,000+ objects. Step 2 (applying new objects and destroys to the cache instead of rebuilding) is next, starting with a shadow build. 1.19.19 measured why in one battle: three kinds of event (a new object appearing, an object destroyed, a root list re-sorted) cause 99.8% of rebuilds; an overnight run is to confirm it before step 2 is decided. D3DX effect work (R-1) is wrapped up for now: the lookup cache and the preshader skip are kept (battle frames ~2% faster); steps 3 and 4 were dropped as too small; step 5 (compare preshader input values, at most ~0.15 ms per battle frame) stays an idea. One compilation unit, no LTCG, by decision 0008.
-- Full history: [CHANGELOG.md](CHANGELOG.md).
+| | Version | Date | Notes |
+|---|---|---|---|
+| **Base for further work** | 1.19.24 | 2026-12-18 | 1.19.22 plus the walk fallback (on by default since 2026-12-21) |
+| **Latest sealed** | 1.19.26 | 2026-12-22 | A measurement build (patch shadow), not a base |
+| **Longest test** | 1.18.2 | 2026-12-11 | 65.7-hour unattended battle run, 0 safety failures |
+
+Do not use 1.19.6 or 1.19.7 as a base (link-time code generation, rejected; decision 0008).
+
+### Current work: cache rebuilds in big battles ([ROADMAP.md](ROADMAP.md), R-6)
+
+- **The problem:** in battle, most frames (57-84% at 800+ objects) rebuild the cached walk with a
+  full walk, which costs about 3 ms per frame.
+- **Step 1b, done:** the walk fallback (1.19.24) uses the game's own walk while most frames
+  rebuild. Battle frames 6.6-10% faster at 1,000+ objects; calm unchanged.
+- **Step 2, being measured:** update the cache instead of rebuilding it.
+  - 1.19.25: re-walking only the changed roots always gives the right nodes, in about 0.18 ms.
+  - 1.19.26: with the root lists read too, 99.8% of battle rebuild frames were predicted exactly
+    in a short test, at about 1.4 ms. An overnight run decides whether to build it.
+
+### Recent versions
+
+| Version | Date | What | Result |
+|---|---|---|---|
+| 1.19.26 | 2026-12-22 | Patch shadow with the root lists (measurement) | 99.8% exact at 800+ objects in a short test; overnight run pending |
+| 1.19.25 | 2026-12-21 | Patch shadow (measurement) | Nodes always right; 39.7% exact overall (root lists not read) |
+| 1.19.24 | 2026-12-18 | Walk fallback | Kept: battle frames 6.6-10% faster at 1,000+ objects |
+| 1.19.23 | 2026-12-17 | Whole-mod A/B (measurement) | +26% frame rate calm, +5 to +7% in battles |
+| 1.19.22 | 2026-12-17 | System summary at the top of X3Perf.log | Kept; base until 1.19.24 |
+| 1.19.19 | 2026-12-17 | Why the cache rebuilds (measurement) | New objects, destroys and list sorts cause 99.8% of rebuilds |
+| 1.19.15 | 2026-12-16 | Preshader skip on by default | Battle frames about 1.9% faster |
+| 1.19.11 | 2026-12-15 | D3DX lookup cache | Kept |
+
+Full history: [CHANGELOG.md](CHANGELOG.md).
 
 ## What it does
 
@@ -89,7 +117,7 @@ feature between its fast path and the game's own code. See [USAGE.md](USAGE.md) 
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to work on it |
 | [docs/decisions/](docs/decisions/) | Why the main design choices were made |
 | [docs/experiments/](docs/experiments/) | What was tried and did not work |
-| [docs/sessions/](docs/sessions/README.md) | Day-by-day working log and raw transcripts |
+| [docs/sessions/](docs/sessions/README.md) | Day-by-day working log |
 | [scripts/](scripts/) | In-game test scripts |
 
 ## Licence
