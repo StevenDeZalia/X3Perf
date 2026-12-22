@@ -46,8 +46,8 @@ releases, see TESTING.md). Versions 1.0-1.4 predate the "Sealed" line: their lis
 ## Publishing (repository)
 
 Repository: https://github.com/StevenDeZalia/X3Perf. Published from the laptop with
-`push-to-github.bat` (in `C:\X3Logs\X3Perf`, runs `push-to-github.ps1`), after each seal, like the
-flash-drive backup. The repository is built in its own folder, `C:\X3Logs\X3Perf-github`; the
+`C:\X3Logs\push-to-github.bat` (runs `push-to-github.ps1`; both kept outside the project folder and
+not uploaded), after each seal, like the flash-drive backup. The repository is built in its own folder, `C:\X3Logs\X3Perf-github`; the
 version folders are only read.
 
 - `source/` holds one version's files. Each version is one commit replacing `source/` with that
