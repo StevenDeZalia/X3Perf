@@ -4,6 +4,23 @@ All results: Dell Latitude 7430, X3TC 3.4 Steam, save X01 home sector, standing 
 Updated 2026-12-21: walk fallback (overnight-1.19.24, below). 2026-12-18: whole-mod gain measured
 in one matched run (overnight-1.19.23); D3DX results 1.19.9-1.19.18; battle cache rebuilds.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/fps-dark.png">
+  <img alt="Frame rate with the game's own code vs X3Perf in calm flight, big battles and very big battles" src="images/fps-light.png">
+</picture>
+
+## What each milestone saved
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/milestones-dark.png">
+  <img alt="Frame time saved per frame by milestone. Calm flight: cached walk and fast maths 2.75 ms, collision skipping 0.20 ms, controller check 0.20 ms, D3DX cache and preshader skip 0.02 ms. Big battle (about 1,200 objects): cached walk -0.67 ms (a cost), collision skipping 1.67 ms, controller check 0.20 ms, D3DX cache and preshader skip 0.42 ms, walk fallback 1.62 ms" src="images/milestones-light.png">
+</picture>
+
+Walk and collision from overnight-1.19.23 (one matched run, calm and 1,200s rows); controller,
+D3DX and preshader skip from their own matched tests (tables below); walk fallback from
+overnight-1.19.24 (1,200s row). The tests ran at different times, so the bars are not exactly
+additive. Charts made by [images/make-charts.py](images/make-charts.py).
+
 ## Whole-mod gain (overnight-1.19.23, 18.4 h, 112 battles)
 
 All of X3Perf switched off (the game's own code) and on every 210 s; frame time matched by object

@@ -17,6 +17,15 @@ contains none of its files.
 - **Reviewing the work:** [docs/ROADMAP.md](docs/ROADMAP.md) (every idea with its hypothesis, test
   and result), [docs/PERFORMANCE.md](docs/PERFORMANCE.md) and [CHANGELOG.md](CHANGELOG.md).
 
+## Performance at a glance
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/fps-dark.png">
+  <img alt="Frame rate with the game's own code vs X3Perf: calm flight 79 to 100 fps (+26%), big battles (1,000+ objects) 46 to 52 fps (+13%), very big battles (1,200+ objects) 43 to 50 fps (+15%)" src="docs/images/fps-light.png">
+</picture>
+
+What each feature saved, milestone by milestone: [docs/PERFORMANCE.md](docs/PERFORMANCE.md#what-each-milestone-saved).
+
 ## Status
 
 Research and testing builds, tested on one laptop (see [COMPATIBILITY.md](docs/COMPATIBILITY.md)). Not
