@@ -138,6 +138,44 @@ maths kernels are separate files (`Slerp*.cpp`) compiled with their own instruct
 4. Input polling (controller check).
 5. Present (timed); hotkeys polled; once a second, log lines written.
 
+## The game's frame loop (frame map, ROADMAP P-1 step 1a)
+
+Read on 2026-12-22 from the Ghidra decompile of X3TC.exe 3.4 Steam (SHA-256 17584e39...,
+`C:\X3Logs\ghidra\out\decompiled.c`) and its disassembly. The stage names are the reading of
+the code (confidence in brackets); P-1 step 1b measures the time of each.
+
+- Entry: CRT start -> 0x4D3C90 (WinMain) -> 0x4035F0 -> 0x403690 (start-up, then a loop over game
+  modes) -> 0x404800 (one game mode: loads it, runs the frame loop until the mode ends).
+- Every stage below is a direct `call` from the frame loop in 0x404800, so each can be timed by
+  redirecting that one call through a timer (signature-checked like the other patches).
+
+| Order | Call site | Function | Stage | Notes |
+|---|---|---|---|---|
+| 1 | 0x404A9C | 0x4F4090 | Steam callbacks (HIGH) | `SteamAPI_RunCallbacks` and achievement state |
+| 2 | 0x404AAA | 0x4D1C70 | Pause timing (MEDIUM) | only while paused (mode flag bit 0) |
+| 3 | 0x404ACC | 0x4B1370 | Timers (MEDIUM) | reads the performance counter; R-2's function |
+| 4 | 0x404AD1 | 0x4D2D90 | Windows messages (HIGH) | `PeekMessage` / `DispatchMessage`; the window procedure runs from here |
+| 5 | 0x404AD6 | 0x49A820 | Sound (MEDIUM) | loads and mixes .wav samples |
+| 6 | 0x404ADB | 0x49FE00 | Script engine (HIGH) | runs the KC virtual machine 0x4A2D30 (opcode switch, 0xB1 cases): game logic and ship AI (R-8) |
+| 7 | 0x404AE0 | 0x4989E0 | Event / timer callbacks (LOW) | walks a list and calls handlers through function pointers |
+| 8 | 0x404AEE | 0x48FDF0 | Scene walk (HIGH) | replaced by X3Perf's cached walk (C-1) |
+| 9 | 0x404AF3 | 0x43AF40 | Universe update and collision (MEDIUM) | calls the collision pass 0x45DC90 (C-3) and four other updates; about 800 functions reachable from it |
+| 10 | 0x404B0B | 0x45C130 | Per-item update (LOW) | for each entry of a list with type 1; large subtree |
+| 11 | 0x404B2E / 0x404D97 | 0x4D3440 / 0x405260 | Input (HIGH) | keyboard and mouse, passed to the scripts as events through 0x49FC00; menus use 0x405260 |
+| 12 | 0x404F16 | 0x417D90 | Render part 1 (LOW) | large; scene and camera work |
+| 13 | 0x404F1B | 0x41E5D0 | Render part 2: HUD / interface (MEDIUM) | number formatting ("%1.3f K") |
+| 14 | 0x404F20 | 0x4728C0 | Render part 3: draw lists (MEDIUM) | calls 0x47C000-0x47D1C0, next to the game's list sort 0x47D250 |
+| 15 | 0x404F3D | 0x4975B0 | Automatic detail control (HIGH) | lowers the detail level (state +0x748, 0-100) in steps of 5 when the frame rate stays low, raises it again when fast |
+| 16 | 0x404F5E / 0x404F6B / 0x404F7D | 0x4E37F0 | End of frame and Present (HIGH) | calls the Present wrapper 0x4DA500 (timed by X3Perf); 0x4F3410 nearby saves screenshots |
+
+Start-of-mode only: 0x404A44-0x404A71 run stages 3-7 twice before the loop starts (loading).
+Rare: save (0x405510, flag +0x4A0 bit 2).
+
+Open points for step 1b: which of stages 12-14 builds and which draws; whether the window procedure
+(stage 4) does real work per frame; what the list in stage 10 holds; whether the automatic detail
+control (stage 15) changes what is drawn during the tests (it would make calm and battle frames
+less comparable, and is worth logging).
+
 ## External interfaces
 
 | Interface | Assumption | Verified by | If it fails |

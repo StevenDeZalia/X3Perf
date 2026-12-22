@@ -47,6 +47,16 @@ Where the time goes today (1.18 profile; D3DX from 1.19.9):
 | R-3 | Pose code in the cached walk | Idea | |
 | R-4 | Faster collision scan (SIMD over the compact records) | Idea | |
 | R-5 | Memory growth in long sessions (KI-4) | Idea | |
+| R-7 | Direct3D 9 on Vulkan (DXVK, an outside layer) | Next (after overnight-1.19.26) | |
+| P-1 | Frame map (timers at each stage of the game's frame) and a fresh hot-function profile; decides the order of R-8 to R-15 | Next (after overnight-1.19.26) | |
+| R-8 | Game script engine (KC virtual machine) in battle | Idea | |
+| R-9 | Redundant Direct3D 9 state changes | Idea | |
+| R-10 | Memory allocation (and its link to R-5) | Idea | |
+| R-11 | Projectiles and explosion effects in battle | Idea | |
+| R-12 | Out-of-sector simulation | Idea | |
+| R-13 | Long frames over 200 ms (KI-3) | Idea | |
+| R-14 | Loading times (save load, sector change) | Idea | |
+| R-15 | Frame limiter and timer resolution | Idea | |
 | C-1 | Scene walk: cached active-node walk | Confirmed | Walk 4.95 -> 2.4-2.7 ms (about -48%) |
 | C-2 | Rotation maths (slerp) | Confirmed | Walk -12.8% |
 | C-3 | Collision pass: skip certain rejects | Confirmed | -33% calm, -45 to -50% at 800-1,500 objects |
@@ -176,6 +186,171 @@ kept result) before any skip goes live.
 - **Test:** none yet.
 - **Status:** Idea.
 
+### R-7: Direct3D 9 on Vulkan (DXVK)
+
+- **Goal:** less graphics-driver time per frame. Measured as frame time matched by object count
+  (calm, and battle bins of 100 objects), with X3Perf's own counters for the parts it times.
+- **Background:** the game draws through Direct3D 9. DXVK is a free open-source replacement
+  `d3d9.dll` (its 32-bit build) that translates Direct3D 9 to Vulkan; it is dropped into the game
+  folder, and nothing in the game or in X3Perf changes. X3Perf hooks the game's code and D3DX
+  (which sits above `d3d9.dll`), not Direct3D itself, so the two should work together; test 1
+  checks that. Raised by the owner on 2026-12-22 (speed only; visual changes are out of scope).
+- **Hypothesis (LOW):** the driver and Direct3D 9 take about 0.40 ms per calm frame and 1.28 ms per
+  battle frame on the laptop (1.18 profile), plus ~0.44 ms of driver waiting calm. Only that part
+  can change, and translation costs time too, so the result could be a small gain or a small loss
+  on the laptop's Intel graphics; it could differ on the desktop. Known side effect: short
+  stutters the first time each shader is seen, until DXVK's cache has it.
+- **Test 1 (short):** X3Perf 1.19.27, the standard test (calm, then `x3perf.3mindelay.battle`),
+  once without and once with DXVK's `d3d9.dll` in the game folder, back to back on the same save
+  (A, B, B, A if time allows). Check that DXVK is active (its log file or on-screen overlay) and
+  record its version. Outside data (DXVK's own claims, other players' reports) is reference only.
+  - **Go on to test 2 if:** X3Perf injects and reports "ready", safety failures 0, D3DX cache 0
+    mismatches, skip 0 differences, no crash, and battle frames no slower.
+  - **Drop it if:** X3Perf does not work with it, any safety counter is not 0, a crash, or battle
+    frames more than 3% slower.
+- **Test 2 (overnight):** the 16-hour battle loop with DXVK, compared with a matched run without
+  it (or the latest overnight of the same build), frame time matched by 100-object bins, the
+  first 30 minutes left out (shader cache filling).
+  - **Keep (recommend it) if:** battle frames at least 3% faster at 800+ objects, calm no slower,
+    safety 0, no crash.
+  - **Drop it if:** slower anywhere by more than 1%, or any safety or stability problem.
+- **If kept:** a recommendation in QUICKSTART.txt and the README ("optional: add DXVK"), with the
+  tested DXVK version; X3Perf's release zip does not include it (its own licence and project).
+- **Status:** Next (after overnight-1.19.26, so the two runs do not overlap).
+
+### P-1: Frame map and fresh hot-function profile
+
+- **Goal:** know where every millisecond of the game's frame goes now (the game's own code was
+  about 5.9 ms of a calm frame and 11.2 ms of a battle frame in the 1.18 profile, before most
+  current features), so the next lines of work are chosen by measurement, including ones nobody
+  has thought of yet. Added 2026-12-22 with R-8 to R-15, whose order this decides.
+- **Step 1a, frame map (read):** trace the game's main loop in the Ghidra project from the start of
+  a frame to Present, and name its stages in order (expected, to be confirmed: input; script engine
+  and AI; universe and sector update; physics and collision; scene walk; building the draw list;
+  drawing; Present). Each stage's entry and exit address, and how often it runs per frame, go into
+  ARCHITECTURE.md. **Done 2026-12-22 (read):** 16 stages, each a direct call from the frame loop
+  in 0x404800, so each can be timed by redirecting that call; the script engine (KC virtual
+  machine) and an automatic detail control that lowers the detail level when frames are slow were
+  found among them. Map and open points: ARCHITECTURE.md, "The game's frame loop".
+- **Step 1b, frame map (measure):** a measurement build (from the base, one change) with a timer at
+  each stage boundary (read-only hooks: the game runs exactly as before). Per stage: ms per frame,
+  calls per frame; logged per second like the other columns, totals every 60 s. Standard test (calm,
+  then a battle with 1,000+ objects).
+  - **Pass (the map is usable) if:** the stage times add up to the measured frame time within 5%
+    calm and in battle (anything left over is shown as "unmapped"), the build's own cost is under
+    0.1 ms per frame (measured by switching the timers off with a shortcut), and safety stays 0.
+  - **Fail if:** more than 10% of the frame stays unmapped, or the timers cost more than 0.2 ms
+    per frame: then find the missing stage or make the timers cheaper before using any number.
+- **Step 2, hot-function profile:** the same build with `Profile=1` (X3Perf-profile.log, every
+  30 s); addresses mapped to functions with Ghidra; each hot function placed in its stage; calm and
+  battle (1,000+ objects) ranked apart; the sampler's own cost noted (profiles are a guide, not a
+  measure: TESTING.md).
+- **Result wanted:** a table of stages with ms per frame calm and in battle, the top 20 game
+  functions with their stage and roadmap item (R-2, R-3, R-8 to R-15, or new), and the order of the
+  next lines of work. No confirm / reject for steps 1a and 2: measurements.
+- **Status:** Next (after overnight-1.19.26).
+
+### R-8: Game script engine (KC virtual machine)
+
+- **Goal:** less time in the interpreter that runs the game's logic and ship AI (KC bytecode in
+  x3story; MSCI scripts such as the fight commands run on it too).
+- **Hypothesis (MEDIUM):** big battles mean dozens of ships running fight scripts every frame; if
+  the interpreter's dispatch or a few of its built-in functions are hot, they could be made faster
+  with the same results. The x3kc tools decompile the scripts and emulate the interpreter, so
+  candidates can be checked off line first.
+- **Test (first):** P-1 shows the interpreter's share. If it is at least 0.5 ms per battle frame,
+  a measurement build counts instructions and built-in calls per frame by opcode.
+  - **Confirm (go on to a shadow build) if:** one opcode group or built-in function takes at least
+    0.2 ms per battle frame and has a plain faster form.
+  - **Reject if:** under 0.3 ms per battle frame in total, or the time is spread thinly.
+- **Status:** Idea.
+
+### R-9: Redundant Direct3D 9 state changes
+
+- **Goal:** fewer driver calls per frame (the driver and Direct3D 9: ~0.40 ms calm, ~1.28 ms in
+  battle in the 1.18 profile). Pairs with R-7, which works on the same part.
+- **Hypothesis (MEDIUM):** like many games of its time, X3TC sets the same render states, textures,
+  sampler states and stream sources again before each draw; dropping a call that repeats the
+  current value gives the same picture with less driver work.
+- **Test (first):** measurement build wrapping the Direct3D 9 device's state methods; counts calls
+  and repeats of the current value per frame, and the time spent in them.
+  - **Confirm (build a filter with a check) if:** repeats are at least 30% of state calls and the
+    time in repeated calls is at least 0.1 ms per battle frame.
+  - **Reject if:** repeats under 10% of calls, or under 0.05 ms per battle frame.
+- **Open question:** D3DX effects set state through the device too (state manager); the filter
+  must see those calls as well, and the D3DX lookup cache and preshader skip must stay exact.
+- **Status:** Idea.
+
+### R-10: Memory allocation
+
+- **Goal:** less time in the game's memory allocation and freeing, and an answer for part of R-5.
+- **Hypothesis (LOW-MEDIUM):** battles create and destroy many objects (new objects and destroys
+  cause 99.8% of cache rebuilds: 1.19.19). If the allocator is slow, that costs time per frame; if
+  it scatters memory over days, every walk gets slower, which would fit R-5's drift (seen in both
+  A/B phases alike).
+- **Test (first):** P-1 shows allocator time. A measurement build counts allocations and frees per
+  frame by size, with time; for R-5, the same counters over an overnight run.
+  - **Confirm (look for a faster allocator path with the same behaviour) if:** at least 0.2 ms per
+    battle frame in allocation and freeing.
+  - **Reject if:** under 0.1 ms per battle frame, and no growth in allocation cost over the night.
+- **Status:** Idea.
+
+### R-11: Projectiles and explosion effects
+
+- **Goal:** less game time updating shots, explosions and other effects in battle.
+- **Hypothesis (LOW until profiled):** battle cost grows with shots and effects; X3Perf already
+  counts shots (shot counter, off by default: C-5).
+- **Test (first):** P-1, then if the update code is at least 0.5 ms per battle frame, a
+  measurement build counting live shots and effects per frame and the time per item.
+  - **Confirm if:** a per-item step repeats work whose inputs did not change, worth at least
+    0.2 ms per battle frame.
+  - **Reject if:** under 0.3 ms per battle frame in total.
+- **Status:** Idea.
+
+### R-12: Out-of-sector simulation
+
+- **Goal:** less time simulating the rest of the universe (fleets, trade, fights in other sectors).
+- **Hypothesis (LOW):** in a late-game save this is a steady cost on every frame, calm included.
+- **Test (first):** P-1 shows the share of the universe update; then a count of objects and
+  out-of-sector fights updated per frame.
+  - **Confirm if:** at least 0.3 ms per calm frame, with work repeated for unchanged objects.
+  - **Reject if:** under 0.2 ms per calm frame.
+- **Status:** Idea.
+
+### R-13: Long frames over 200 ms (KI-3)
+
+- **Goal:** fewer or shorter hitches (about one second in 600 is a frame over 200 ms; equal with
+  X3Perf's features on or off).
+- **Hypothesis (MEDIUM that the cause can be found):** a periodic job (autosave, file reads,
+  a list rebuild) or a system event.
+- **Test (first):** log each frame over 100 ms with what the game was doing (a profiler snapshot
+  of that frame, file reads, autosave flag) over an overnight run.
+  - **Confirm (work on the cause) if:** at least half of the long frames share one cause in the
+    game's code.
+  - **Reject (outside our control) if:** they line up with system activity rather than game code.
+- **Status:** Idea.
+
+### R-14: Loading times
+
+- **Goal:** shorter save loads and sector changes (not frame rate, but felt by players).
+- **Hypothesis (LOW-MEDIUM):** saves are gzip files (~14 MB, ~70 MB unpacked); decompression and
+  rebuilding the universe may have a slow step.
+- **Test (first):** time a save load and a few sector changes, split into decompression, reading
+  and setup (profiler during the load).
+  - **Confirm if:** one step takes at least 30% of the load and has a known faster form.
+  - **Reject if:** the time is spread evenly or bound by the disk.
+- **Status:** Idea.
+
+### R-15: Frame limiter and timer resolution
+
+- **Goal:** no time lost between frames.
+- **Hypothesis (LOW):** the way the game waits (Sleep granularity, timer resolution, its own frame
+  cap) may add delay when the frame is already late.
+- **Test (first):** read the game's frame loop (Ghidra) and log the wait time per frame.
+  - **Confirm if:** at least 0.2 ms per frame waited while frames are slower than the cap.
+  - **Reject if:** no waiting when frames are slow.
+- **Status:** Idea. Cheap to check.
+
 ## Confirmed (kept)
 
 ### C-1: Scene walk: cached active-node walk
@@ -265,13 +440,15 @@ kept result) before any skip goes live.
 | Item | State |
 |---|---|
 | Desktop confirmation (i9-13900KS): only one test system so far | Waiting |
-| Share package (zip + quickstart) for other testers (requested 2026-12-11) | Waiting for choice of version; planned after 1.19.20. Quickstart: what X3Perf is, back up saves, install and run, the standard test, where the logs are (next to the DLL; nothing is sent), what to send (X3Perf.log, X3Perf-cache.log, CPU-Z memory screenshot), hotkeys, what to do if something goes wrong |
+| Share package (zip + quickstart) for other testers (requested 2026-12-11) | Done 2026-12-22: 1.19.27 on GitHub Releases (X3Perf-1.19.27.zip with QUICKSTART.txt) plus X3Perf-test-environment.zip (the benchmark saves and test scripts) |
 | Outside testers: 2-5 people chosen for different hardware (AMD CPU, desktop graphics card), one stable build, the standard test | Proposed 2026-12-17; their data is reference only (not controlled), mainly for compatibility, safety counters and whether gains hold on other hardware |
 | System summary in the logs (1.19.20, fixes 1.19.21 and 1.19.22) | Done: 1.19.22 passed (all values confirmed against Windows; display line states facts only). 1.19.20 and 1.19.21 sealed with their faults recorded |
 | Whole-mod gain against the unmodified game: 1.19.23 all-features A/B, short check then overnight (210 s phases), frame time matched by 100-object bins, first 5 s after each switch left out | Done (overnight-1.19.23, 18.4 h, 112 battles): +26% fps calm, +5.3% at 1,000+ objects; the estimate (+11-13%) was too high. Found the walk slower than the game's above ~950 objects (R-6) |
 | Logging levels (`Logging=0` none, 1 status and events only, 2 everything) for normal players | Idea (2026-12-17); its own build after 1.19.20 |
 | Logs split per session (start time in the name), all logs rolled together every 4 h or at ~10 MB, testers' folders keep the last 10 sessions | Idea (2026-12-17); its own build |
-| Choose a licence and publish the repository | Owner's decision |
+| Project link in the program: the repository address in the X3Perf.log header and in the DLL's file properties, so any copy points back | Idea (2026-12-22); its own build |
+| GOG version: compare its X3TC.exe with Steam's; if it differs, recognise the executable and keep one set of addresses per version | Idea (2026-12-22); needs a GOG copy to test on |
+| Choose a licence and publish the repository | Done 2026-12-22: MIT licence (Copyright (c) 2026 Steven DeZalia), repository public at https://github.com/StevenDeZalia/X3Perf; scripts carry the licence notice |
 | Style pass (comments, formatting, names, constants, file split, casts) | Done at 1.19.5 |
 
 ## Leads not yet investigated

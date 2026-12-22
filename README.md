@@ -137,6 +137,7 @@ from the version folder, what you did and when, and for a crash the Windows cras
 | Document | What it covers |
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How it is built: hooks, addresses, safety checks |
+| [docs/GAME_FUNCTIONS.md](docs/GAME_FUNCTIONS.md) | The game's functions and data in plain English (addresses, what they do, confidence), with a symbol file for Ghidra |
 | [docs/STYLE_GUIDE.md](docs/STYLE_GUIDE.md) | Development standards |
 | [docs/BUILD.md](docs/BUILD.md) | Building from source |
 | [USAGE.md](USAGE.md) | Settings, shortcuts, logs |
