@@ -109,8 +109,6 @@ static DWORD WINAPI InstallThread(LPVOID) {
   if (g_wfb_hold < 1) g_wfb_hold = 240;
   g_wfb_ab_secs = GetPrivateProfileIntA("X3Perf", "WalkFallbackAB", 0, ini);
   if (g_wfb_ab_secs < 0) g_wfb_ab_secs = 0;
-  g_ps =
-      GetPrivateProfileIntA("X3Perf", "PatchShadow", 0, ini) != 0;  // v1.19.25
   g_col_skip_min = GetPrivateProfileIntA("X3Perf", "ColSkipMinObjects", 0,
                                          ini);  // v1.15.3 (v1.17: default 0)
   if (g_pend_mode < 0 || g_pend_mode > 2) g_pend_mode = 1;
@@ -167,31 +165,31 @@ static DWORD WINAPI InstallThread(LPVOID) {
   SYSTEMTIME st;
   GetLocalTime(&st);
   Log(g_log,
-      "# X3Perf 1.19.26 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, "
+      "# X3Perf 1.19.27 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, "
       "AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, "
       "ProjectEvery=%d\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
       kModeNames[g_mode], g_allow_replacement, math_str, g_math_compare,
       g_voice, g_census, g_project_every);
   Log(g_cmp_log,
-      "# X3Perf 1.19.26 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+      "# X3Perf 1.19.27 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_cache_log,
-      "# X3Perf 1.19.26 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+      "# X3Perf 1.19.27 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_col_log,
-      "# X3Perf 1.19.26 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: "
+      "# X3Perf 1.19.27 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: "
       "seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and "
       "seconds,d3dx_calls_per_s,name=calls/s\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_shot_log,
-      "# X3Perf 1.19.26 shots session %04d-%02d-%02d %02d:%02d:%02d (collision "
+      "# X3Perf 1.19.27 shots session %04d-%02d-%02d %02d:%02d:%02d (collision "
       "list 0, read once per pass)\n"
       "seconds,in_flight_max,new_per_s,ended_per_s,avg_lifetime_ms,max_"
       "lifetime_ms,own_ms_per_pass,new_by_type:subtype\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_xin_log,
-      "# X3Perf 1.19.26 input session %04d-%02d-%02d %02d:%02d:%02d\n"
+      "# X3Perf 1.19.27 input session %04d-%02d-%02d %02d:%02d:%02d\n"
       "seconds,mode,calls,real_calls,cached,connected,not_connected,other_"
       "result,real_ms,real_us_max,"
       "would_cache,would_be_wrong,failed_call_wrote_state,site_4CE458,site_"
@@ -199,7 +197,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
   Log(g_dxp_log,
-      "# X3Perf 1.19.26 d3dx session %04d-%02d-%02d %02d:%02d:%02d; rows: "
+      "# X3Perf 1.19.27 d3dx session %04d-%02d-%02d %02d:%02d:%02d; rows: "
       "calls "
       "per second, ms per frame (inclusive) and repeated values of each D3DX "
       "effect method, "
@@ -207,7 +205,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
       "every 60 s the call sites with the most time\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_dxk_log,
-      "# X3Perf 1.19.26 preskip session %04d-%02d-%02d %02d:%02d:%02d; "
+      "# X3Perf 1.19.27 preskip session %04d-%02d-%02d %02d:%02d:%02d; "
       "D3DXPreSkip=%d, D3DXPreSkipAB=%d s\n"
       "seconds,frames,objects_avg,skip_on,evals,unchanged,skipped,checked,"
       "check_diff,eval_ms_per_frame\n",
@@ -237,13 +235,6 @@ static DWORD WINAPI InstallThread(LPVOID) {
       "# walk fallback (v1.19.24): %s; the game's own walk for %d frames when "
       "at least %d%% of the last %d CACHED frames rebuilt; A/B every %d s\n",
       g_wfb ? "on" : "off", g_wfb_hold, g_wfb_pct, kWfbWindow, g_wfb_ab_secs);
-  Log(g_log,
-      "# patch shadow (v1.19.25): %s; measurement only: on each rebuild frame "
-      "the roots touched by recorded changes are re-walked without running "
-      "anything and compared with the full walk (ROADMAP R-6 step 2); "
-      "v1.19.26: root order and membership also taken from the root lists "
-      "(step 2a)\n",
-      g_ps ? "on" : "off");
 
   // v1.4/v1.5: CPU features and math path
   DetectCpu();
@@ -418,7 +409,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
     g_prof_log = _fsopen(path, "a", _SH_DENYWR);
     if (g_prof_log) {
       fprintf(g_prof_log,
-              "# X3Perf 1.19.26 profile session %04d-%02d-%02d %02d:%02d:%02d; "
+              "# X3Perf 1.19.27 profile session %04d-%02d-%02d %02d:%02d:%02d; "
               "columns: table,address,samples_all,samples_in_walk\n",
               st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
       HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
@@ -603,28 +594,22 @@ static DWORD WINAPI InstallThread(LPVOID) {
       "order_loops,order_match,order_loop_start_miss,order_new_at_tail,order_"
       "new_elsewhere,order_skipped_copy,order_backwards,order_other_list,"
       "trusted_skips,fallbacks,fallback_prev,fallback_tail,hash_lookups,"
-      "walk_fallback,walk_fallback_frames,walk_fallback_entries,"  // v1.19.24
-      "patch_shadow,ps_rebuilds,ps_compared,ps_exact,ps_skip_unlocalized,"
-      "ps_skip_fell_back,ps_skip_walk_change,ps_skip_other,ps_bad_untouched,"
-      "ps_bad_rewalked,ps_bad_roots,ps_bad_order,ps_touched_roots_avg,"
-      "ps_visits_avg,ps_ms_avg,ps_walk_ms_avg,"  // v1.19.25
-      "ps2_exact,ps2_bad_order,ps2_list0_frames,ps2_listed_roots_avg,"
-      "ps2_list_ms_avg,ps2_unlisted_avg\n");  // v1.19.26
-                                                    // //
-                                                    // v1.11,
-                                                    // v1.12,
-                                                    // v1.13
-                                                    // //
-                                                    // v1.10
-                                                    // // v1.9
-                                                    // /
-                                                    // v1.9.2
-                                                    // /
-                                                    // v1.9.4
-                                                    // /
-                                                    // v1.9.5
-                                                    // /
-                                                    // v1.9.7
+      "walk_fallback,walk_fallback_frames,walk_fallback_entries\n");  // v1.19.24
+                                                                      // //
+                                                                      // v1.11,
+                                                                      // v1.12,
+                                                                      // v1.13
+                                                                      // //
+                                                                      // v1.10
+                                                                      // // v1.9
+                                                                      // /
+                                                                      // v1.9.2
+                                                                      // /
+                                                                      // v1.9.4
+                                                                      // /
+                                                                      // v1.9.5
+                                                                      // /
+                                                                      // v1.9.7
   return 0;
 }
 

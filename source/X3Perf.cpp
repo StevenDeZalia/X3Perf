@@ -25,7 +25,6 @@
 //   key_hints.inc ........ keyframe search hints (KeySearchC, KeyStub0-2)
 //   walk_extras.inc ...... millisecond loop, transform timing, key prefetch, call-site helpers
 //   cached_walk.inc ...... CachedRoot, TopLevelVisit / Hook_Visit, idle-root skip (loose, scenes)
-//   patch_shadow.inc ..... patch shadow (PatchShadow=1, measurement only): predicted cache updates, root lists
 //   math_speech.inc ...... CPU detection, rotation maths (Hook_Slerp), speech (Announce)
 //   change_hooks.inc ..... change hooks (kChgHooks, ChgCheck), pending set, new nodes, list sort
 //   writer_trace.inc ..... data-breakpoint writer trace (development)
@@ -56,13 +55,11 @@
 //   (development standards). The long version history that used to open this file is in
 //   CHANGELOG.md and in the sealed 1.18.3 folder.
 //
-// Version 1.19.26: patch shadow step 2a (PatchShadow=1 in this build's X3Perf.ini; built-in
-// default 0; ROADMAP R-6, measurement only): as 1.19.25, and the prediction also reads the root
-// lists so the roots are in their current order and touched roots in no list are dropped; the
-// list read is timed. Nothing the game runs is changed. Built from 1.19.25 (1.19.24, the base,
-// plus the 1.19.25 shadow). One compilation unit by decision 0008.
+// Version 1.19.27: the player build. The code of 1.19.24 (the base: 1.19.22 plus the walk fallback,
+// on by default) with player-ready settings in X3Perf.ini (the walk fallback's automatic A/B is off)
+// and a QUICKSTART.txt; only the version text differs. One compilation unit by decision 0008.
 // Inline assembly, signature tables, the assembly macros and this header are excluded from
-// formatting. Runtime text says 1.19.26.
+// formatting. Runtime text says 1.19.27.
 // ===========================================================================================
 // clang-format on
 
@@ -98,7 +95,6 @@
 #include "src/key_hints.inc"
 #include "src/walk_extras.inc"
 #include "src/cached_walk.inc"
-#include "src/patch_shadow.inc"
 #include "src/math_speech.inc"
 #include "src/change_hooks.inc"
 #include "src/writer_trace.inc"
