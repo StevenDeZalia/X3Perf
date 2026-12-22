@@ -1,0 +1,63 @@
+// x3perf.3mindelay.battle  (X3Perf test: x3perf.battle after a 3-minute wait)
+// version: 1
+// engine: 40
+* Same as x3perf.battle, but waits 3 minutes (180 s of game time) first, so the calm part of a test
+* needs no timer: run it right after injecting X3Perf, then leave the view alone.
+* Run from the script editor (select, press r). Spawns the fight 20 km above your ship,
+* clear of the stations and asteroids near the sector plane. Save before running: every run adds new ships.
+write to player logbook: printf: fmt='X3Perf battle: starts in 3 minutes', null, null, null, null, null
+= wait 180000 ms
+$pship = [PLAYERSHIP]
+skip if $pship -> exists
+  return null
+$sector = $pship -> get sector
+$px = $pship -> get x position
+$py = $pship -> get y position
+$pz = $pship -> get z position
+$y = $py + 20000
+$titan = get ware from maintype 7 and subtype 11
+$xenonK = get ware from maintype 7 and subtype 169
+$xenonJ = get ware from maintype 7 and subtype 168
+$weapons = 0
+
+* five Titans, yours, 4 km to one side, 2 km apart
+$i = 0
+while $i < 5
+  $x = $px - 4000
+  $z = $pz + ( $i * 2000 ) - 4000
+  $s = create ship: type=$titan owner=Player addto=$sector x=$x y=$y z=$z
+  gosub arm.and.fight
+  inc $i =
+end
+
+* three Xenon capitals, 4 km to the other side, 3 km apart: K, J, K
+$i = 0
+while $i < 3
+  $x = $px + 4000
+  $z = $pz + ( $i * 3000 ) - 3000
+  if $i == 1
+    $s = create ship: type=$xenonJ owner=Xenon addto=$sector x=$x y=$y z=$z
+  else
+    $s = create ship: type=$xenonK owner=Xenon addto=$sector x=$x y=$y z=$z
+  end
+  gosub arm.and.fight
+  inc $i =
+end
+
+write to player logbook: printf: fmt='X3Perf battle: 5 Titans vs 2 Xenon K + 1 Xenon J at y=%s (you at x=%s y=%s z=%s); %s weapons fitted.', $y, $px, $py, $pz, $weapons
+return null
+
+arm.and.fight:
+skip if $s -> exists
+  endsub
+$s -> add default items to ship
+$n = $pship -> call script x3perf.lib.arm : Ship=$s
+$weapons = $weapons + $n
+$s -> start task 0 with script !ship.cmd.killenemies.std and prio 0: arg1=null arg2=null arg3=null arg4=null arg5=null
+$nt = $s -> get number of turrets
+$t = 1
+while $t < $nt
+  $s -> start task $t with script !turret.killenemies.std and prio 0: arg1=$t arg2=null arg3=null arg4=null arg5=null
+  inc $t =
+end
+endsub

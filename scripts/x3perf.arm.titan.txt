@@ -1,0 +1,12 @@
+// x3perf.arm.titan  (X3Perf test helper: fill shields and turrets of the ship you fly)
+// version: 2
+// engine: 40
+* Run from the script editor (select, press r) while flying the ship.
+$ship = [PLAYERSHIP]
+skip if $ship -> exists
+  return null
+$filled = $ship -> call script x3perf.lib.arm : Ship=$ship
+$turrets = $ship -> get number of turrets
+$bays = $ship -> get number of shield bays
+write to player logbook: printf: fmt='X3Perf: %s armed: %s turrets, %s weapons fitted, %s shield bays filled and charged.', $ship, $turrets, $filled, $bays, null
+return null

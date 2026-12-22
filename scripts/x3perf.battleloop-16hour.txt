@@ -1,0 +1,76 @@
+// x3perf.battleloop-16hour  (X3Perf overnight test: the x3perf.battle fight every 10 minutes, 96 rounds)
+// version: 2
+// engine: 40
+* Run once from the script editor (select, press r), standing still in the home sector, no SETA.
+* Every round: 5 armed Titans (yours) against 2 Xenon K and 1 Xenon J, 20 km above where you were
+* when the script started; after 5 minutes every ship of that round still alive is removed without
+* an explosion; then 5 quiet minutes. 96 rounds = 16 hours, then the script ends.
+$pship = [PLAYERSHIP]
+skip if $pship -> exists
+  return null
+$sector = $pship -> get sector
+$px = $pship -> get x position
+$py = $pship -> get y position
+$pz = $pship -> get z position
+$y = $py + 20000
+$titan = get ware from maintype 7 and subtype 11
+$xenonK = get ware from maintype 7 and subtype 169
+$xenonJ = get ware from maintype 7 and subtype 168
+$round = 1
+while $round <= 96
+  $ships = array alloc: size=0
+  $weapons = 0
+  $i = 0
+  while $i < 5
+    $x = $px - 4000
+    $z = $pz + ( $i * 2000 ) - 4000
+    $s = create ship: type=$titan owner=Player addto=$sector x=$x y=$y z=$z
+    gosub arm.and.fight
+    inc $i =
+  end
+  $i = 0
+  while $i < 3
+    $x = $px + 4000
+    $z = $pz + ( $i * 3000 ) - 3000
+    if $i == 1
+      $s = create ship: type=$xenonJ owner=Xenon addto=$sector x=$x y=$y z=$z
+    else
+      $s = create ship: type=$xenonK owner=Xenon addto=$sector x=$x y=$y z=$z
+    end
+    gosub arm.and.fight
+    inc $i =
+  end
+  write to player logbook: printf: fmt='X3Perf battle loop round %s of 96 started (%s weapons fitted).', $round, $weapons, null, null, null
+  = wait 300000 ms
+  $n = size of array $ships
+  $removed = 0
+  $i = 0
+  while $i < $n
+    $s = $ships[$i]
+    if $s -> exists
+      $s -> destruct: show no explosion=[TRUE]
+      inc $removed =
+    end
+    inc $i =
+  end
+  write to player logbook: printf: fmt='X3Perf battle loop round %s ended, %s survivors removed.', $round, $removed, null, null, null
+  = wait 300000 ms
+  inc $round =
+end
+return null
+
+arm.and.fight:
+skip if $s -> exists
+  endsub
+append $s to array $ships
+$s -> add default items to ship
+$n = $pship -> call script x3perf.lib.arm : Ship=$s
+$weapons = $weapons + $n
+$s -> start task 0 with script !ship.cmd.killenemies.std and prio 0: arg1=null arg2=null arg3=null arg4=null arg5=null
+$nt = $s -> get number of turrets
+$t = 1
+while $t < $nt
+  $s -> start task $t with script !turret.killenemies.std and prio 0: arg1=$t arg2=null arg3=null arg4=null arg5=null
+  inc $t =
+end
+endsub

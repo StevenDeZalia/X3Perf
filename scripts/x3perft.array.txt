@@ -1,0 +1,10 @@
+// x3perft.array  (X3Perf load test: arrays)
+// version: 1
+// engine: 40
+$a = array alloc: size=0
+$b = 5
+append $b to array $a
+$n = size of array $a
+$c = $a[0]
+write to player logbook: printf: fmt='x3perft.array ok %s %s', $n, $c, null, null, null
+return null

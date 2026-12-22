@@ -1,0 +1,111 @@
+<?xml version="1.0" standalone="yes" ?>
+<?xml-stylesheet href="x2script.xsl" type="text/xsl" ?>
+<script>
+<name>x3perf.arm.titan</name>
+<version>2</version>
+<engineversion>40</engineversion>
+<description>X3Perf test helper: fill shields and turrets of the ship you fly</description>
+<arguments>
+</arguments>
+<sourceplaintext>
+<![CDATA[
+* Run from the script editor (select, press r) while flying the ship.
+$ship = [PLAYERSHIP]
+skip if $ship -> exists
+  return null
+$filled = $ship -> call script x3perf.lib.arm : Ship=$ship
+$turrets = $ship -> get number of turrets
+$bays = $ship -> get number of shield bays
+write to player logbook: printf: fmt='X3Perf: %s armed: %s turrets, %s weapons fitted, %s shield bays filled and charged.', $ship, $turrets, $filled, $bays, null
+return null
+]]>
+</sourceplaintext>
+<codearray>
+<sval type="array" size="10">
+  <sval type="string" val="x3perf.arm.titan"/>
+  <sval type="int" val="40"/>
+  <sval type="string" val="X3Perf test helper: fill shields and turrets of the ship you fly"/>
+  <sval type="int" val="2"/>
+  <sval type="int" val="0"/>
+  <sval type="array" size="4">
+    <sval type="string" val="ship"/>
+    <sval type="string" val="filled"/>
+    <sval type="string" val="turrets"/>
+    <sval type="string" val="bays"/>
+  </sval>
+  <sval type="array" size="8">
+    <sval type="array" size="7">
+      <sval type="int" val="104"/>
+      <sval type="int" val="0"/>
+      <sval type="int" val="1"/>
+      <sval type="int" val="131075"/>
+      <sval type="int" val="3"/>
+      <sval type="int" val="1"/>
+      <sval type="int" val="-1"/>
+    </sval>
+    <sval type="array" size="4">
+      <sval type="int" val="706"/>
+      <sval type="int" val="131074"/>
+      <sval type="int" val="0"/>
+      <sval type="int" val="-536870137"/>
+    </sval>
+    <sval type="array" size="3">
+      <sval type="int" val="103"/>
+      <sval type="int" val="0"/>
+      <sval type="int" val="0"/>
+    </sval>
+    <sval type="array" size="8">
+      <sval type="int" val="102"/>
+      <sval type="string" val="x3perf.lib.arm"/>
+      <sval type="int" val="1"/>
+      <sval type="int" val="131074"/>
+      <sval type="int" val="0"/>
+      <sval type="int" val="1"/>
+      <sval type="int" val="131074"/>
+      <sval type="int" val="0"/>
+    </sval>
+    <sval type="array" size="4">
+      <sval type="int" val="556"/>
+      <sval type="int" val="131074"/>
+      <sval type="int" val="0"/>
+      <sval type="int" val="2"/>
+    </sval>
+    <sval type="array" size="4">
+      <sval type="int" val="720"/>
+      <sval type="int" val="131074"/>
+      <sval type="int" val="0"/>
+      <sval type="int" val="3"/>
+    </sval>
+    <sval type="array" size="13">
+      <sval type="int" val="402"/>
+      <sval type="int" val="5"/>
+      <sval type="string" val="X3Perf: %s armed: %s turrets, %s weapons fitted, %s shield bays filled and charged."/>
+      <sval type="int" val="131074"/>
+      <sval type="int" val="0"/>
+      <sval type="int" val="131074"/>
+      <sval type="int" val="2"/>
+      <sval type="int" val="131074"/>
+      <sval type="int" val="1"/>
+      <sval type="int" val="131074"/>
+      <sval type="int" val="3"/>
+      <sval type="int" val="0"/>
+      <sval type="int" val="0"/>
+    </sval>
+    <sval type="array" size="3">
+      <sval type="int" val="103"/>
+      <sval type="int" val="0"/>
+      <sval type="int" val="0"/>
+    </sval>
+  </sval>
+  <sval type="int" val="0"/>
+  <sval type="array" size="1">
+    <sval type="array" size="3">
+      <sval type="int" val="0"/>
+      <sval type="int" val="1"/>
+      <sval type="string" val="Run from the script editor (select, press r) while flying the ship."/>
+    </sval>
+  </sval>
+  <sval type="int" val="0"/>
+</sval>
+</codearray>
+</script>

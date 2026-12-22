@@ -1,0 +1,6 @@
+// x3perft.wait  (X3Perf load test: wait)
+// version: 1
+// engine: 40
+= wait 1000 ms
+write to player logbook: printf: fmt='x3perft.wait ok', null, null, null, null, null
+return null

@@ -1,0 +1,58 @@
+<?xml version="1.0" standalone="yes" ?>
+<?xml-stylesheet href="x2script.xsl" type="text/xsl" ?>
+<script>
+<name>x3perft.wait</name>
+<version>1</version>
+<engineversion>40</engineversion>
+<description>X3Perf load test: wait</description>
+<arguments>
+</arguments>
+<sourceplaintext>
+<![CDATA[
+= wait 1000 ms
+write to player logbook: printf: fmt='x3perft.wait ok', null, null, null, null, null
+return null
+]]>
+</sourceplaintext>
+<codearray>
+<sval type="array" size="10">
+  <sval type="string" val="x3perft.wait"/>
+  <sval type="int" val="40"/>
+  <sval type="string" val="X3Perf load test: wait"/>
+  <sval type="int" val="1"/>
+  <sval type="int" val="0"/>
+  <sval type="int" val="0"/>
+  <sval type="array" size="3">
+    <sval type="array" size="4">
+      <sval type="int" val="105"/>
+      <sval type="int" val="-2147483647"/>
+      <sval type="int" val="4"/>
+      <sval type="int" val="1000"/>
+    </sval>
+    <sval type="array" size="13">
+      <sval type="int" val="402"/>
+      <sval type="int" val="5"/>
+      <sval type="string" val="x3perft.wait ok"/>
+      <sval type="int" val="0"/>
+      <sval type="int" val="0"/>
+      <sval type="int" val="0"/>
+      <sval type="int" val="0"/>
+      <sval type="int" val="0"/>
+      <sval type="int" val="0"/>
+      <sval type="int" val="0"/>
+      <sval type="int" val="0"/>
+      <sval type="int" val="0"/>
+      <sval type="int" val="0"/>
+    </sval>
+    <sval type="array" size="3">
+      <sval type="int" val="103"/>
+      <sval type="int" val="0"/>
+      <sval type="int" val="0"/>
+    </sval>
+  </sval>
+  <sval type="int" val="0"/>
+  <sval type="int" val="0"/>
+  <sval type="int" val="0"/>
+</sval>
+</codearray>
+</script>

@@ -1,0 +1,9 @@
+// x3perft.lessequal  (X3Perf load test: less-or-equal)
+// version: 1
+// engine: 40
+$i = 1
+while $i <= 3
+  inc $i =
+end
+write to player logbook: printf: fmt='x3perft.lessequal ok %s', $i, null, null, null, null
+return null

@@ -1,0 +1,59 @@
+// x3perf.lib.arm  (X3Perf: fill shields and turrets of a ship; returns weapons fitted)
+// version: 1
+// engine: 40
+//   $ship: Var/Ship  "Ship"
+skip if $ship -> exists
+  return 0
+
+* shields: every bay with the best shield the ship accepts, then charge to full
+$shtype = $ship -> get max. shield type that can be installed
+$bays = $ship -> get number of shield bays
+$have = $ship -> get amount of ware $shtype in cargo bay
+$need = $bays - $have
+if $need > 0
+  $added = $ship -> install $need units of $shtype
+end
+$max = $ship -> get maximum shield strength
+$ship -> set current shield strength to $max
+
+* weapons: heavy anti-capital first, flak next, then lighter guns for turrets that refuse the heavy ones
+$prefs = array alloc: size=0
+append Photon Pulse Cannon to array $prefs
+append Ion Cannon to array $prefs
+append Flak Artillery Array to array $prefs
+append Cluster Flak Array to array $prefs
+append Phased Shockwave Generator to array $prefs
+append Particle Accelerator Cannon to array $prefs
+append High Energy Plasma Thrower to array $prefs
+append Energy Bolt Chaingun to array $prefs
+append Ion Pulse Generator to array $prefs
+append Phased Repeater Gun to array $prefs
+$nprefs = size of array $prefs
+
+$filled = 0
+$turrets = $ship -> get number of turrets
+$t = 0
+while $t < $turrets
+  $guns = $ship -> get max. number of lasers in turret $t
+  $g = 0
+  while $g < $guns
+    $chosen = null
+    $i = 0
+    while $i < $nprefs
+      $laser = $prefs[$i]
+      if $ship -> turret $t can use laser $laser
+        $chosen = $laser
+        break
+      end
+      inc $i =
+    end
+    if $chosen
+      $added = $ship -> install 1 units of $chosen
+      $ship -> switch laser in turret $t gun $g to $chosen
+      inc $filled =
+    end
+    inc $g =
+  end
+  inc $t =
+end
+return $filled

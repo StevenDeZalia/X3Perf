@@ -1,0 +1,5 @@
+# Google C++ style; project settings are recorded in STYLE_GUIDE.md (applied from 1.19.1).
+# Include order is kept: windows.h must come first.
+BasedOnStyle: Google
+ColumnLimit: 80
+SortIncludes: Never

@@ -1,0 +1,9 @@
+// x3perft.destruct  (X3Perf load test: destruct; removes nothing)
+// version: 1
+// engine: 40
+$s = null
+if $s -> exists
+  $s -> destruct: show no explosion=[TRUE]
+end
+write to player logbook: printf: fmt='x3perft.destruct ok', null, null, null, null, null
+return null

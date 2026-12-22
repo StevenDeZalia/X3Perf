@@ -1,0 +1,103 @@
+# X3Perf
+
+Performance patches for **X3: Terran Conflict 3.4 (Steam)**, loaded into the running game as a DLL.
+The game's EXE and data files are never modified on disk. Every patch first checks the exact bytes
+it replaces and stays off if they don't match. Every faster path was checked against the game's own
+code, over billions of calls, before it was switched on.
+
+Not affiliated with or endorsed by Egosoft. X3: Terran Conflict is Egosoft's game; this repository
+contains none of its files.
+
+## Status
+
+Research and testing builds, tested on one laptop (see [COMPATIBILITY.md](COMPATIBILITY.md)). Not
+yet packaged for general use.
+
+- **Latest sealed build:** 1.19.24 (2026-12-18: walk fallback in big battles, R-6 step 1b; kept on by default 2026-12-21 after overnight-1.19.24: battle frames 6.6-10% faster at 1,000+ objects). 1.19.23 (2026-12-17): all-features A/B, the measurement in overnight-1.19.23. 1.19.22 (2026-12-17: system summary at the top of X3Perf.log for outside testers; 1.19.20 and 1.19.21 were its first two attempts, sealed with their faults). 1.19.19 (2026-12-17): rebuild-reason measurement; R-6 step 1. 1.19.18 (2026-12-17): repeated SetMatrix / SetVector measurement; 0.007 ms per battle frame, step 3 dropped. 1.19.17 (2026-12-16): EvaluateAssignment measurement; nothing skippable, step 4 dropped. **Base for further work:** 1.19.24 (2026-12-21: 1.19.22 plus the walk fallback, on by default). 1.19.22 (2026-12-17: 1.19.16 plus the system summary at the top of X3Perf.log; nothing else changed). 1.19.16 (2026-12-16): GetTechniqueByName no longer cached; the base until 1.19.22. 1.19.15 (2026-12-16): preshader skip on by default; battle frames ~1.9% faster per overnight-1.19.14. 1.19.14 (2026-12-15): preshader skip with A/B. 1.19.13 (2026-12-15): preshader shadow; 1,993,100 unchanged-input runs, outputs always identical. 1.19.12 (2026-12-15): preshader measurement; 50-56% of battle preshader runs have no changed input. 1.19.11 (2026-12-15): D3DX lookup cache, 8,192-slot tables. 1.19.10 (2026-12-15): first D3DX lookup cache. 1.19.9 (2026-12-15): D3DX profile, a measurement feature off by default. 1.19.8 (2026-12-15): shot counter off by default. 1.19.5 (2026-12-14) completed the style pass: comments, formatting, names, macros to constants, one file per component, C++ casts; same instructions as 1.18.3. 1.19.6 and 1.19.7 (link-time code generation) are sealed as rejected; never use them as a base.
+- **Latest tested build:** 1.19.24 (calm + one battle, 2026-12-18, 0 safety failures, 0 skip differences). 1.19.22 (calm + one battle, 2026-12-17, 0 safety failures, 0 skip differences). 1.19.19 (2026-12-17): the same. 1.19.18 (2026-12-16): the same. 1.19.17 (2026-12-16): the same. 1.19.16 (2026-12-16): 0 cache mismatches, 0 skip differences. 1.19.14, including overnight-1.19.14 (2026-12-15/16: 17.8 h, 121 battles, 0 safety failures, 0 skip differences in 2.4 million checks, battle frame -1.9% with the skip on). 1.19.5: 16.6-hour overnight battle loop 2026-12-14/15: 102 battles, 0 safety failures, collision pass -30% calm and -43 to -46% at 800-1,400 objects, same as 1.18.2.
+- **Longest test:** 1.18.2, 65.7-hour unattended battle run, 0 safety failures.
+- **Next:** cache rebuilds in battle (ROADMAP.md, R-6): in both overnight runs most battle frames (57-84% at 800+ objects) rebuild the cached walk with a full walk, costing about 3 ms per battle frame. overnight-1.19.23 measured the whole gain: +26% fps calm, +5 to +7% in battles; above ~950 objects X3Perf's walk was slower than the game's own. Step 1b (1.19.24, walk fallback) fixed that and is kept: battle frames 6.6-10% faster at 1,000+ objects. Step 2 (applying new objects and destroys to the cache instead of rebuilding) is next, starting with a shadow build. 1.19.19 measured why in one battle: three kinds of event (a new object appearing, an object destroyed, a root list re-sorted) cause 99.8% of rebuilds; an overnight run is to confirm it before step 2 is decided. D3DX effect work (R-1) is wrapped up for now: the lookup cache and the preshader skip are kept (battle frames ~2% faster); steps 3 and 4 were dropped as too small; step 5 (compare preshader input values, at most ~0.15 ms per battle frame) stays an idea. One compilation unit, no LTCG, by decision 0008.
+- Full history: [CHANGELOG.md](CHANGELOG.md).
+
+## What it does
+
+| Area | Change | Measured effect (7430 laptop, home sector of a late-game save) |
+|---|---|---|
+| Scene / animation walk | Cached list of the nodes that actually animate; idle roots skipped; keyframe-search hints and prefetch | Walk ~4.95 -> ~2.5 ms per frame (about -48%) |
+| Rotation maths | SSE2 / AVX+FMA version of the game's x87 rotation interpolation, chosen by CPU | -12.8% walk time; results within 1/65536 of the game's |
+| Collision / proximity pass | Pairs the game would certainly reject are skipped, using an order the game was shown never to change mid-pass | Pass -33% calm, -45 to -50% in battle; frame -5 to -9% in big battles |
+| Controller polling | "No controller" answered for 1 s instead of asking Windows every frame | ~0.2 ms per frame |
+| Measurement | Frame timing, sampling profiler, collision and shot counters, logs | (tools) |
+
+Overall, measured in one matched 18-hour run (overnight-1.19.23) against the game's own code: about
++26% frame rate calm (79 -> 100 fps) and +5 to +7% in battles (52 -> 56 fps at 600+ objects). In big
+battles the gain was mostly the collision pass, because the cached walk cost a little more than the
+game's walk there. 1.19.24's walk fallback (overnight-1.19.24, 67 h) fixes that: battle frames a
+further 6.6-10% faster at 1,000+ objects, calm unchanged (ROADMAP.md C-6). Details: [PERFORMANCE.md](PERFORMANCE.md).
+
+## Principles
+
+- **Measure first.** No change without a measurement showing the cost.
+- **Preserve the game's behaviour.** Faster must not mean different.
+- **Prove before switching on.** New paths run in shadow / compare mode against the game's code first.
+- **Check before patching, fall back on doubt.** Signature checks at start-up; periodic safety checks
+  while running; any failure returns that feature to the game's own code.
+- **One change per build; every tested build sealed** with its logs and checksums.
+
+Details: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Requirements
+
+- X3: Terran Conflict 3.4, Steam version (X3TC.exe SHA-256
+  `17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4`).
+- Windows 10/11, any x86 CPU (SSE2 / AVX paths are used only when the CPU and Windows support them).
+- To build: Visual Studio (MSVC), x86 Native Tools Command Prompt. See [BUILD.md](BUILD.md).
+
+## Installation
+
+There are no packaged releases yet. Build a version folder (see [BUILD.md](BUILD.md)), then:
+
+1. Start the game from Steam as usual and load a save.
+2. Run `X3PerfInject.exe` from the version folder. It finds the running game and loads `X3Perf.dll`
+   from the same folder. Nothing on disk is changed.
+3. A voice announces "X 3 Perf ... ready" with the active settings. Logs appear in the version folder.
+
+Closing the game removes X3Perf. Saves made with it load normally in an unmodified game (checked
+2026-12-08).
+
+## Quick start
+
+Default settings are the tested ones. Keyboard shortcuts (Ctrl+Shift+function keys) switch each
+feature between its fast path and the game's own code. See [USAGE.md](USAGE.md) and the
+`HOTKEYS.txt` in each version folder.
+
+## Documentation
+
+| Document | What it covers |
+|---|---|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | How it is built: hooks, addresses, safety checks |
+| [STYLE_GUIDE.md](STYLE_GUIDE.md) | Development standards |
+| [BUILD.md](BUILD.md) | Building from source |
+| [USAGE.md](USAGE.md) | Settings, shortcuts, logs |
+| [TESTING.md](TESTING.md) | How changes are tested |
+| [PERFORMANCE.md](PERFORMANCE.md) | Measured results |
+| [COMPATIBILITY.md](COMPATIBILITY.md) | What it runs on |
+| [CHANGELOG.md](CHANGELOG.md) | Version history |
+| [RELEASING.md](RELEASING.md) | Version folders, sealing, checksums |
+| [KNOWN_ISSUES.md](KNOWN_ISSUES.md) | Open problems |
+| [ROADMAP.md](ROADMAP.md) | Goals, hypotheses, tests and results; what is next |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to work on it |
+| [docs/decisions/](docs/decisions/) | Why the main design choices were made |
+| [docs/experiments/](docs/experiments/) | What was tried and did not work |
+| [docs/sessions/](docs/sessions/README.md) | Day-by-day working log and raw transcripts |
+| [scripts/](scripts/) | In-game test scripts |
+
+## Licence
+
+Not yet chosen. All rights reserved until a `LICENSE` file is added.
+
+## Acknowledgements
+
+- [RELATED.md](RELATED.md): other projects on the same engine (x3-modern, x3kc). Used as references
+  and cross-checks only; nothing from them is treated as fact until confirmed on TC 3.4.
+- Ghidra (NSA) for disassembly; Windows Performance Recorder for early traces.
