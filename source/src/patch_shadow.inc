@@ -19,6 +19,12 @@
 //   - After the full walk, before the cache is rebuilt from it (PsCompare): the
 //     prediction is compared with what actually did work, root by root, plus
 //     the order of the roots and the place of new roots in their list.
+// v1.19.26 (step 2a): the prediction also reads the root lists the driver walks
+// (the loose list, then each scene's two lists) to put the roots in their
+// current order and to drop touched roots that are in no list; roots of the
+// list after the scenes (not read) keep their cached order. Compared as a
+// second result: the walk's roots with work must appear in that order. The
+// list read is timed separately.
 // Counters per log window (X3Perf.log columns) and totals every 60 s; the
 // first mismatches are described in X3Perf-cache.log.
 
@@ -154,6 +160,87 @@ static ULONGLONG g_ps_tot_rebuild, g_ps_tot_cmp, g_ps_tot_exact, g_ps_tot_unloc,
     g_ps_tot_lost, g_ps_tot_order, g_ps_tot_newpos, g_ps_tot_newpos_unknown;
 static int g_ps_details;
 
+// --- v1.19.26: root lists (step 2a) ---
+constexpr DWORD kPsListMax = 262144;
+static DWORD g_ps_listed[kPsListMax];  // listed roots, in the driver's order
+static DWORD g_ps_listed_n;
+static std::vector<DWORD> g_ps_order;  // predicted roots with work, in order
+static std::vector<std::pair<DWORD, DWORD> > g_ps_oldmap;  // cached roots
+static DWORD g_ps_unlisted;  // touched roots with predicted work in no list
+static DWORD g_ps2_exact_win, g_ps2_order_win, g_ps2_list0_win;
+static ULONGLONG g_ps_listed_win, g_ps_list_ticks_win, g_ps_unlisted_win;
+static ULONGLONG g_ps2_tot_exact, g_ps2_tot_order, g_ps2_tot_list0,
+    g_ps2_tot_unlisted;
+static int g_ps2_details;
+
+// The driver's root lists in its order: the loose list ([[0x60464C]+0x28]),
+// then for each scene ([[0x60464C]+0x18], linked) its lists at +8 and +0x1C.
+// Each list ends at the node whose link is 0 (not visited), as in LooseLoopC
+// and SceneLoopC. false: unreadable or over the limit.
+static bool PsReadLists(void) {
+  g_ps_listed_n = 0;
+  __try {
+    DWORD mgr = GameDword(0x0060464C);
+    for (DWORD x = GameDword(mgr + 0x28); x && GameDword(x); x = GameDword(x)) {
+      if (g_ps_listed_n >= kPsListMax) return false;
+      g_ps_listed[g_ps_listed_n++] = x;
+    }
+    for (DWORD s = GameDword(mgr + 0x18); s && GameDword(s); s = GameDword(s)) {
+      for (int k = 0; k < 2; k++)
+        for (DWORD y = GameDword(s + (k ? 0x1C : 0x08)); y && GameDword(y);
+             y = GameDword(y)) {
+          if (g_ps_listed_n >= kPsListMax) return false;
+          g_ps_listed[g_ps_listed_n++] = y;
+        }
+    }
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+  return true;
+}
+
+static const struct PsSeg* PsFindSeg(DWORD r);
+static long PsFindIdx(const std::vector<std::pair<DWORD, DWORD> >& v, DWORD r);
+
+// Predicted order of the roots with work: listed roots in list order, each
+// kept if it was touched and has predicted nodes, or was cached and not
+// touched; then the cached roots of the list after the scenes, in cached
+// order. Touched roots with predicted nodes in no list are dropped (counted).
+static bool PsBuildOrder(void) {
+  if (!PsReadLists()) return false;
+  g_ps_oldmap.clear();
+  for (size_t i = 0; i < g_croots.size(); i++)
+    g_ps_oldmap.push_back(
+        std::make_pair(g_croots[i].root, static_cast<DWORD>(i)));
+  std::sort(g_ps_oldmap.begin(), g_ps_oldmap.end());
+  static std::vector<DWORD> found;  // touched roots seen in a list
+  found.clear();
+  g_ps_order.clear();
+  for (DWORD i = 0; i < g_ps_listed_n; i++) {
+    DWORD r = g_ps_listed[i];
+    const PsSeg* s = PsFindSeg(r);
+    if (s) {
+      found.push_back(r);
+      if (s->e > s->b) g_ps_order.push_back(r);
+    } else if (PsFindIdx(g_ps_oldmap, r) >= 0) {
+      g_ps_order.push_back(r);
+    }
+  }
+  for (size_t i = 0; i < g_croots.size(); i++)
+    if (g_croots[i].list == 0) {
+      const PsSeg* s = PsFindSeg(g_croots[i].root);
+      if (s) found.push_back(g_croots[i].root);
+      if (!s || s->e > s->b) g_ps_order.push_back(g_croots[i].root);
+    }
+  std::sort(found.begin(), found.end());
+  g_ps_unlisted = 0;
+  for (size_t i = 0; i < g_ps_seg.size(); i++)
+    if (g_ps_seg[i].e > g_ps_seg[i].b &&
+        !std::binary_search(found.begin(), found.end(), g_ps_seg[i].root))
+      g_ps_unlisted++;
+  return true;
+}
+
 static bool PsDeadAfter(const std::vector<std::pair<DWORD, DWORD> >& dead,
                         DWORD n, DWORD seq) {
   // dead: (node, sequence) sorted by node. True if n was destroyed after
@@ -248,6 +335,17 @@ static void PsBegin(bool evaluate, DWORD dirty_mask) {
     g_ps_seg.push_back(s);
   }
   g_ps_ticks_win += __rdtsc() - t0;
+  unsigned __int64 t1 = __rdtsc();  // v1.19.26: root lists, timed apart
+  bool lists_ok = PsBuildOrder();
+  g_ps_list_ticks_win += __rdtsc() - t1;
+  if (!lists_ok) {
+    g_ps_other_win++;
+    g_ps_tot_fault++;
+    return;
+  }
+  g_ps_listed_win += g_ps_listed_n;
+  g_ps_unlisted_win += g_ps_unlisted;
+  if (g_ps_unlisted) g_ps2_tot_unlisted++;
   g_ps_armed_win++;
   g_ps_roots_win += g_ps_seg.size();
   g_ps_visits_win += g_ps_visits;
@@ -425,6 +523,45 @@ static void PsCompare(void) {
     g_ps_exact_win++;
     g_ps_tot_exact++;
   }
+  // v1.19.26 (step 2a): the walk's roots with work, in order, must appear in
+  // the predicted order (extra predicted roots allowed: their nodes are
+  // checked and skipped), and every root's nodes must be covered as above.
+  bool order2 = false, list0 = false;
+  size_t j = 0;
+  for (size_t q = 0; q < g_frame_roots.size(); q++) {
+    const RootRec& L = g_frame_roots[q];
+    if (L.e <= L.b) continue;
+    if (L.list == 0) list0 = true;
+    while (j < g_ps_order.size() && g_ps_order[j] != L.root) j++;
+    if (j == g_ps_order.size()) {
+      if (g_ps2_details < 60) {
+        g_ps2_details++;
+        Log(g_cache_log,
+            "PATCH2-MISS frame %lu: root %08lX (list %u) did work but is not "
+            "in the predicted order at that place (predicted %lu roots, %s, "
+            "%s)\n",
+            g_frame_no, L.root, static_cast<unsigned>(L.list),
+            static_cast<unsigned long>(g_ps_order.size()),
+            PsFindSeg(L.root) ? "touched" : "not touched",
+            PsFindIdx(old, L.root) >= 0 ? "cached" : "not cached");
+      }
+      order2 = true;
+      break;
+    }
+    j++;
+  }
+  if (list0) {
+    g_ps2_list0_win++;
+    g_ps2_tot_list0++;
+  }
+  if (order2) {
+    g_ps2_order_win++;
+    g_ps2_tot_order++;
+  }
+  if (!(bad_keep || bad_rewalk || missing || order2)) {
+    g_ps2_exact_win++;
+    g_ps2_tot_exact++;
+  }
 }
 
 // Totals line in X3Perf.log (every 60 s, with the other totals).
@@ -438,9 +575,12 @@ static void PsTotals(double secs) {
       "%I64u, root with work not predicted %I64u, predicted root did no work "
       "%I64u, root order %I64u, new root placed wrongly %I64u (place not "
       "found %I64u); for information: untouched cached root did no work "
-      "%I64u\n",
+      "%I64u. With the root lists (v1.19.26): exact %I64u, roots with work "
+      "not in the predicted order %I64u; frames with a root of the list after "
+      "the scenes %I64u, frames with touched roots in no list %I64u\n",
       secs, g_ps_tot_rebuild, g_ps_tot_cmp, g_ps_tot_exact, g_ps_tot_unloc,
       g_ps_tot_force, g_ps_tot_walkchg, g_ps_tot_over, g_ps_tot_fault,
       g_ps_tot_bad_keep, g_ps_tot_bad_rewalk, g_ps_tot_missing, g_ps_tot_extra,
-      g_ps_tot_order, g_ps_tot_newpos, g_ps_tot_newpos_unknown, g_ps_tot_lost);
+      g_ps_tot_order, g_ps_tot_newpos, g_ps_tot_newpos_unknown, g_ps_tot_lost,
+      g_ps2_tot_exact, g_ps2_tot_order, g_ps2_tot_list0, g_ps2_tot_unlisted);
 }

@@ -155,7 +155,8 @@ static void FlushWindow(ULONGLONG now) {
       "%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,"
       "%lu,%lu,%lu,%lu,%lu,"
       "%d,%lu,%lu,"  // v1.19.24: walk fallback
-      "%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%.1f,%.0f,%.3f,%.3f\n",
+      "%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%.1f,%.0f,%.3f,%.3f,"
+      "%lu,%lu,%lu,%.0f,%.3f,%.2f\n",
       secs, kModeNames[g_frame_mode], g_frames, g_ms_sum / g_frames, g_ms_max,
       static_cast<double>(g_visits_sum) / g_frames,
       static_cast<double>(g_active_sum) / g_frames, g_cmp_frames,
@@ -227,13 +228,24 @@ static void FlushWindow(ULONGLONG now) {
       (g_ps_armed_win && g_tsc_per_ms > 0)
           ? static_cast<double>(g_ps_ticks_win) / g_tsc_per_ms / g_ps_armed_win
           : 0.0,
-      g_ps_cmp_win ? g_ps_walk_ms_win / g_ps_cmp_win : 0.0);  // v1.19.25
+      g_ps_cmp_win ? g_ps_walk_ms_win / g_ps_cmp_win : 0.0,  // v1.19.25
+      g_ps2_exact_win, g_ps2_order_win, g_ps2_list0_win,
+      g_ps_armed_win ? static_cast<double>(g_ps_listed_win) / g_ps_armed_win
+                     : 0.0,
+      (g_ps_armed_win && g_tsc_per_ms > 0)
+          ? static_cast<double>(g_ps_list_ticks_win) / g_tsc_per_ms /
+                g_ps_armed_win
+          : 0.0,
+      g_ps_armed_win ? static_cast<double>(g_ps_unlisted_win) / g_ps_armed_win
+                     : 0.0);  // v1.19.26
   g_wfb_frames_win = g_wfb_entries_win = 0;
   g_ps_rebuild_win = g_ps_cmp_win = g_ps_exact_win = g_ps_unloc_win =
       g_ps_force_win = g_ps_walkchg_win = g_ps_other_win = g_ps_bad_keep_win =
           g_ps_bad_rewalk_win = g_ps_bad_roots_win = g_ps_bad_order_win =
               g_ps_armed_win = 0;
   g_ps_roots_win = g_ps_visits_win = g_ps_ticks_win = 0;
+  g_ps2_exact_win = g_ps2_order_win = g_ps2_list0_win = 0;  // v1.19.26
+  g_ps_listed_win = g_ps_list_ticks_win = g_ps_unlisted_win = 0;
   g_ps_walk_ms_win = 0.0;
   g_sk_trust_win = g_sk_fallback_win = g_sk_fall_prev_win = g_sk_fall_tail_win =
       g_sk_hash_win = 0;

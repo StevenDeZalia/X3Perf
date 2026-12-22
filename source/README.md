@@ -1,61 +1,52 @@
-# X3Perf 1.19.25: patch shadow (ROADMAP R-6 step 2, measurement only)
+# X3Perf 1.19.26: patch shadow with the root lists (ROADMAP R-6 step 2a, measurement only)
 
-Built from 1.19.24 (the base: 1.19.22 plus the walk fallback, on by default). One change: the
-patch shadow (`PatchShadow`, built-in default 0, 1 in this folder's X3Perf.ini; new file
-src/patch_shadow.inc, records in src/change_hooks.inc, calls in src/driver.inc and
-src/census.inc). Nothing the game runs changes.
+Built from 1.19.25 (1.19.24, the base, plus the 1.19.25 patch shadow). One change: the shadow's
+prediction also reads the root lists (src/patch_shadow.inc: PsReadLists, PsBuildOrder; second
+result in PsCompare). Nothing the game runs changes.
 
-Why: in battle most frames rebuild the cache with a full walk. 1.19.19 found that new objects,
-destroyed objects and root-list sorts cause 99.8% of rebuilds. Step 2 would apply those changes to
-the cache directly instead of rebuilding it. Before building that, this shadow measures whether it
-would give the right cache, and how long it would take.
+Why: overnight-1.19.25 showed that re-walking only the touched roots always gives the right nodes
+(0 misses in 299,653 frames) and costs ~0.18 ms, but only 39.7% of battle rebuild frames were
+exactly right: new roots that are not in a root list yet were predicted to do work, and the cached
+roots changed order. Both are about the root lists, which the shadow did not read.
 
-What it does, on every frame that rebuilds the cache while the old cache is valid:
-1. The change hooks record, for every call that marks the cache dirty, the root of the node
-   (looked up at the time of the call, and again at the next frame for nodes that may have moved),
-   plus every destroyed node. A dirty call without a node (ObjectDestroy) makes the frame
-   "unlocalized".
-2. Before the walk (not counted in the walk time): only the roots that a change touched are
-   re-walked without running anything, in the walker's order, keeping the active nodes. Every
-   other root keeps its cached nodes. Destroyed roots get no nodes. The time is measured.
-3. After the full walk, before the cache is rebuilt from it: root by root, every node that did work
-   must be in the prediction, in order (extra nodes are allowed, as in the cache, because the
-   cached walk checks each node's activity). Also checked: roots with work that nothing predicted,
-   predicted roots that did no work, the order of the cached roots, and whether each new root
-   would be placed before the right cached root (following its list).
+What it adds, on every frame the shadow predicts (after the dry walks, timed apart):
+1. Read the driver's root lists in its order: the loose list, then for each scene its list at +8
+   and its list at +0x1C (the same lists and end rule as the walker's loops).
+2. Predicted order of the roots with work: the listed roots in that order, keeping a root if it was
+   touched and has predicted nodes, or was cached and not touched; then the cached roots of the
+   list after the scenes (not read), in cached order. Touched roots with predicted nodes that are
+   in no list are dropped (counted).
+3. After the full walk: exact (step 2a) if every root's nodes are covered as in 1.19.25 and the
+   walk's roots with work appear in the predicted order (extra predicted roots allowed, because
+   their nodes are checked and skipped).
 
-Not compared: frames with an unlocalized change, frames after a cached frame fell back (cause not
-recorded), frames with a change during the walk, frames over a record limit or unreadable.
+The 1.19.25 result is still computed and logged unchanged, for comparison.
 
-Logs: 16 new columns at the end of each X3Perf.log row: patch_shadow, ps_rebuilds, ps_compared,
-ps_exact, ps_skip_unlocalized, ps_skip_fell_back, ps_skip_walk_change, ps_skip_other,
-ps_bad_untouched, ps_bad_rewalked, ps_bad_roots, ps_bad_order (frames per second),
-ps_touched_roots_avg, ps_visits_avg, ps_ms_avg (per predicted frame) and ps_walk_ms_avg (full walk
-of the compared frames); totals every 60 s ("# patch shadow at"); the first 60 mismatches in
-X3Perf-cache.log ("PATCH-MISS").
+Logs: 6 more columns at the end of each X3Perf.log row: ps2_exact, ps2_bad_order,
+ps2_list0_frames (frames with a root of the list after the scenes), ps2_listed_roots_avg,
+ps2_list_ms_avg (the list read and order, per predicted frame) and ps2_unlisted_avg; the totals
+line every 60 s ends with the step 2a results; the first 60 misses in X3Perf-cache.log
+("PATCH2-MISS", with the root's list and whether it was touched or cached).
 
-This folder's X3Perf.ini sets `WalkFallback=0` so that every battle frame runs the cached walk and
-the shadow sees every rebuild frame. Frame times of this build are not comparable with other
-builds (the dry walks cost time, and the fallback is off).
+This folder's X3Perf.ini keeps `WalkFallback=0` so the shadow sees every battle frame. Frame times
+of this build are not comparable with other builds.
 
-Decision (ROADMAP R-6 step 2, written before the test; decided by an overnight run, seconds binned
-by collide_objects_avg; exact share = ps_exact / ps_rebuilds, so frames not compared count as not
-exact):
+Decision (ROADMAP R-6 step 2a, written before the test; decided by an overnight run, seconds binned
+by collide_objects_avg; exact share = ps2_exact / ps_rebuilds, so frames not compared count as not
+exact; cost = ps_ms_avg + ps2_list_ms_avg):
 - Build step 2b (use the patched cache): at 800+ objects the exact share is at least 50% and the
-  prediction costs at most 1.5 ms per frame on average (ps_ms_avg), so a patched frame (cached walk
-  ~2.5 ms plus the prediction) stays well under the game's own walk (~5.5-6 ms in battle).
-- Reject this approach: exact share under 25% at 800+ objects, or the prediction costs 3 ms or more
-  (no gain over the walk fallback).
-- In between: decide from the reasons (which misses and which skips dominate) whether a narrower
-  step 2 is worth a build.
-- In every case all safety counters stay 0 (the shadow must not disturb the cache).
+  cost is at most 1.5 ms per frame on average.
+- Reject this approach: exact share under 25% at 800+ objects, or the cost is 3 ms or more (the
+  walk fallback stays).
+- In between: decide from the reasons in the PATCH2-MISS lines and the counters.
+- In every case all safety counters stay 0.
 
 Check on the laptop (short, before the overnight run):
 1. Run build.bat in this folder.
-2. From C:\X3Logs\X3Perf run:  .\compare.bat 1.19.24 1.19.25   (instructions DIFFER: the patch
-   shadow and its records in the change hooks, 16 log columns, version text)
-3. Test: load the test save, inject, hear "1 point 19 point 25 ready". Run x3perf.3mindelay.battle
+2. From C:\X3Logs\X3Perf run:  .\compare.bat 1.19.25 1.19.26   (instructions DIFFER: the list read
+   and the second result in the patch shadow, 6 log columns, version text)
+3. Test: load the test save, inject, hear "1 point 19 point 26 ready". Run x3perf.3mindelay.battle
    and let it finish. Exit the game.
-   Pass: "# patch shadow (v1.19.25): on" at the top of X3Perf.log and a "patch shadow at" line every
-   60 s; ps_rebuilds and ps_compared above 0 in battle; 0 unsafe and 0 safety failures; skip
-   differences 0; no crash.
+   Pass: "v1.19.26: root order and membership" in the patch shadow line at the top of X3Perf.log,
+   ps2_ columns filled in battle, ps2_exact well above ps_exact in battle, 0 unsafe and 0 safety failures, skip
+   differences 0, no crash.
