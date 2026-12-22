@@ -1,3 +1,5 @@
 # Store every file byte-for-byte (no line-ending conversion), so SHA256SUMS.txt
 # still matches after a clone on any machine.
 * -text
+# GitHub language statistics: the src\*.inc files are C++ (one compilation unit), not assembly
+*.inc linguist-language=C++
