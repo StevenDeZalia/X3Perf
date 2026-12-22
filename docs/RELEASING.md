@@ -63,6 +63,25 @@ version folders are only read.
   matches after a clone.
 - The script never force-pushes; if GitHub has commits the local copy lacks, it stops.
 
+## Release downloads (GitHub Releases)
+
+Not every version is a release: a player build is a version of its own (one change: its settings),
+built from the current base, tested and sealed like any other (first: 1.19.27). After sealing:
+
+1. The release files are made from the sealed folder, in `C:\X3Logs\releases\<version>\` (outside
+   the project folder, so they are never committed):
+   - `X3Perf-<version>.zip`: one folder `X3Perf-<version>` with `X3Perf.dll`, `X3PerfInject.exe`,
+     `X3Perf.ini`, `HOTKEYS.txt`, `QUICKSTART.txt` (links back to the repository and its Releases
+     page), `Get updates.url`, `LICENSE` and a `SHA256SUMS.txt` of those files (they match the
+     sealed list).
+   - `X3Perf-test-environment.zip` (optional, only when it changes): the benchmark saves and the
+     x3perf test scripts with a README and checksums. The saves are not under the MIT licence.
+   - `RELEASE-NOTES-<version>.md`: the text of the GitHub release, with the SHA-256 of each zip and
+     of the DLL and EXE.
+2. `push-to-github.bat` uploads the version (commit and tag `v<version>`).
+3. On GitHub: Releases > Draft a new release > choose the tag `v<version>`, title
+   "X3Perf <version>", paste the release notes, attach the zips, Publish.
+
 ## Release checklist
 
 - [ ] One change from the previous version, described in its README and CHANGELOG.md

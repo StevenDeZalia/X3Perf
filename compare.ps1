@@ -1,4 +1,7 @@
 # compare.ps1 - compares the compiled code of two X3Perf builds, section by section (added 2026-12-14).
+# Part of X3Perf by Steven DeZalia: https://github.com/StevenDeZalia/X3Perf
+# MIT licence, Copyright (c) 2026 Steven DeZalia; see LICENSE in the project.
+# Keep this notice in copies and in scripts based on this one.
 # Usage (from C:\X3Logs\X3Perf):  compare.bat 1.18.3 1.19
 # For X3Perf.dll and X3PerfInject.exe in both folders it prints, per PE section, IDENTICAL or the
 # number of differing bytes and where they are. The PE header always differs (build time stamp) and

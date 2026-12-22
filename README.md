@@ -10,7 +10,8 @@ contains none of its files.
 
 ## Where to start
 
-- **Playing:** [USAGE.md](USAGE.md) (settings, shortcuts, logs) and
+- **Playing:** download the zip from the [Releases page](https://github.com/StevenDeZalia/X3Perf/releases), then
+  [USAGE.md](USAGE.md) (settings, shortcuts, logs) and
   [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) (what it runs on).
 - **Building or changing it:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
   [docs/BUILD.md](docs/BUILD.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -28,13 +29,14 @@ What each feature saved, milestone by milestone: [docs/PERFORMANCE.md](docs/PERF
 
 ## Status
 
-Research and testing builds, tested on one laptop (see [COMPATIBILITY.md](docs/COMPATIBILITY.md)). Not
-yet packaged for general use.
+Research and testing builds, tested on one laptop (see [COMPATIBILITY.md](docs/COMPATIBILITY.md)). A
+ready-to-run player build is on the [Releases page](https://github.com/StevenDeZalia/X3Perf/releases).
 
 | | Version | Date | Notes |
 |---|---|---|---|
+| **For players** | 1.19.27 | 2026-12-22 | The code of 1.19.24 with player settings; download from [Releases](https://github.com/StevenDeZalia/X3Perf/releases) |
 | **Base for further work** | 1.19.24 | 2026-12-18 | 1.19.22 plus the walk fallback (on by default since 2026-12-21) |
-| **Latest sealed** | 1.19.26 | 2026-12-22 | A measurement build (patch shadow), not a base |
+| **Latest measurement build** | 1.19.26 | 2026-12-22 | Patch shadow with the root lists, not a base |
 | **Longest test** | 1.18.2 | 2026-12-11 | 65.7-hour unattended battle run, 0 safety failures |
 
 Do not use 1.19.6 or 1.19.7 as a base (link-time code generation, rejected; decision 0008).
@@ -54,6 +56,7 @@ Do not use 1.19.6 or 1.19.7 as a base (link-time code generation, rejected; deci
 
 | Version | Date | What | Result |
 |---|---|---|---|
+| 1.19.27 | 2026-12-22 | Player build (1.19.24 code, player settings, quick start) | First download on GitHub Releases; 0 safety failures |
 | 1.19.26 | 2026-12-22 | Patch shadow with the root lists (measurement) | 99.8% exact at 800+ objects in a short test; overnight run pending |
 | 1.19.25 | 2026-12-21 | Patch shadow (measurement) | Nodes always right; 39.7% exact overall (root lists not read) |
 | 1.19.24 | 2026-12-18 | Walk fallback | Kept: battle frames 6.6-10% faster at 1,000+ objects |
@@ -103,12 +106,14 @@ Details: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Installation
 
-There are no packaged releases yet. Build a version folder (see [BUILD.md](docs/BUILD.md)), then:
+Download the latest zip from the [Releases page](https://github.com/StevenDeZalia/X3Perf/releases)
+and unzip it anywhere (its `QUICKSTART.txt` has the details), or build a version folder yourself
+(see [BUILD.md](docs/BUILD.md)). Then:
 
 1. Start the game from Steam as usual and load a save.
-2. Run `X3PerfInject.exe` from the version folder. It finds the running game and loads `X3Perf.dll`
+2. Run `X3PerfInject.exe` from the unzipped (or version) folder. It finds the running game and loads `X3Perf.dll`
    from the same folder. Nothing on disk is changed.
-3. A voice announces "X 3 Perf ... ready" with the active settings. Logs appear in the version folder.
+3. A voice announces "X 3 Perf ... ready" with the active settings. Logs appear in that folder.
 
 Closing the game removes X3Perf. Saves made with it load normally in an unmodified game (checked
 2026-12-08).

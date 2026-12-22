@@ -9,6 +9,9 @@
 </arguments>
 <sourceplaintext>
 <![CDATA[
+* Part of X3Perf by Steven DeZalia: https://github.com/StevenDeZalia/X3Perf
+* MIT licence, Copyright (c) 2026 Steven DeZalia; see LICENSE in the project.
+* Keep this notice in copies and in scripts based on this one.
 $i = 1
 while $i <= 3
   inc $i =
@@ -82,7 +85,22 @@ return null
     </sval>
   </sval>
   <sval type="int" val="0"/>
-  <sval type="array" size="1">
+  <sval type="array" size="4">
+    <sval type="array" size="3">
+      <sval type="int" val="0"/>
+      <sval type="int" val="1"/>
+      <sval type="string" val="Part of X3Perf by Steven DeZalia: https://github.com/StevenDeZalia/X3Perf"/>
+    </sval>
+    <sval type="array" size="3">
+      <sval type="int" val="0"/>
+      <sval type="int" val="1"/>
+      <sval type="string" val="MIT licence, Copyright (c) 2026 Steven DeZalia; see LICENSE in the project."/>
+    </sval>
+    <sval type="array" size="3">
+      <sval type="int" val="0"/>
+      <sval type="int" val="1"/>
+      <sval type="string" val="Keep this notice in copies and in scripts based on this one."/>
+    </sval>
     <sval type="array" size="2">
       <sval type="int" val="4"/>
       <sval type="int" val="4"/>

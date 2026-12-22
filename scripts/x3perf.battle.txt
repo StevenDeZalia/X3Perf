@@ -1,6 +1,9 @@
 // x3perf.battle  (X3Perf test: 5 armed Titans (yours) against 2 Xenon K and 1 Xenon J, 20 km above you)
 // version: 1
 // engine: 40
+* Part of X3Perf by Steven DeZalia: https://github.com/StevenDeZalia/X3Perf
+* MIT licence, Copyright (c) 2026 Steven DeZalia; see LICENSE in the project.
+* Keep this notice in copies and in scripts based on this one.
 * Run from the script editor (select, press r). Spawns the fight 20 km above your ship,
 * clear of the stations and asteroids near the sector plane. Save before running: every run adds new ships.
 $pship = [PLAYERSHIP]

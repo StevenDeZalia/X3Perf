@@ -6,6 +6,12 @@ the X3Perf tests. To use one in the game: copy the `.xml` into
 completely (it reads the scripts folder only at start), load the save, open the script editor.
 The game must be "modified" (script editor enabled). Positions are in metres.
 
+Licence: these scripts are part of X3Perf, MIT licence, Copyright (c) 2026 Steven DeZalia (see
+[LICENSE](../LICENSE)). Each script starts with three comment lines saying so, with the project's
+address; please keep them in copies and in scripts based on these (added 2026-12-22; the comments
+change nothing the scripts do: decompiled, every script is its earlier version plus those three
+lines). Rebuild a script from its source with x3kc: `x3kc msci new msci_db.json <name>.txt -o <name>.xml --scripts .`
+
 | Script | What it does |
 |---|---|
 | `x3perf.lib.arm` | Library (argument: Ship). Fills every shield bay with the best shield that fits and charges it, then fills every turret / gun slot from a preference list (PPC, Ion Cannon, flak, ...). Returns the number of weapons fitted. |

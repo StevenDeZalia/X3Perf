@@ -1,6 +1,9 @@
 // x3perf.3mindelay.battle  (X3Perf test: x3perf.battle after a 3-minute wait)
 // version: 1
 // engine: 40
+* Part of X3Perf by Steven DeZalia: https://github.com/StevenDeZalia/X3Perf
+* MIT licence, Copyright (c) 2026 Steven DeZalia; see LICENSE in the project.
+* Keep this notice in copies and in scripts based on this one.
 * Same as x3perf.battle, but waits 3 minutes (180 s of game time) first, so the calm part of a test
 * needs no timer: run it right after injecting X3Perf, then leave the view alone.
 * Run from the script editor (select, press r). Spawns the fight 20 km above your ship,

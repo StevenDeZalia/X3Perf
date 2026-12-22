@@ -1,6 +1,9 @@
 // x3perft.array  (X3Perf load test: arrays)
 // version: 1
 // engine: 40
+* Part of X3Perf by Steven DeZalia: https://github.com/StevenDeZalia/X3Perf
+* MIT licence, Copyright (c) 2026 Steven DeZalia; see LICENSE in the project.
+* Keep this notice in copies and in scripts based on this one.
 $a = array alloc: size=0
 $b = 5
 append $b to array $a

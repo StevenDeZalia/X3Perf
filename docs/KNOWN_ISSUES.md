@@ -9,7 +9,7 @@
 | KI-3 | Occasional frames over 200 ms (about one second in 600) | Game / system (equal with features on or off) | Brief hitches | None | Seen 1.18.2 |
 | KI-4 | Long sessions use more memory (~1.2 GB more after 17 h; not kept after save/reload) | Game-side accumulation (MEDIUM) | Memory only | Reload the save | Seen 1.3.1 |
 | KI-5 | Shot counter may undercount slightly | An object freed and a new one placed at the same address within one frame counts once | Measurement only | None | 1.18.3 |
-| KI-6 | No packaged release; only tested on one laptop | Research stage | | Build from source | |
+| KI-6 | Only tested on one laptop (packaged releases since 1.19.27) | Research stage | Results on other computers unknown | Reports welcome (issues) | |
 
 ## Limitations by design
 

@@ -1,4 +1,7 @@
 @echo off
+rem Part of X3Perf by Steven DeZalia: https://github.com/StevenDeZalia/X3Perf
+rem MIT licence, Copyright (c) 2026 Steven DeZalia; see LICENSE in the project.
+rem Keep this notice in copies and in scripts based on this one.
 rem X3Perf hash check (added 2026-12-08).
 rem Usage: verify.bat <version>     e.g.  verify.bat 1.5
 rem Compares every file listed in <version>\SHA256SUMS.txt with its recorded SHA-256.

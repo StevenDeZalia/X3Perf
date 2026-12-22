@@ -9,6 +9,9 @@
 </arguments>
 <sourceplaintext>
 <![CDATA[
+* Part of X3Perf by Steven DeZalia: https://github.com/StevenDeZalia/X3Perf
+* MIT licence, Copyright (c) 2026 Steven DeZalia; see LICENSE in the project.
+* Keep this notice in copies and in scripts based on this one.
 * Run once from the script editor (select, press r), standing still in the home sector, no SETA.
 * Every round: 5 armed Titans (yours) against 2 Xenon K and 1 Xenon J, 20 km above where you were
 * when the script started; after 5 minutes every ship of that round still alive is removed without
@@ -49,20 +52,20 @@ while $round <= 96
     inc $i =
   end
   write to player logbook: printf: fmt='X3Perf battle loop round %s of 96 started (%s weapons fitted).', $round, $weapons, null, null, null
-  = wait 300000 ms
+  @ = wait 300000 ms
   $n = size of array $ships
   $removed = 0
   $i = 0
   while $i < $n
     $s = $ships[$i]
     if $s -> exists
-      $s -> destruct: show no explosion=[TRUE]
+      $s ->destruct: show no explosion=[TRUE]
       inc $removed =
     end
     inc $i =
   end
   write to player logbook: printf: fmt='X3Perf battle loop round %s ended, %s survivors removed.', $round, $removed, null, null, null
-  = wait 300000 ms
+  @ = wait 300000 ms
   inc $round =
 end
 return null
@@ -71,14 +74,14 @@ arm.and.fight:
 skip if $s -> exists
   endsub
 append $s to array $ships
-$s -> add default items to ship
-$n = $pship -> call script x3perf.lib.arm : Ship=$s
+$s ->add default items to ship
+@ $n = $pship -> call script x3perf.lib.arm : Ship=$s
 $weapons = $weapons + $n
-$s -> start task 0 with script !ship.cmd.killenemies.std and prio 0: arg1=null arg2=null arg3=null arg4=null arg5=null
+$s ->start task 0 with script !ship.cmd.killenemies.std and prio 0: arg1=null arg2=null arg3=null arg4=null arg5=null
 $nt = $s -> get number of turrets
 $t = 1
 while $t < $nt
-  $s -> start task $t with script !turret.killenemies.std and prio 0: arg1=$t arg2=null arg3=null arg4=null arg5=null
+  $s ->start task $t with script !turret.killenemies.std and prio 0: arg1=$t arg2=null arg3=null arg4=null arg5=null
   inc $t =
 end
 endsub
@@ -723,7 +726,22 @@ endsub
     </sval>
   </sval>
   <sval type="int" val="0"/>
-  <sval type="array" size="13">
+  <sval type="array" size="16">
+    <sval type="array" size="3">
+      <sval type="int" val="0"/>
+      <sval type="int" val="1"/>
+      <sval type="string" val="Part of X3Perf by Steven DeZalia: https://github.com/StevenDeZalia/X3Perf"/>
+    </sval>
+    <sval type="array" size="3">
+      <sval type="int" val="0"/>
+      <sval type="int" val="1"/>
+      <sval type="string" val="MIT licence, Copyright (c) 2026 Steven DeZalia; see LICENSE in the project."/>
+    </sval>
+    <sval type="array" size="3">
+      <sval type="int" val="0"/>
+      <sval type="int" val="1"/>
+      <sval type="string" val="Keep this notice in copies and in scripts based on this one."/>
+    </sval>
     <sval type="array" size="3">
       <sval type="int" val="0"/>
       <sval type="int" val="1"/>

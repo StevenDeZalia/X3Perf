@@ -1,6 +1,9 @@
 // x3perft.wait  (X3Perf load test: wait)
 // version: 1
 // engine: 40
+* Part of X3Perf by Steven DeZalia: https://github.com/StevenDeZalia/X3Perf
+* MIT licence, Copyright (c) 2026 Steven DeZalia; see LICENSE in the project.
+* Keep this notice in copies and in scripts based on this one.
 = wait 1000 ms
 write to player logbook: printf: fmt='x3perft.wait ok', null, null, null, null, null
 return null

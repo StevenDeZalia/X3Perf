@@ -10,6 +10,9 @@
 </arguments>
 <sourceplaintext>
 <![CDATA[
+* Part of X3Perf by Steven DeZalia: https://github.com/StevenDeZalia/X3Perf
+* MIT licence, Copyright (c) 2026 Steven DeZalia; see LICENSE in the project.
+* Keep this notice in copies and in scripts based on this one.
 skip if $ship -> exists
   return 0
 
@@ -465,7 +468,22 @@ return $filled
       <sval type="string" val="Ship"/>
     </sval>
   </sval>
-  <sval type="array" size="12">
+  <sval type="array" size="15">
+    <sval type="array" size="3">
+      <sval type="int" val="0"/>
+      <sval type="int" val="1"/>
+      <sval type="string" val="Part of X3Perf by Steven DeZalia: https://github.com/StevenDeZalia/X3Perf"/>
+    </sval>
+    <sval type="array" size="3">
+      <sval type="int" val="0"/>
+      <sval type="int" val="1"/>
+      <sval type="string" val="MIT licence, Copyright (c) 2026 Steven DeZalia; see LICENSE in the project."/>
+    </sval>
+    <sval type="array" size="3">
+      <sval type="int" val="0"/>
+      <sval type="int" val="1"/>
+      <sval type="string" val="Keep this notice in copies and in scripts based on this one."/>
+    </sval>
     <sval type="array" size="2">
       <sval type="int" val="2"/>
       <sval type="int" val="2"/>
