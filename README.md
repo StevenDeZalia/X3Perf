@@ -78,7 +78,9 @@ Details: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - X3: Terran Conflict 3.4, Steam version (X3TC.exe SHA-256
   `17584e3947f388fe513670c70b24fcc35e6ce55f7e48eac38ef93c1c612426b4`).
-- Windows 10/11, any x86 CPU (SSE2 / AVX paths are used only when the CPU and Windows support them).
+- Windows: tested only on Windows 11. It uses ordinary Windows functions, so Windows 10 and older
+  versions may work, but they have not been tested.
+- Any x86 CPU (SSE2 / AVX paths are used only when the CPU and Windows support them).
 - To build: Visual Studio (MSVC), x86 Native Tools Command Prompt. See [BUILD.md](BUILD.md).
 
 ## Installation
