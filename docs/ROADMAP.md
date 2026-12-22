@@ -17,8 +17,8 @@ Status words: **Active** (being tested now), **Next**, **Idea** (no test yet), *
 Confirm and reject conditions are written before testing from 2026-12-15 onward. For earlier work
 the condition was not written down, so only the result is given.
 
-Full numbers and conditions: [CHANGELOG.md](CHANGELOG.md). Summary of results:
-[PERFORMANCE.md](PERFORMANCE.md). Failed approaches in detail: [docs/experiments](docs/experiments/README.md).
+Full numbers and conditions: [CHANGELOG.md](../CHANGELOG.md). Summary of results:
+[PERFORMANCE.md](PERFORMANCE.md). Failed approaches in detail: [docs/experiments](experiments/README.md).
 
 ## Overall goal
 
@@ -95,7 +95,7 @@ Where the time goes today (1.18 profile; D3DX from 1.19.9):
 | Step | Test | Confirm if | Reject if | Result | Status |
 |---|---|---|---|---|---|
 | 1. Why each rebuild happens | 1.19.19 (measurement): every rebuild frame's dirty hooks folded into 9 groups; per second frames per group (any / only), every group combination, relevant calls per group, rebuild walk time (X3Perf-rebuild.log). Calm + battle test, then an overnight run if the test is clean | One group, or a combination of at most two, covers at least 50% of rebuild frames at 800+ objects (frames whose reasons all fall in it): design an incremental cache update for it | No combination of two groups covers 25% of rebuild frames at 800+ objects: drop this approach | 1.19.19, one battle (63 s at 800+ objects, 1,929 rebuild frames): best two groups (destroy + sort) 39.8%, between the conditions. Anim, create and attach always come together (the hooks of one new object), so the groups describe three kinds of event: a new object appears (60% of rebuild frames), an object is destroyed (62%), a root list is re-sorted (32%). New objects and destroys alone cover 68.1%, all three 99.8%. In battle ~1,400 animation starts and ~1,600 destroys per second reach the hooks (~30 changes per rebuild frame) | Result in; to be confirmed by an overnight run before deciding |
-| 1b. Fall back to the game's walk while rebuilds dominate | Built in 1.19.24. While most recent frames rebuild (e.g. over half of the last second's frames), run the game's own walk without the census for a while, then try the cache again. Removes the walk penalty above ~950 objects; a stopgap until step 2 | Battle walk at 1,000+ objects no slower than the game's (A/B matched by object count), safety 0 | Walk still slower than the game's, or calm frames lose the cache | overnight-1.19.24 (67.2 h analysed, 403 battles): battle frame -6.6% to -10% at 1,000+ objects, -2% to -5% at 700-999; calm unchanged within 0.3%; safety 0. Walk with the fallback 0.7-2.5% slower than the game's own walk in the same run (17-28% slower without it): narrowly misses "no slower". About 70 fallback starts in 67 calm hours (0.09% of calm frames), plus starts during each battle's clean-up | **Confirmed (C-6)**: kept on by default by the owner on 2026-12-21 with the two narrow misses recorded; decision [0009](docs/decisions/0009-walk-fallback.md) |
+| 1b. Fall back to the game's walk while rebuilds dominate | Built in 1.19.24. While most recent frames rebuild (e.g. over half of the last second's frames), run the game's own walk without the census for a while, then try the cache again. Removes the walk penalty above ~950 objects; a stopgap until step 2 | Battle walk at 1,000+ objects no slower than the game's (A/B matched by object count), safety 0 | Walk still slower than the game's, or calm frames lose the cache | overnight-1.19.24 (67.2 h analysed, 403 battles): battle frame -6.6% to -10% at 1,000+ objects, -2% to -5% at 700-999; calm unchanged within 0.3%; safety 0. Walk with the fallback 0.7-2.5% slower than the game's own walk in the same run (17-28% slower without it): narrowly misses "no slower". About 70 fallback starts in 67 calm hours (0.09% of calm frames), plus starts during each battle's clean-up | **Confirmed (C-6)**: kept on by default by the owner on 2026-12-21 with the two narrow misses recorded; decision [0009](decisions/0009-walk-fallback.md) |
 | 2. Apply new objects and destroys to the cache (shadow first) | 1.19.25 (measurement only): on each rebuild frame with a valid cache, re-walk without running anything only the roots that recorded changes touched (new nodes, destroys, attaches, animation starts, root-list sorts), keep every other root's cached nodes, and compare with the full walk (per root, order of cached roots, place of new roots); time the prediction. Short check, then an overnight run with the walk fallback off in that folder's ini | At 800+ objects at least 50% of rebuild frames predicted exactly (frames not compared count as not exact) and the prediction costs at most 1.5 ms per frame: build step 2b (use the patched cache) | Under 25% exact at 800+ objects, or the prediction costs 3 ms or more: drop this approach (the walk fallback stays) | overnight-1.19.25 (13.2 h, 79 battles): 39.7% of 156,511 rebuild frames exact at 800+ objects; prediction 0.175 ms (full walk 7.35 ms). Nodes predicted for a root never wrong (0 of 299,653 frames); every miss in the root lists: a new root not listed yet (84,181 frames) or the cached roots' order changed (114,497). Fixing both would leave ~99.8% exact | **Between the conditions**: content prediction confirmed; next step 2a, the same shadow taking root membership and order from the root lists, timed |
 | 2a. Root membership and order from the root lists (shadow) | 1.19.26: as 1.19.25, but the prediction also reads the root lists to drop predicted roots that are not listed and to take the cached roots' order from the lists; the list read is timed with the prediction | At 800+ objects at least 50% exact (as step 2) and prediction plus list read at most 1.5 ms: build step 2b | Under 25% exact or 3 ms or more: drop | Short check (1.19.26, one battle): 99.8% exact at 800+ objects; cost ~1.40 ms (0.12 ms nodes + 1.28 ms reading ~12,100 listed roots) | **Active**: short check passed, sealed; decided by overnight-1.19.26 |
 
@@ -189,7 +189,7 @@ kept result) before any skip goes live.
   loose-list skip; 1.9.9 scene-list skip; 1.10 partial create; 1.12 pending check without the tree
   table.
 - **Result:** walk 2.4-2.7 ms (about -48%), ~100-107 fps vs ~85; 17 h overnight with 0 safety
-  failures. Decision [0003](docs/decisions/0003-cached-walk.md).
+  failures. Decision [0003](decisions/0003-cached-walk.md).
 - **Status:** Confirmed.
 
 ### C-2: Rotation maths
@@ -199,7 +199,7 @@ kept result) before any skip goes live.
   enough not to matter.
 - **Tests:** 1.4 lab (5 versions on recorded inputs); 1.5 in game with a compare mode.
 - **Result:** ~8x per call alone, walk -12.8%; 0 differences over 1 unit in 4.2 billion checked calls.
-  Decision [0004](docs/decisions/0004-fast-rotation-maths.md).
+  Decision [0004](decisions/0004-fast-rotation-maths.md).
 - **Status:** Confirmed.
 
 ### C-3: Collision pass: skip certain rejects
@@ -212,7 +212,7 @@ kept result) before any skip goes live.
   reorder in ~3.1 billion checks); 1.17-1.17.3 trusted-order skipping with compact records.
 - **Result:** 1.18.2 65.7 h run: -33% calm, -45 to -50% at 800-1,500 objects; frame -1.4% calm,
   -5 to -9% at 800-1,500 objects; 0 unsafe. Repeated by the 1.19.5 overnight run. Decision
-  [0005](docs/decisions/0005-trusted-order-collision.md).
+  [0005](decisions/0005-trusted-order-collision.md).
 - **Status:** Confirmed.
 
 ### C-4: Controller polling with no controller
@@ -222,7 +222,7 @@ kept result) before any skip goes live.
 - **Hypothesis:** remembering "not connected" for one second gives the same answers.
 - **Tests:** 1.18.1 shadow then On; 1.18.2 65 h.
 - **Result:** XInput calls 106 -> 1 per second, ~0.2 ms per frame, never wrong. Decision
-  [0006](docs/decisions/0006-controller-cache.md).
+  [0006](decisions/0006-controller-cache.md).
 - **Status:** Confirmed.
 
 ### C-5: Shot counter off by default
@@ -243,20 +243,20 @@ kept result) before any skip goes live.
 - **Result:** battle frame -6.6% to -10% at 1,000+ objects, -2% to -5% at 700-999; calm unchanged
   within 0.3%; safety 0. Narrowly missed: the walk with the fallback is 0.7-2.5% slower than the
   game's own walk, and the fallback starts about once an hour when calm. Kept by the owner.
-  Decision [0009](docs/decisions/0009-walk-fallback.md).
+  Decision [0009](decisions/0009-walk-fallback.md).
 - **Status:** Confirmed.
 
 ## Rejected
 
 | No. | Idea | Hypothesis | Test | Result | Record |
 |---|---|---|---|---|---|
-| X-1 | Link-time code generation (`/GL` + `/LTCG`) | Keeps cross-file inlining, so the code can be split into separately compiled files at no cost | 1.19.6, 1.19.7: 4-run A/Bs against 1.19.5 | Calm unchanged; battles at 1,000 objects collision +6%, frame +2.4% to +4.3%. Cause not found | E-12, E-13, decision [0008](docs/decisions/0008-one-compilation-unit.md) |
+| X-1 | Link-time code generation (`/GL` + `/LTCG`) | Keeps cross-file inlining, so the code can be split into separately compiled files at no cost | 1.19.6, 1.19.7: 4-run A/Bs against 1.19.5 | Calm unchanged; battles at 1,000 objects collision +6%, frame +2.4% to +4.3%. Cause not found | E-12, E-13, decision [0008](decisions/0008-one-compilation-unit.md) |
 | X-2 | Keeping the game thread on P-cores | E-cores slow battles | 1.11, "Best performance" power mode | E-core share 44% -> 4%, same work per frame at matched load | E-6 |
 | X-3 | Collision skipping by following live pointers | Skipping rejects saves time even while walking the game's lists | 1.15-1.15.3 | Calm slower than the game; battles -5 to -16% only | E-9; superseded by C-3 |
 | X-4 | Longer prefetch distance | Prefetching further ahead hides more memory latency | 1.9.7: 3 / 6 / 10 / 16 | No difference; stays 6 | E-5 |
 | X-5 | Caching the transform pass | The per-frame transform pass is worth skipping like the walk | 1.9.5: timed | 0.098 ms per frame: not worth it | CHANGELOG 1.9.5 |
 | X-6 | Multi-threading the engine | | Not tested | Simulation, traversal and Direct3D share one thread by design, and node state changes during traversal | |
-| X-7 | Separate compilation of the main DLL | | Depends on X-1 | Kept as one compilation unit | Decision [0008](docs/decisions/0008-one-compilation-unit.md) |
+| X-7 | Separate compilation of the main DLL | | Depends on X-1 | Kept as one compilation unit | Decision [0008](decisions/0008-one-compilation-unit.md) |
 | X-8 | Skipping EvaluateAssignment preshader runs | Like EvaluatePreShader, many of its runs have unchanged inputs | 1.19.17 (measurement) | 11.0 million runs, none with all inputs unchanged; one caller (CastAssignment); 0.023 ms per frame calm, 0.06 ms in battle | E-14, ROADMAP R-1 step 4 |
 | X-9 | Skipping repeated SetMatrix / SetVector values | SetMatrix restamps even an unchanged value, so dropping repeats would let more preshader runs be skipped | 1.19.18 (measurement) | ~70% of sets repeat, but only ~6 preshader runs per frame are changed by repeats alone: 0.007 ms per battle frame | E-15, ROADMAP R-1 step 3 |
 

@@ -22,7 +22,7 @@ Above about 950 objects X3Perf's walk is slower than the game's own (1,000s 5.34
 6.28 vs 5.37 ms) because most battle frames rebuild the cache (ROADMAP.md R-6); the battle gain there
 comes from collision (3.0-4.4 ms -> 1.6-2.3 ms) and the D3DX and controller savings. Per-bin table:
 overnight-1.19.23/README.md.
-Full numbers and conditions per version: [CHANGELOG.md](CHANGELOG.md).
+Full numbers and conditions per version: [CHANGELOG.md](../CHANGELOG.md).
 
 ## Walk fallback (overnight-1.19.24, 67.2 h analysed, 403 battles)
 

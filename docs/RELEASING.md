@@ -57,7 +57,8 @@ version folders are only read.
 - The top level holds the project documents, `docs/` and `scripts/` as they are now (one commit
   after the versions, updated on later runs).
 - Left out: built files (DLL / EXE; to be attached to GitHub releases with their SHA-256), logs,
-  map files, game files and saves, and the raw session transcripts (`docs/sessions/raw`).
+  map files, game files and saves, and the session logs and transcripts (`docs/sessions`, kept
+  on the laptop and the flash drive only).
 - `.gitattributes` stores every file byte-for-byte (`* -text`) so each `SHA256SUMS.txt` still
   matches after a clone.
 - The script never force-pushes; if GitHub has commits the local copy lacks, it stops.

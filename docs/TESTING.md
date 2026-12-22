@@ -89,7 +89,7 @@ Laptop plugged in, "Best performance", sleep disabled. `ColABSeconds=210` gives 
 
 ## Test assets
 
-In-game MSCI scripts with sources in [scripts/](scripts/) (see its README). New script files appear
+In-game MSCI scripts with sources in [scripts/](../scripts/) (see its README). New script files appear
 in the game only after a full game restart.
 
 ## After a test

@@ -7,7 +7,7 @@ its current state against the standards, and the plan to close the gap.
 
 | Standard | Kind | Used as |
 |---|---|---|
-| Project guidelines (this file, [CONTRIBUTING.md](CONTRIBUTING.md)) | Rules | **Highest priority**: preserve the game's behaviour, prove before switching on, fall back on doubt |
+| Project guidelines (this file, [CONTRIBUTING.md](../CONTRIBUTING.md)) | Rules | **Highest priority**: preserve the game's behaviour, prove before switching on, fall back on doubt |
 | [Microsoft C++ / Windows documentation](https://learn.microsoft.com/cpp/) | Platform facts | **Constraint**: x86 calling conventions (`__stdcall`, `__cdecl`, `__thiscall` as the game uses them), SEH, MSVC options |
 | [C++ Core Guidelines](https://isocpp.github.io/CppCoreGuidelines/) | Rules | **Rule**, except where settled below |
 | [Google C++ Style Guide](https://google.github.io/styleguide/cppguide.html) | Rules | **Rule**, except where settled below |

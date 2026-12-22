@@ -8,9 +8,18 @@ code, over billions of calls, before it was switched on.
 Not affiliated with or endorsed by Egosoft. X3: Terran Conflict is Egosoft's game; this repository
 contains none of its files.
 
+## Where to start
+
+- **Playing:** [USAGE.md](USAGE.md) (settings, shortcuts, logs) and
+  [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) (what it runs on).
+- **Building or changing it:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
+  [docs/BUILD.md](docs/BUILD.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Reviewing the work:** [docs/ROADMAP.md](docs/ROADMAP.md) (every idea with its hypothesis, test
+  and result), [docs/PERFORMANCE.md](docs/PERFORMANCE.md) and [CHANGELOG.md](CHANGELOG.md).
+
 ## Status
 
-Research and testing builds, tested on one laptop (see [COMPATIBILITY.md](COMPATIBILITY.md)). Not
+Research and testing builds, tested on one laptop (see [COMPATIBILITY.md](docs/COMPATIBILITY.md)). Not
 yet packaged for general use.
 
 | | Version | Date | Notes |
@@ -21,7 +30,7 @@ yet packaged for general use.
 
 Do not use 1.19.6 or 1.19.7 as a base (link-time code generation, rejected; decision 0008).
 
-### Current work: cache rebuilds in big battles ([ROADMAP.md](ROADMAP.md), R-6)
+### Current work: cache rebuilds in big battles ([ROADMAP.md](docs/ROADMAP.md), R-6)
 
 - **The problem:** in battle, most frames (57-84% at 800+ objects) rebuild the cached walk with a
   full walk, which costs about 3 ms per frame.
@@ -61,7 +70,7 @@ Overall, measured in one matched 18-hour run (overnight-1.19.23) against the gam
 +26% frame rate calm (79 -> 100 fps) and +5 to +7% in battles (52 -> 56 fps at 600+ objects). In big
 battles the gain was mostly the collision pass, because the cached walk cost a little more than the
 game's walk there. 1.19.24's walk fallback (overnight-1.19.24, 67 h) fixes that: battle frames a
-further 6.6-10% faster at 1,000+ objects, calm unchanged (ROADMAP.md C-6). Details: [PERFORMANCE.md](PERFORMANCE.md).
+further 6.6-10% faster at 1,000+ objects, calm unchanged (ROADMAP.md C-6). Details: [PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Principles
 
@@ -81,11 +90,11 @@ Details: [CONTRIBUTING.md](CONTRIBUTING.md).
 - Windows: tested only on Windows 11. It uses ordinary Windows functions, so Windows 10 and older
   versions may work, but they have not been tested.
 - Any x86 CPU (SSE2 / AVX paths are used only when the CPU and Windows support them).
-- To build: Visual Studio (MSVC), x86 Native Tools Command Prompt. See [BUILD.md](BUILD.md).
+- To build: Visual Studio (MSVC), x86 Native Tools Command Prompt. See [BUILD.md](docs/BUILD.md).
 
 ## Installation
 
-There are no packaged releases yet. Build a version folder (see [BUILD.md](BUILD.md)), then:
+There are no packaged releases yet. Build a version folder (see [BUILD.md](docs/BUILD.md)), then:
 
 1. Start the game from Steam as usual and load a save.
 2. Run `X3PerfInject.exe` from the version folder. It finds the running game and loads `X3Perf.dll`
@@ -101,25 +110,32 @@ Default settings are the tested ones. Keyboard shortcuts (Ctrl+Shift+function ke
 feature between its fast path and the game's own code. See [USAGE.md](USAGE.md) and the
 `HOTKEYS.txt` in each version folder.
 
+## Support
+
+X3Perf is a personal research project, and support is best-effort. Questions and problem reports
+are welcome as GitHub issues, but there is no promise of a reply, a fix or a schedule, and X3Perf
+comes with no warranty (see [LICENSE](LICENSE)). A good report gives the version, `X3Perf.log`
+from the version folder, what you did and when, and for a crash the Windows crash report; see
+[CONTRIBUTING.md](CONTRIBUTING.md#reporting-issues).
+
 ## Documentation
 
 | Document | What it covers |
 |---|---|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | How it is built: hooks, addresses, safety checks |
-| [STYLE_GUIDE.md](STYLE_GUIDE.md) | Development standards |
-| [BUILD.md](BUILD.md) | Building from source |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How it is built: hooks, addresses, safety checks |
+| [docs/STYLE_GUIDE.md](docs/STYLE_GUIDE.md) | Development standards |
+| [docs/BUILD.md](docs/BUILD.md) | Building from source |
 | [USAGE.md](USAGE.md) | Settings, shortcuts, logs |
-| [TESTING.md](TESTING.md) | How changes are tested |
-| [PERFORMANCE.md](PERFORMANCE.md) | Measured results |
-| [COMPATIBILITY.md](COMPATIBILITY.md) | What it runs on |
-| [CHANGELOG.md](CHANGELOG.md) | Version history |
-| [RELEASING.md](RELEASING.md) | Version folders, sealing, checksums |
-| [KNOWN_ISSUES.md](KNOWN_ISSUES.md) | Open problems |
-| [ROADMAP.md](ROADMAP.md) | Goals, hypotheses, tests and results; what is next |
+| [docs/TESTING.md](docs/TESTING.md) | How changes are tested |
+| [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | Measured results |
+| [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | What it runs on |
+| [CHANGELOG.md](CHANGELOG.md) | Version history (1.19 on; earlier versions in [docs/changelog-1.0-1.18.md](docs/changelog-1.0-1.18.md)) |
+| [docs/RELEASING.md](docs/RELEASING.md) | Version folders, sealing, checksums |
+| [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) | Open problems |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Goals, hypotheses, tests and results; what is next |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to work on it |
 | [docs/decisions/](docs/decisions/) | Why the main design choices were made |
 | [docs/experiments/](docs/experiments/) | What was tried and did not work |
-| [docs/sessions/](docs/sessions/README.md) | Day-by-day working log |
 | [scripts/](scripts/) | In-game test scripts |
 
 ## Licence
@@ -130,6 +146,6 @@ X3Perf's own code and documents only; X3: Terran Conflict and its files belong t
 
 ## Acknowledgements
 
-- [RELATED.md](RELATED.md): other projects on the same engine (x3-modern, x3kc). Used as references
+- [RELATED.md](docs/RELATED.md): other projects on the same engine (x3-modern, x3kc). Used as references
   and cross-checks only; nothing from them is treated as fact until confirmed on TC 3.4.
 - Ghidra (NSA) for disassembly; Windows Performance Recorder for early traces.

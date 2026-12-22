@@ -33,11 +33,11 @@ test once to see the logs.
 
 ## Code standards
 
-See [STYLE_GUIDE.md](STYLE_GUIDE.md).
+See [STYLE_GUIDE.md](docs/STYLE_GUIDE.md).
 
 ## Testing requirements
 
-See [TESTING.md](TESTING.md). A change is complete when its safety checks read zero over the test and
+See [TESTING.md](docs/TESTING.md). A change is complete when its safety checks read zero over the test and
 its result is recorded.
 
 ## Review
