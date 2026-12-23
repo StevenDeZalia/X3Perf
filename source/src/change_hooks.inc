@@ -276,6 +276,7 @@ static void __cdecl StartPost(DWORD node, int i, DWORD caller) {
     g_chg_relevant[i]++;
     g_chg_dirty[i] = 1;
     if (g_in_walk) g_walk_dirty_new = 1;
+    if (g_ps) PsRecord(node, true);  // v1.19.25: patch shadow
   } else
     g_chg_irrelevant[i]++;
 }
@@ -501,6 +502,10 @@ static void __cdecl ChgCheck(int i, DWORD* r) {
     g_chg_dirty[i] = 1;
     if (g_in_walk) g_walk_dirty_new = 1;
   }
+  if (g_ps) {  // v1.19.25: patch shadow records
+    if (dirty) PsRecord(node, i != 13 && i != 14);
+    if ((i == 13 || i == 14) && node) PsRecordDead(node);
+  }
 }
 
 // v1.7.3: wrapper for the game's root-list sort 0x47D250 (cdecl, one argument:
@@ -549,6 +554,13 @@ static void __cdecl SortPost(DWORD list) {
     g_chg_relevant[17]++;
     g_chg_dirty[17] = 1;
     if (g_in_walk) g_walk_dirty_new = 1;
+    if (g_ps) {  // v1.19.25: patch shadow: the list's relevant nodes moved
+      int m = 0;
+      for (DWORD x = GameDword(list); x && GameDword(x); x = GameDword(x))
+        if (RelLookup(x) && m++ < kSortMax) PsRecord(x, true);
+      if (g_sort_too_long || m == 0) g_ps_unloc = 1;
+      PsRecordSorted(list);  // v1.19.29: re-read this list in full
+    }
   } else {
     g_sort_same++;
     g_chg_irrelevant[17]++;

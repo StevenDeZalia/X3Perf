@@ -25,6 +25,7 @@
 //   key_hints.inc ........ keyframe search hints (KeySearchC, KeyStub0-2)
 //   walk_extras.inc ...... millisecond loop, transform timing, key prefetch, call-site helpers
 //   cached_walk.inc ...... CachedRoot, TopLevelVisit / Hook_Visit, idle-root skip (loose, scenes)
+//   patch_shadow.inc ..... patch shadow (PatchShadow=1, measurement only): predicted cache updates, root lists
 //   math_speech.inc ...... CPU detection, rotation maths (Hook_Slerp), speech (Announce)
 //   change_hooks.inc ..... change hooks (kChgHooks, ChgCheck), pending set, new nodes, list sort
 //   writer_trace.inc ..... data-breakpoint writer trace (development)
@@ -55,13 +56,14 @@
 //   (development standards). The long version history that used to open this file is in
 //   CHANGELOG.md and in the sealed 1.18.3 folder.
 //
-// Version 1.19.28: 1.19.27 (the player build: 1.19.24's code with player-ready settings) plus one
-// change, logging only: X3Perf.log records the game's own graphics settings (resolution, window
-// mode, quality, shader options, Automatic Quality Control and its detail level) a second after
-// injection and whenever they change (SysGameTick in src/sysinfo.inc). Nothing in the game is
-// changed by it. One compilation unit by decision 0008.
+// Version 1.19.29: patch shadow step 2b, first half (PatchShadow=1 in this build's X3Perf.ini;
+// built-in default 0; ROADMAP R-6, measurement only): as 1.19.26, and the roots' order is also
+// predicted without reading the root lists (PsIncOrder in src/patch_shadow.inc: cached order,
+// touched roots placed by their list links, sorted lists read in full), checked against the full
+// read and the walk, timed apart. Nothing the game runs is changed. Built from 1.19.26. One
+// compilation unit by decision 0008.
 // Inline assembly, signature tables, the assembly macros and this header are excluded from
-// formatting. Runtime text says 1.19.28.
+// formatting. Runtime text says 1.19.29.
 // ===========================================================================================
 // clang-format on
 
@@ -97,6 +99,7 @@
 #include "src/key_hints.inc"
 #include "src/walk_extras.inc"
 #include "src/cached_walk.inc"
+#include "src/patch_shadow.inc"
 #include "src/math_speech.inc"
 #include "src/change_hooks.inc"
 #include "src/writer_trace.inc"

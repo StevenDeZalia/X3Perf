@@ -248,7 +248,7 @@ static void __cdecl Hook_Driver(void) {
     MathSpoken(math, sizeof(math));
     _snprintf_s(
         say, sizeof(say), _TRUNCATE,
-        "X 3 Perf 1 point 19 point 28 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s",
+        "X 3 Perf 1 point 19 point 29 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s",
         kWalkSpoken[g_mode], g_math_ok ? math : "Math: off",
         g_math_ok && g_math_compare_active ? " Compare on." : "",
         (g_census && g_chg_ok) ? " Cache compare on." : " Cache compare off.",
@@ -322,6 +322,10 @@ static void __cdecl Hook_Driver(void) {
       c = kNewMax;
       over = true;
     }
+    if (g_ps) {  // v1.19.25: patch shadow: active new nodes are changes
+      if (over) g_ps_over = 1;
+      PsRecordNew(g_new_nodes, c);
+    }
     if (c > 0 || over) {
       g_new_win += static_cast<DWORD>(c);
       g_tot_new += static_cast<ULONGLONG>(c);
@@ -385,6 +389,13 @@ static void __cdecl Hook_Driver(void) {
     ProjectPass();  // before the walk, so memory is as cold as the walk sees it
     proj = true;  // this frame's walk is not timed (the pass warmed the cache)
   }
+  // v1.19.25: patch shadow: take this frame's change records; on a rebuild
+  // frame with a valid cache, predict the touched roots (before the walk
+  // timer).
+  g_ps_compared = false;
+  if (g_ps)
+    PsBegin(g_census_on && g_cache_valid && g_rel_valid && dirty_mask != 0,
+            dirty_mask);
   ULONG before[kNumChg];
   for (int i = 0; i < kNumChg; i++) before[i] = g_chg_calls[i];
 
@@ -420,9 +431,15 @@ static void __cdecl Hook_Driver(void) {
     InvalidateCache();  // not recording: start fresh when census resumes
   if (cached_mode) WfbNote(!g_frame_cached);  // v1.19.24
   g_census_on = false;
+  if (g_ps_armed) {  // v1.19.25: predicted but not compared (depth fallback)
+    g_ps_other_win++;
+    g_ps_tot_fault++;
+    g_ps_armed = false;
+  }
 
   double ms = static_cast<double>(t1.QuadPart - t0.QuadPart) * 1000.0 /
               static_cast<double>(g_qpf.QuadPart);
+  if (g_ps_compared) g_ps_walk_ms_win += ms;  // v1.19.25: that frame's walk
   if (!proj) {  // v1.6: projection frames are not timed
     g_frames++;
     g_ms_sum += ms;
@@ -446,6 +463,7 @@ static void __cdecl Hook_Driver(void) {
         "# walk fallback at %.1f s: %s, entries %I64u, fallback frames %I64u "
         "of %I64u CACHED-session frames\n",
         (now - g_start_tick) / 1000.0, g_wfb ? "on" : "off", g_wfb_tot_entries,
-        g_wfb_tot_frames, g_wfb_tot_all);  // v1.19.24
+        g_wfb_tot_frames, g_wfb_tot_all);     // v1.19.24
+    PsTotals((now - g_start_tick) / 1000.0);  // v1.19.25
   }
 }
