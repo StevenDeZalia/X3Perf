@@ -41,7 +41,7 @@ Where the time goes today (1.18 profile; D3DX from 1.19.9):
 
 | No. | Line of work | Status | Gain so far |
 |---|---|---|---|
-| R-6 | Cache rebuilds in battle | **Active** (step 1b kept as C-6; step 2a: 1.19.26 patch shadow with the root lists) | |
+| R-6 | Cache rebuilds in battle | **Active** (step 1b kept as C-6; step 2a confirmed by overnight-1.19.26: next, step 2b) | |
 | R-1 | D3DX effect work in battle | Steps done; one idea left (step 5) | Lookup cache ~0.07-0.08 ms; preshader skip: battle frame -1.9% (-0.35 ms) overnight |
 | R-2 | Game function 0x4B1370 | Idea | |
 | R-3 | Pose code in the cached walk | Idea | |
@@ -57,6 +57,16 @@ Where the time goes today (1.18 profile; D3DX from 1.19.9):
 | R-13 | Long frames over 200 ms (KI-3) | Idea | |
 | R-14 | Loading times (save load, sector change) | Idea | |
 | R-15 | Frame limiter and timer resolution | Idea | |
+| R-16 | Memory: address space (4 GB ceiling) and growth in long sessions | Idea (step 1 rides with P-1) | |
+| S-1 | Analysis scripts in the repository | Next (high priority) | |
+| S-2 | Crash report (minidump) from X3Perf | Idea (before outside testers) | |
+| S-3 | Load automatically without the injector (loader DLL) | Idea | |
+| S-4 | Albion Prelude and Farnham's Legacy | Idea | |
+| S-5 | Smoothness: frame-time percentiles | Idea | |
+| S-6 | Laptop clock speed and throttling in the logs | Idea | |
+| S-7 | SETA (time acceleration) test | Idea | |
+| S-8 | End-to-end same-game check (save comparison) | Idea | |
+| S-9 | Compatibility with popular mods | Idea | |
 | C-1 | Scene walk: cached active-node walk | Confirmed | Walk 4.95 -> 2.4-2.7 ms (about -48%) |
 | C-2 | Rotation maths (slerp) | Confirmed | Walk -12.8% |
 | C-3 | Collision pass: skip certain rejects | Confirmed | -33% calm, -45 to -50% at 800-1,500 objects |
@@ -107,7 +117,7 @@ Where the time goes today (1.18 profile; D3DX from 1.19.9):
 | 1. Why each rebuild happens | 1.19.19 (measurement): every rebuild frame's dirty hooks folded into 9 groups; per second frames per group (any / only), every group combination, relevant calls per group, rebuild walk time (X3Perf-rebuild.log). Calm + battle test, then an overnight run if the test is clean | One group, or a combination of at most two, covers at least 50% of rebuild frames at 800+ objects (frames whose reasons all fall in it): design an incremental cache update for it | No combination of two groups covers 25% of rebuild frames at 800+ objects: drop this approach | 1.19.19, one battle (63 s at 800+ objects, 1,929 rebuild frames): best two groups (destroy + sort) 39.8%, between the conditions. Anim, create and attach always come together (the hooks of one new object), so the groups describe three kinds of event: a new object appears (60% of rebuild frames), an object is destroyed (62%), a root list is re-sorted (32%). New objects and destroys alone cover 68.1%, all three 99.8%. In battle ~1,400 animation starts and ~1,600 destroys per second reach the hooks (~30 changes per rebuild frame) | Result in; to be confirmed by an overnight run before deciding |
 | 1b. Fall back to the game's walk while rebuilds dominate | Built in 1.19.24. While most recent frames rebuild (e.g. over half of the last second's frames), run the game's own walk without the census for a while, then try the cache again. Removes the walk penalty above ~950 objects; a stopgap until step 2 | Battle walk at 1,000+ objects no slower than the game's (A/B matched by object count), safety 0 | Walk still slower than the game's, or calm frames lose the cache | overnight-1.19.24 (67.2 h analysed, 403 battles): battle frame -6.6% to -10% at 1,000+ objects, -2% to -5% at 700-999; calm unchanged within 0.3%; safety 0. Walk with the fallback 0.7-2.5% slower than the game's own walk in the same run (17-28% slower without it): narrowly misses "no slower". About 70 fallback starts in 67 calm hours (0.09% of calm frames), plus starts during each battle's clean-up | **Confirmed (C-6)**: kept on by default by the owner on 2026-12-21 with the two narrow misses recorded; decision [0009](decisions/0009-walk-fallback.md) |
 | 2. Apply new objects and destroys to the cache (shadow first) | 1.19.25 (measurement only): on each rebuild frame with a valid cache, re-walk without running anything only the roots that recorded changes touched (new nodes, destroys, attaches, animation starts, root-list sorts), keep every other root's cached nodes, and compare with the full walk (per root, order of cached roots, place of new roots); time the prediction. Short check, then an overnight run with the walk fallback off in that folder's ini | At 800+ objects at least 50% of rebuild frames predicted exactly (frames not compared count as not exact) and the prediction costs at most 1.5 ms per frame: build step 2b (use the patched cache) | Under 25% exact at 800+ objects, or the prediction costs 3 ms or more: drop this approach (the walk fallback stays) | overnight-1.19.25 (13.2 h, 79 battles): 39.7% of 156,511 rebuild frames exact at 800+ objects; prediction 0.175 ms (full walk 7.35 ms). Nodes predicted for a root never wrong (0 of 299,653 frames); every miss in the root lists: a new root not listed yet (84,181 frames) or the cached roots' order changed (114,497). Fixing both would leave ~99.8% exact | **Between the conditions**: content prediction confirmed; next step 2a, the same shadow taking root membership and order from the root lists, timed |
-| 2a. Root membership and order from the root lists (shadow) | 1.19.26: as 1.19.25, but the prediction also reads the root lists to drop predicted roots that are not listed and to take the cached roots' order from the lists; the list read is timed with the prediction | At 800+ objects at least 50% exact (as step 2) and prediction plus list read at most 1.5 ms: build step 2b | Under 25% exact or 3 ms or more: drop | Short check (1.19.26, one battle): 99.8% exact at 800+ objects; cost ~1.40 ms (0.12 ms nodes + 1.28 ms reading ~12,100 listed roots) | **Active**: short check passed, sealed; decided by overnight-1.19.26 |
+| 2a. Root membership and order from the root lists (shadow) | 1.19.26: as 1.19.25, but the prediction also reads the root lists to drop predicted roots that are not listed and to take the cached roots' order from the lists; the list read is timed with the prediction | At 800+ objects at least 50% exact (as step 2) and prediction plus list read at most 1.5 ms: build step 2b | Under 25% exact or 3 ms or more: drop | Short check (1.19.26, one battle): 99.8% exact at 800+ objects; cost ~1.40 ms. overnight-1.19.26, two runs (run 2 in 'overnight-1.19.26 - Automatic off', 13.8 h, 87 battles: 99.75% of 169,888 rebuild frames exact at 800+ objects, cost 0.12 ms nodes + 1.34 ms list read = 1.46 ms; run 1, 10.8 h with the hot-vehicle window left out: 99.74%, 1.49 ms). Safety 0 in both. The list read (~110 ns per listed root, ~12,100 roots) is 90% of the cost and rises ~0.05 ms over a night (R-5-like drift) | **CONFIRMED (2026-12-23)**: build step 2b, with a cheaper list read (only lists whose order can have changed) so the cost stays clear of 1.5 ms |
 
 ### R-1: D3DX effect work in battle
 
@@ -208,6 +218,8 @@ kept result) before any skip goes live.
     mismatches, skip 0 differences, no crash, and battle frames no slower.
   - **Drop it if:** X3Perf does not work with it, any safety counter is not 0, a crash, or battle
     frames more than 3% slower.
+  - **Also record:** the game's address space with and without DXVK (R-16); drop it if DXVK brings
+    the largest free block below 256 MB.
 - **Test 2 (overnight):** the 16-hour battle loop with DXVK, compared with a matched run without
   it (or the latest overnight of the same build), frame time matched by 100-object bins, the
   first 30 minutes left out (shader cache filling).
@@ -351,6 +363,37 @@ kept result) before any skip goes live.
   - **Reject if:** no waiting when frames are slow.
 - **Status:** Idea. Cheap to check.
 
+### R-16: Memory (address space and growth)
+
+- **Goal:** know how close the game runs to its address-space ceiling and what grows in long
+  sessions, so that long or heavily modded sessions do not run out of memory, and any slowdown that
+  comes from memory is found. Added 2026-12-22 (owner).
+- **Background:** X3TC.exe is a 32-bit program marked large-address-aware (checked in its header
+  2026-12-22), so on 64-bit Windows it can use up to 4 GB of address space, however much RAM the
+  machine has. KI-4: about 1.2 GB more after 17 hours, gone after save and reload. The amount of
+  RAM used costs no speed by itself on a machine with RAM to spare; the ceiling and memory growth
+  are what matter. Moving the game's memory out of RAM ("RAM cleaner" tools, page-file trimming) is
+  not a remedy: it makes the game slower on any drive (each page brought back costs microseconds,
+  against ~0.1 us for RAM) and frees no address space.
+- **Hypothesis (MEDIUM):** game objects or caches accumulate during a session and are freed only on
+  reload; the growth may also scatter memory and add to the slow drift (R-5).
+- **Step 1, measure (cheap; in the P-1 build):** four X3Perf.log columns per second: the game's
+  private memory, working set, address space used, and the largest free block of address space;
+  plus X3Perf's own memory once at start and in the 60-second totals.
+  - **Result wanted:** the peak address space in a battle and its growth per hour over an overnight
+    run; X3Perf's own share. No confirm / reject: a measurement.
+  - **Go on to step 2 if:** address space grows by more than 50 MB per hour, or the largest free
+    block falls below 256 MB at any time.
+- **Step 2, find what accumulates:** count the game's allocations and frees by size and by caller
+  over an overnight run (with R-10's counters), and compare memory before and after a save / reload.
+  - **Confirm (work on a fix) if:** one size class or caller accounts for at least half of the growth.
+  - **Reject (record as game-side, outside our control) if:** the growth is spread with no clear
+    source.
+- **Also:** R-7's tests record address space with and without DXVK (Direct3D 9 games keep
+  system-memory copies of their textures; DXVK manages memory differently and can use more address
+  space in a 32-bit game).
+- **Status:** Idea (step 1 rides with P-1).
+
 ## Confirmed (kept)
 
 ### C-1: Scene walk: cached active-node walk
@@ -435,6 +478,109 @@ kept result) before any skip goes live.
 | X-8 | Skipping EvaluateAssignment preshader runs | Like EvaluatePreShader, many of its runs have unchanged inputs | 1.19.17 (measurement) | 11.0 million runs, none with all inputs unchanged; one caller (CastAssignment); 0.023 ms per frame calm, 0.06 ms in battle | E-14, ROADMAP R-1 step 4 |
 | X-9 | Skipping repeated SetMatrix / SetVector values | SetMatrix restamps even an unchanged value, so dropping repeats would let more preshader runs be skipped | 1.19.18 (measurement) | ~70% of sets repeat, but only ~6 preshader runs per frame are changed by repeats alone: 0.007 ms per battle frame | E-15, ROADMAP R-1 step 3 |
 
+## Supporting work (added 2026-12-22)
+
+Work that makes the results trustworthy and X3Perf usable by others. Same format: goal, first step,
+and the condition that decides it. Suggested order: S-1, then S-2 (before outside testers), then S-4
+or S-3.
+
+### S-1: Analysis scripts in the repository (high priority)
+
+- **Goal:** every published number can be re-run by anyone from the logs. Today the analysis scripts
+  (overnight analysis, A/B matched by object count, exact-prediction rates, chart maker) live only in
+  Claude's temporary workspace: not in the project folder, not backed up.
+- **Step:** a `scripts/analysis/` folder (Python, standard library only) with one script per
+  analysis and a README saying which result each reproduces; the chart maker already in docs/images
+  moves there or is linked.
+- **Done when:** rerunning the scripts on a sealed folder's logs reproduces its CHANGELOG numbers
+  (checked on overnight-1.19.24 and 1.19.26).
+
+### S-2: Crash report from X3Perf (before outside testers)
+
+- **Goal:** a crash leaves what is needed to find its cause.
+- **Step:** an unhandled-exception handler that writes a minidump (`MiniDumpWriteDump`) and the last
+  60 seconds of log lines next to the DLL, and names in X3Perf.log the module and address of the
+  crash, and whether it was inside X3Perf's code.
+- **Pass if:** a deliberate test crash (a debug hotkey, compiled only in test builds) produces a
+  dump that opens in a debugger at the right place; no change in frame time; the game's own crash
+  handling (the Windows crash report) still happens.
+
+### S-3: Load automatically, without the injector
+
+- **Goal:** players start the game as usual and X3Perf loads by itself; fewer antivirus warnings
+  (the injector's remote-thread loading is what security tools flag).
+- **Step:** a small loader DLL placed in the game folder under the name of a system DLL the game
+  imports (for example `dinput8.dll`; not `d3d9.dll`, which R-7's DXVK would need) that forwards
+  every call to the real one and loads X3Perf.dll. Player-build option; the injector stays for
+  testing.
+- **Pass if:** the game starts and runs normally with it, X3Perf reports "ready" with the same
+  checks as with the injector, removing the file restores the plain game, and it works with DXVK
+  present.
+
+### S-4: Albion Prelude and Farnham's Legacy
+
+- **Goal:** X3Perf for the AP executable (and the community Farnham's Legacy, which runs on it), so
+  more players can use it.
+- **Step 1:** compare X3AP.exe with X3TC.exe (sections, the functions in GAME_FUNCTIONS.md, by byte
+  patterns). Outside data (for example x3kc's AP names) is reference only.
+- **Then:** if the code matches at other addresses, one address set per executable, chosen by the
+  executable's hash; features whose code differs stay off there. Tested like any build: short check,
+  then an overnight run on AP.
+- **Status:** Idea; needs the owner's AP install to test on.
+
+### S-5: Smoothness: frame-time percentiles
+
+- **Goal:** report what players feel, not only averages: the slowest frames.
+- **Step:** the analysis (S-1) adds the 95th, 99th and 99.9th percentile frame time per object-count
+  bin, and the count of frames over 50 / 100 / 200 ms per hour, for both phases of an A/B; the charts
+  get a percentile view. Needs per-frame times: X3Perf.log has per-second averages, so a frame-time
+  histogram per second (a few buckets) is added to the log in the next measurement build.
+- **Done when:** the next overnight is reported with percentiles beside the averages.
+
+### S-6: Laptop clock speed and throttling
+
+- **Goal:** know whether the machine changes speed during a run (a 15 W laptop chip lowers its clock
+  with heat and power limits), so that drift and A/B differences are not mistaken for X3Perf effects.
+- **Step:** log the game thread's CPU frequency each second (from the time-stamp and performance
+  counters, or Windows' processor information), and the temperature where Windows exposes it.
+  Also log, once a second, whether the laptop is on mains or battery (`GetSystemPowerStatus`):
+  on 2026-12-22 a run slowed by up to 75% while the laptop was on battery in a hot vehicle, even
+  with the Windows power mode set to best performance (overnight-1.19.26, about 15:40-16:30).
+- **Use:** overnight comparisons are matched by clock speed as well as object count; R-5's drift is
+  checked against it.
+
+### S-7: SETA (time acceleration)
+
+- **Goal:** know whether X3Perf's gains hold under SETA, which players use a lot and which makes the
+  game simulate several times more per frame (universe, scripts, collisions).
+- **Step:** the standard test with SETA held on during the battle, X3Perf features on and off
+  (switched by shortcut, matched by object count). TESTING.md's "no SETA" rule stays for the
+  normal tests.
+- **Result wanted:** frame time with and without X3Perf under SETA, calm and in battle. No confirm /
+  reject: a measurement that tells whether a SETA-specific line of work is needed.
+
+### S-8: End-to-end "same game" check
+
+- **Goal:** the strongest evidence that the game behaves exactly as before: the same scripted session
+  with and without X3Perf gives the same game state.
+- **Step 1:** learn the baseline: two runs *without* X3Perf from the same save, same script, saved at
+  the same game time, compared field by field (the saves are gzip XML-like data; x3kc can read
+  them). Timing alone may make them differ.
+- **Step 2:** if two plain runs match (or differ only in known timing fields), compare a run with
+  X3Perf against them.
+  - **Pass if:** the X3Perf run differs no more than two plain runs differ from each other.
+  - **Investigate if:** it differs in a field the plain runs agree on.
+
+### S-9: Compatibility with popular mods
+
+- **Goal:** know whether X3Perf works and helps with the mods many players use (XRM, Litcube's
+  Universe, the bonus pack).
+- **Step:** with the outside testers (and the owner if wanted), the standard test with each mod: does
+  X3Perf install (byte checks), are the safety counters 0, and how much does it gain.
+- **Result wanted:** a compatibility table in COMPATIBILITY.md. X3Perf's byte checks already keep a
+  changed executable safe; mods mostly change scripts and data, so the question is the gain, not
+  safety.
+
 ## Other work (not performance)
 
 | Item | State |
@@ -446,6 +592,7 @@ kept result) before any skip goes live.
 | Whole-mod gain against the unmodified game: 1.19.23 all-features A/B, short check then overnight (210 s phases), frame time matched by 100-object bins, first 5 s after each switch left out | Done (overnight-1.19.23, 18.4 h, 112 battles): +26% fps calm, +5.3% at 1,000+ objects; the estimate (+11-13%) was too high. Found the walk slower than the game's above ~950 objects (R-6) |
 | Logging levels (`Logging=0` none, 1 status and events only, 2 everything) for normal players | Idea (2026-12-17); its own build after 1.19.20 |
 | Logs split per session (start time in the name), all logs rolled together every 4 h or at ~10 MB, testers' folders keep the last 10 sessions | Idea (2026-12-17); its own build |
+| Raise the confidence of GAME_FUNCTIONS.md entries (low priority): of ~96 entries, ~27 are MEDIUM and ~10 LOW. Each is moved up only by evidence: a timer, counter or logged value in a build that is being made anyway (for example the P-1 frame-map timers confirm the stage names), a shadow check, or a logged field value that matches the meaning given. Never by reading alone; a reading that turns out wrong is corrected, with the old name noted in the row. Done opportunistically: no build of its own unless an entry blocks other work | Idea (2026-12-22, owner); low priority |
 | Project link in the program: the repository address in the X3Perf.log header and in the DLL's file properties, so any copy points back | Idea (2026-12-22); its own build |
 | GOG version: compare its X3TC.exe with Steam's; if it differs, recognise the executable and keep one set of addresses per version | Idea (2026-12-22); needs a GOG copy to test on |
 | Choose a licence and publish the repository | Done 2026-12-22: MIT licence (Copyright (c) 2026 Steven DeZalia), repository public at https://github.com/StevenDeZalia/X3Perf; scripts carry the licence notice |

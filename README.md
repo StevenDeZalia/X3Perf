@@ -22,14 +22,14 @@ contains none of its files.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/fps-dark.png">
-  <img alt="Frame rate with the game's own code vs X3Perf: calm flight 79 to 100 fps (+26%), big battles (1,000+ objects) 46 to 52 fps (+13%), very big battles (1,200+ objects) 43 to 50 fps (+15%)" src="docs/images/fps-light.png">
+  <img alt="Frame rate with the game's own code vs X3Perf on two computers. Laptop (Core i7-1265U, Iris Xe, 1600x900): calm flight 79 to 100 fps (+26%), big battles (1,000+ objects) 46 to 52 fps (+13%), very big battles (1,200+ objects) 43 to 50 fps (+15%), the battle figures with the walk fallback. Desktop (Core i9-13900KS, RTX 3090 Ti, 2560x1440): calm flight 144 to 197 fps (+37%), big battles 76 to 85 fps (+13%), very big battles 67 to 75 fps (+12%), without the walk fallback (not yet measured there)" src="docs/images/fps-light.png">
 </picture>
 
 What each feature saved, milestone by milestone: [docs/PERFORMANCE.md](docs/PERFORMANCE.md#what-each-milestone-saved).
 
 ## Status
 
-Research and testing builds, tested on one laptop (see [COMPATIBILITY.md](docs/COMPATIBILITY.md)). A
+Research and testing builds, developed on a laptop and also measured on a desktop (see [COMPATIBILITY.md](docs/COMPATIBILITY.md)). A
 ready-to-run player build is on the [Releases page](https://github.com/StevenDeZalia/X3Perf/releases).
 
 | | Version | Date | Notes |

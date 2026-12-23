@@ -1,12 +1,13 @@
 # Performance
 
 All results: Dell Latitude 7430, X3TC 3.4 Steam, save X01 home sector, standing still, unless noted.
-Updated 2026-12-21: walk fallback (overnight-1.19.24, below). 2026-12-18: whole-mod gain measured
+Updated 2026-12-23: the same whole-mod A/B on the owner's desktop (desktop-overnight-1.19.23, below;
+in the chart). 2026-12-21: walk fallback (overnight-1.19.24, below). 2026-12-18: whole-mod gain measured
 in one matched run (overnight-1.19.23); D3DX results 1.19.9-1.19.18; battle cache rebuilds.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/fps-dark.png">
-  <img alt="Frame rate with the game's own code vs X3Perf in calm flight, big battles and very big battles" src="images/fps-light.png">
+  <img alt="Frame rate with the game's own code vs X3Perf in calm flight, big battles and very big battles, on the laptop and on the desktop" src="images/fps-light.png">
 </picture>
 
 ## What each milestone saved
@@ -34,6 +35,26 @@ it is slightly slower than a truly stock game and these gains are slightly overs
 | Battle, 600+ objects | 19.15 ms (52 fps) | 17.84 ms (56 fps) | -6.8% | +7.3% |
 | Battle, 1,000+ objects | 21.58 ms (46 fps) | 20.49 ms (49 fps) | -5.1% | +5.3% |
 | Battle, 1,200+ objects | 23.01 ms (43 fps) | 21.86 ms (46 fps) | -5.0% | +5.2% |
+
+### The same test on a desktop (desktop-overnight-1.19.23, 13.8 h, 83 battles)
+
+The owner's desktop: Core i9-13900KS, 64 GB DDR5-6400, NVIDIA RTX 3090 Ti, Windows 11 24H2, game at
+2560x1440, Automatic Quality Control off, driver frame-rate limits off. Same build (1.19.23), same
+switching and the same matching as on the laptop.
+
+| Situation | Off (game's code) | X3Perf | Frame time | Frame rate | Laptop frame time |
+|---|---|---|---|---|---|
+| Calm (under 500 objects) | 6.95 ms (144 fps) | 5.07 ms (197 fps) | -27.0% | +37% | -20.8% |
+| 500-599 objects | 8.34 ms | 6.37 ms | -23.7% | +31% | -14.8% |
+| Battle, 600+ objects | 10.48 ms (95 fps) | 8.59 ms (116 fps) | -18.1% | +22% | -6.8% |
+| Battle, 800+ objects | 11.95 ms | 10.24 ms | -14.3% | +17% | |
+| Battle, 1,000+ objects | 13.24 ms (76 fps) | 11.71 ms (85 fps) | -11.5% | +13% | -5.1% |
+| Battle, 1,200+ objects | 14.93 ms (67 fps) | 13.39 ms (75 fps) | -10.3% | +12% | -5.0% |
+
+Safety counters 0 throughout; key search 0 mismatches in 195 billion calls; D3DX cache 0
+mismatches; preshader skip 0 differences; no crash. The gain is larger than on the laptop in every
+bin. Not yet explained; one guess to test: the desktop runs the game's code faster, so the work
+X3Perf removes is a larger share of a shorter frame. The walk fallback (1.19.24) was not in this run.
 
 Above about 950 objects X3Perf's walk is slower than the game's own (1,000s 5.34 vs 5.18 ms, 1,400s
 6.28 vs 5.37 ms) because most battle frames rebuild the cache (ROADMAP.md R-6); the battle gain there

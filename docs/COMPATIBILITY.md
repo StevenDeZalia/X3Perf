@@ -12,7 +12,7 @@
 
 | OS | Version | Status | Notes |
 |---|---|---|---|
-| Windows 11 | 24H2 (build 26100) | Supported (tested) | Test laptop |
+| Windows 11 | 24H2 (build 26100) | Supported (tested) | Test laptop; desktop |
 | Windows 10 | | Expected | Same APIs; not tested |
 
 ## Processors
@@ -22,7 +22,7 @@
 | Any x86 / x64 CPU | x87 (main code built `/arch:IA32`) | Expected | |
 | With SSE2 | SSE2 rotation maths; prefetch | Expected | |
 | With AVX + AVX2 + FMA and OS support (XGETBV) | AVX rotation maths (Auto) | Supported | Intel 12th-gen hybrid (Latitude 7430) |
-| Intel hybrid (P-/E-cores) | No affinity changes; E-core share logged | Supported | 7430 (2 P + 8 E) |
+| Intel hybrid (P-/E-cores) | No affinity changes; E-core share logged | Supported | 7430 (2 P + 8 E); i9-13900KS (8 P + 16 E) |
 | AMD Zen | Same paths by CPUID | Expected, untested | |
 
 ## Graphics and drivers
@@ -30,14 +30,15 @@
 | GPU / driver | Status | Notes |
 |---|---|---|
 | Intel integrated (igd9trinity32 D3D9 driver) | Tested | The driver makes the game thread wait ~0.4 ms per frame (not X3Perf) |
-| NVIDIA / AMD | Untested | X3Perf does not patch rendering; Present is only timed |
+| NVIDIA (RTX 3090 Ti, driver 32.0.16.1088) | Tested | Desktop, 2026-12-22/23; X3Perf does not patch rendering; Present is only timed |
+| AMD | Untested | |
 
 ## Tested systems
 
 | System | CPU | GPU | OS | Date | Result |
 |---|---|---|---|---|---|
 | Dell Latitude 7430 | Intel 12th-gen hybrid, 10 cores / 12 threads | Intel integrated | Windows 11 24H2 | 2026-12-07 to 2026-12-14 | All versions; 1.18.2 65.7 h with 0 safety failures |
-| Desktop (Intel Core i9-13900KS) | | | | Planned | Not yet tested |
+| Desktop | Intel Core i9-13900KS, 24 cores / 32 threads, 64 GB DDR5-6400 | NVIDIA RTX 3090 Ti | Windows 11 24H2 | 2026-12-22 to 2026-12-23 | 1.19.23 13.8 h whole-mod A/B and 1.19.27 short checks; 0 safety failures |
 
 ## Platform references
 

@@ -1,5 +1,6 @@
 # Makes the performance charts in docs/images (run: python make-charts.py; needs matplotlib).
-# Numbers come from docs/PERFORMANCE.md and the overnight-1.19.23 / overnight-1.19.24 READMEs.
+# Numbers come from docs/PERFORMANCE.md and the overnight-1.19.23 / overnight-1.19.24 /
+# desktop-overnight-1.19.23 READMEs.
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
@@ -11,13 +12,23 @@ themes={
  'light':dict(bg='#ffffff',text='#191919',text2='#666666',grid='#e6e6e6',base='#9c9c9c',s1='#257de0',s2='#f47230'),
  'dark': dict(bg='#0d1117',text='#efefef',text2='#9c9c9c',grid='#30363d',base='#7a7a7a',s1='#338ced',s2='#e76624'),
 }
-# A: frame rate, matched measurements (overnight-1.19.23) + walk fallback (overnight-1.19.24, applied as its measured % change)
+# A: frame rate, game's own code vs X3Perf on two computers, each from the same matched A/B run
+# with 1.19.23 (all features switched on and off every 210 s, matched by object count): laptop
+# overnight-1.19.23, desktop desktop-overnight-1.19.23. Laptop only: the walk fallback (1.19.24)
+# applied as its measured % change in overnight-1.19.24 (not yet measured on the desktop).
 sit=['Calm flight\n(under 500 objects)','Big battle\n(1,000+ objects)','Very big battle\n(1,200+ objects)']
-stock_ms=[12.65,21.58,23.01]; x3_ms=[10.02,20.49,21.86]
-fb=[+0.002,-0.066,-0.087]
-fb_ms=[m*(1+d) for m,d in zip(x3_ms,fb)]
 fps=lambda l:[1000/m for m in l]
-A=[fps(stock_ms),fps(x3_ms),fps(fb_ms)]
+lap_stock=[12.65,21.58,23.01]; lap_x3=[10.02,20.49,21.86]
+fb=[+0.002,-0.066,-0.087]
+lap_fb=[m*(1+d) for m,d in zip(lap_x3,fb)]
+desk_stock=[6.95,13.24,14.93]; desk_x3=[5.07,11.71,13.39]
+machines=[
+ dict(name='Laptop',spec='Dell Latitude 7430: Core i7-1265U, 32 GB DDR4-3200,\nIntel Iris Xe graphics; game at 1600x900',
+      bars=[fps(lap_stock),fps(lap_x3),fps(lap_fb)]),
+ dict(name='Desktop',spec='Core i9-13900KS, 64 GB DDR5-6400,\nNVIDIA RTX 3090 Ti; game at 2560x1440',
+      bars=[fps(desk_stock),fps(desk_x3)]),
+]
+A=machines
 # B: ms saved per frame by milestone, each from its own matched test
 ms=['Cached scene walk +\nfast rotation maths\n(1.4 to 1.9.8)','Collision pair\nskipping\n(1.13 to 1.18.2)','Controller check\n(1.18.1)','D3DX lookup cache +\npreshader skip\n(1.19.10 to 1.19.15)','Walk fallback\nin battles\n(1.19.24)']
 calm=[2.75,0.20,0.20,0.02,0.00]
@@ -25,32 +36,40 @@ battle=[-0.67,1.67,0.20,0.42,1.62]
 
 def chartA(th,fn):
     t=themes[th]
-    fig,ax=plt.subplots(figsize=(9,4.6),dpi=100)
-    fig.patch.set_facecolor(t['bg']); ax.set_facecolor(t['bg'])
     import numpy as np
+    fig,axes=plt.subplots(1,2,figsize=(12,5.6),dpi=100,sharey=True)
+    fig.patch.set_facecolor(t['bg'])
+    labs=["Game's own code","X3Perf (1.19.23, measured)","X3Perf + walk fallback (1.19.24; laptop only, from its own A/B)"]
     x=np.arange(3); w=0.26
-    cols=[t['base'],t['s1'],t['s1']]
-    labs=["Game's own code","X3Perf (1.19.23, measured)","X3Perf + walk fallback (1.19.24; from its own A/B)"]
-    for i in range(3):
-        bars=ax.bar(x+(i-1)*(w+0.02),A[i],w,color=cols[i] if i<2 else t['bg'],edgecolor=t['s1'] if i==2 else cols[i],
-                    linewidth=1.6 if i==2 else 0,hatch='////' if i==2 else None,label=labs[i],zorder=3)
-        for b,v in zip(bars,A[i]):
-            ax.text(b.get_x()+b.get_width()/2,v+1,f'{v:.0f}',ha='center',va='bottom',fontsize=10,color=t['text'])
-    for j in range(3):
-        g=100*(A[2][j]/A[0][j]-1)
-        ax.text(x[j],max(A[0][j],A[2][j])+9,f'+{g:.0f}% fps',ha='center',fontsize=11,fontweight='bold',color=t['text'])
-    ax.set_xticks(x); ax.set_xticklabels(sit,color=t['text'],fontsize=10)
-    ax.set_ylabel('Frames per second (higher is better)',color=t['text2'],fontsize=10)
-    ax.set_ylim(0,125); ax.tick_params(axis='y',colors=t['text2'],labelsize=9); ax.tick_params(axis='x',length=0)
-    ax.grid(axis='y',color=t['grid'],linewidth=0.8,zorder=0)
-    for s in ax.spines.values(): s.set_visible(False)
+    for ax,m in zip(axes,machines):
+        ax.set_facecolor(t['bg'])
+        n=len(m['bars'])
+        cols=[t['base'],t['s1'],t['s1']]
+        for i in range(n):
+            off=(i-(n-1)/2)*(w+0.02)
+            bars=ax.bar(x+off,m['bars'][i],w,color=cols[i] if i<2 else t['bg'],edgecolor=t['s1'] if i==2 else cols[i],
+                        linewidth=1.6 if i==2 else 0,hatch='////' if i==2 else None,zorder=3)
+            for b,v in zip(bars,m['bars'][i]):
+                ax.text(b.get_x()+b.get_width()/2,v+2,f'{v:.0f}',ha='center',va='bottom',fontsize=9.5,color=t['text'])
+        for j in range(3):
+            best=m['bars'][-1][j]; g=100*(best/m['bars'][0][j]-1)
+            ax.text(x[j],max(m['bars'][0][j],best)+20,f'+{g:.0f}% fps',ha='center',fontsize=11,fontweight='bold',color=t['text'])
+        ax.set_xticks(x); ax.set_xticklabels(sit,color=t['text'],fontsize=9.5)
+        ax.set_ylim(0,245); ax.tick_params(axis='y',colors=t['text2'],labelsize=9); ax.tick_params(axis='x',length=0)
+        ax.grid(axis='y',color=t['grid'],linewidth=0.8,zorder=0)
+        for s_ in ax.spines.values(): s_.set_visible(False)
+        ax.set_title(m['name'],loc='left',color=t['text'],fontsize=12,fontweight='bold',pad=34)
+        ax.text(0,1.015,m['spec'],transform=ax.transAxes,color=t['text2'],fontsize=8.5,va='bottom')
+    axes[0].set_ylabel('Frames per second (higher is better)',color=t['text2'],fontsize=10)
     hatch_patch=Patch(facecolor=t['bg'],edgecolor=t['s1'],hatch='////',label=labs[2])
-    leg=ax.legend(handles=[Patch(color=cols[0],label=labs[0]),Patch(color=cols[1],label=labs[1]),hatch_patch],
-                  loc='upper right',frameon=False,fontsize=9,labelcolor=t['text'])
-    ax.set_title('X3Perf frame rate vs the game\'s own code',loc='left',color=t['text'],fontsize=13,fontweight='bold',pad=12)
-    fig.text(0.01,0.012,'Dell Latitude 7430, X3TC 3.4 Steam. Game vs X3Perf: one matched A/B run, overnight-1.19.23 (18 h, 112 battles).\n'
-             'Walk fallback: its measured change in overnight-1.19.24 (67 h, 403 battles), applied to the X3Perf bars.',color=t['text2'],fontsize=7.5,va='bottom')
-    fig.tight_layout(rect=(0,0.07,1,1)); fig.savefig(fn,facecolor=t['bg'],dpi=200); plt.close(fig)
+    fig.legend(handles=[Patch(color=t['base'],label=labs[0]),Patch(color=t['s1'],label=labs[1]),hatch_patch],
+               loc='upper left',bbox_to_anchor=(0.01,0.95),ncol=3,frameon=False,fontsize=9,labelcolor=t['text'])
+    fig.suptitle('X3Perf frame rate vs the game\'s own code, on two computers',x=0.01,ha='left',y=0.985,color=t['text'],fontsize=13,fontweight='bold')
+    fig.text(0.01,0.012,'X3TC 3.4 Steam, test save X01, Windows 11, the game\'s Automatic Quality Control off. Each computer: one matched A/B run with 1.19.23, all features switched\n'
+             'on and off every 210 s, matched by object count (laptop overnight-1.19.23: 18 h, 112 battles; desktop: 13.8 h, 83 battles). Walk fallback: its measured change in\n'
+             'overnight-1.19.24 (67 h, 403 battles), applied to the laptop\'s X3Perf bars; not yet measured on the desktop. Percentages: the last bar of each group vs the game.',
+             color=t['text2'],fontsize=7.5,va='bottom')
+    fig.tight_layout(rect=(0,0.085,1,0.93)); fig.savefig(fn,facecolor=t['bg'],dpi=200); plt.close(fig)
 
 def chartB(th,fn):
     t=themes[th]
@@ -79,4 +98,4 @@ def chartB(th,fn):
 for th in ('light','dark'):
     chartA(th,f'fps-{th}.svg'); chartA(th,f'fps-{th}.png')
     chartB(th,f'milestones-{th}.svg'); chartB(th,f'milestones-{th}.png')
-print([round(v,1) for row in A for v in row])
+print([[round(v,1) for v in row] for m in A for row in m['bars']])
