@@ -1,4 +1,4 @@
-X3Perf 1.19.27 - KEYBOARD SHORTCUTS
+X3Perf 1.19.28 - KEYBOARD SHORTCUTS
 ==================================
 All shortcuts are Ctrl + Shift + a key (a function key, or Insert), pressed while the game is in front.
 Each press is announced by voice and written to X3Perf.log ("# <time> s: ...").
@@ -35,9 +35,9 @@ Ctrl+Shift+F8      Math compare (check mode)       Off         Off <-> On       
 Automatic switching (no key): ColABSeconds in X3Perf.ini (0 here = off). When set, Collision
 switches On <-> Off by itself every that many seconds (used for unattended A/B runs).
 
-1.19.27 = the player build: 1.19.24's code (walk fallback on by default; WalkFallback in X3Perf.ini;
-no shortcut) with player-ready settings: same shortcuts as 1.18.3 and the 1.19 builds. It
-announces itself as "1 point 19 point 27". During a fallback the walk briefly runs as ORIGINAL
+1.19.28 = 1.19.27 (the player build: 1.19.24's code, walk fallback on by default; WalkFallback in
+X3Perf.ini; no shortcut) plus a log of the game's own graphics settings (no shortcut): same
+shortcuts as 1.18.3 and the 1.19 builds. It announces itself as "1 point 19 point 28". During a fallback the walk briefly runs as ORIGINAL
 by itself; the F9 setting is unchanged.
 The D3DX profile, cache, preshader shadow and preshader skip have no shortcut (set them in
 X3Perf.ini): set them in X3Perf.ini (restart the game).

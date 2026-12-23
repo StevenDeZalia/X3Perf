@@ -55,11 +55,13 @@
 //   (development standards). The long version history that used to open this file is in
 //   CHANGELOG.md and in the sealed 1.18.3 folder.
 //
-// Version 1.19.27: the player build. The code of 1.19.24 (the base: 1.19.22 plus the walk fallback,
-// on by default) with player-ready settings in X3Perf.ini (the walk fallback's automatic A/B is off)
-// and a QUICKSTART.txt; only the version text differs. One compilation unit by decision 0008.
+// Version 1.19.28: 1.19.27 (the player build: 1.19.24's code with player-ready settings) plus one
+// change, logging only: X3Perf.log records the game's own graphics settings (resolution, window
+// mode, quality, shader options, Automatic Quality Control and its detail level) a second after
+// injection and whenever they change (SysGameTick in src/sysinfo.inc). Nothing in the game is
+// changed by it. One compilation unit by decision 0008.
 // Inline assembly, signature tables, the assembly macros and this header are excluded from
-// formatting. Runtime text says 1.19.27.
+// formatting. Runtime text says 1.19.28.
 // ===========================================================================================
 // clang-format on
 

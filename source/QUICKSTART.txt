@@ -1,4 +1,4 @@
-X3Perf 1.19.27 - performance patch for X3: Terran Conflict 3.4 (Steam)
+X3Perf 1.19.28 - performance patch for X3: Terran Conflict 3.4 (Steam)
 =====================================================================
 
 Project, documentation and updates:  https://github.com/StevenDeZalia/X3Perf
@@ -20,7 +20,7 @@ WHAT YOU NEED
 HOW TO USE IT (every time you play)
 1. Unzip this folder anywhere (for example your Documents folder).
 2. Start the game from Steam as usual and load a save.
-3. Double-click X3PerfInject.exe in this folder. A voice says "X 3 Perf 1 point 19 point 27
+3. Double-click X3PerfInject.exe in this folder. A voice says "X 3 Perf 1 point 19 point 28
    ready". That is all; play as normal.
 4. Closing the game removes X3Perf. Saves made with it load normally without it.
 
@@ -35,7 +35,8 @@ X3Perf writes logs into this folder (X3Perf.log and a few X3Perf-*.log files). T
 grows by about 1.5 MB per hour of play. They help if you report a problem; you can delete them
 whenever the game is closed. The top of X3Perf.log lists your computer's main parts (processor,
 memory, graphics, Windows version) but no names or serial numbers; SystemInfo=0 in X3Perf.ini
-turns that off.
+turns that off. It also lists the game's own graphics settings (resolution, quality, Automatic
+Quality Control), so a report shows how the game was set up.
 
 ANTIVIRUS WARNINGS
 X3PerfInject.exe loads a DLL into another program (the game). Security tools watch for exactly
@@ -44,7 +45,7 @@ in PowerShell, in this folder:   Get-FileHash X3Perf.dll, X3PerfInject.exe
 The results must match SHA256SUMS.txt and the release notes on GitHub.
 
 PROBLEMS AND QUESTIONS
-Open an issue on GitHub (address above). Please include the version (1.19.27), X3Perf.log from
+Open an issue on GitHub (address above). Please include the version (1.19.28), X3Perf.log from
 this folder, what you did and when, and for a crash the Windows crash report. Support is
 best-effort: there is no promise of a reply or a fix.
 

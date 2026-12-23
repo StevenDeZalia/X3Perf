@@ -2,8 +2,9 @@
 // X3Perf.cpp). System summary for the logs (SystemInfo): CPU name, memory per
 // slot, graphics adapter and driver, display, Windows version and power state,
 // read once at injection (SysInfoWrite) plus a once-a-minute power check
-// (SysPowerTick). Not a standalone file: it relies on the declarations of the
-// files included before it.
+// (SysPowerTick), and the game's own graphics settings (SysGameTick, v1.19.28).
+// Not a standalone file: it relies on the declarations of the files included
+// before it.
 //
 // v1.19.20: so a tester's X3Perf.log says what it ran on without the tester
 // having to report it. Only standard Windows calls on this computer; nothing is
@@ -602,11 +603,146 @@ static void SysPowerLog(const char* when) {
   else
     Log(g_log, "# %s power: %s\n", when, st);
 }
-// Once a second on the game thread (from FlushWindow): the display line on the
-// first call; once a minute, a power line only when the source, plan or mode
-// changed.
+// ---------------------------------------------------------------------------
+// v1.19.28: the game's own graphics settings (the launcher's choices), so a
+// tester's log says how the game was set up: resolution, full screen or
+// window, texture and shader quality, the antialias and filter values, the
+// five shader options, Automatic Quality Control and the detail level it sets.
+// Read from the game state, where the game keeps the values it loaded from its
+// registry key at start (0x4B7580 and the function after it); X3Perf reads
+// memory only and never opens the registry. Logged on the first second and
+// again whenever a setting changes; the detail level, which Automatic Quality
+// Control moves in steps of 5 (0x4975B0), at most once every 10 s.
+// The option bits are decoded as the game's own launcher dialog reads them when
+// it fills its check boxes (0x4CCCB0 onwards), checked against launcher changes
+// on the test laptop on 2026-12-23: VideoD3DFlags 0x1 antialiasing on (level
+// at +0x758: 0-3 = 2x, 4x, 6x, 8x, as the device set-up at 0x4D8E20 uses it),
+// 0x800000 Automatic Quality Control (without it the game holds the detail
+// level at 100); VideoD3DFlags2 0x200 anisotropic filtering on (level at
+// +0x75C: 0-3 = 2x, 4x, 8x, 16x), 0x80 glow on, 0x800 ship colour variations
+// OFF, 0x1000 more dynamic lights OFF, 0x2000 "Disable Vertex Size
+// Optimisation", 0x4000 "Use Alternative Video Playback" (the next check box in
+// the dialog; not yet seen changed). 0x400 (high-quality bump maps OFF) and
+// 0x100 (environment mapping OFF) come from the game's benchmark report and are
+// not in the launcher. Window mode is bit 0x8000000 of VideoFlags.
+// ---------------------------------------------------------------------------
+static const DWORD kAddrGameState = 0x603064;  // pointer to the game state
+static const DWORD kSysDetailEvery = 10000;    // ms between detail lines
+static const DWORD kSysDetailMaxLines = 2000;  // per session
+struct SysGameSet {
+  DWORD flags, d3d, d3d2, tex, shader, aa, filter;
+  DWORD w, h, mode;
+  double aqc_low, aqc_high;
+};
+static bool g_sys_game_done;  // first settings line written
+static SysGameSet g_sys_game_last;
+static DWORD g_sys_detail_last = 0xFFFFFFFF;
+static ULONGLONG g_sys_detail_at;
+static DWORD g_sys_detail_lines;
+// Reads the settings; false if the game state is not there yet (or unreadable).
+static bool SysReadGameSet(SysGameSet* s, DWORD* detail) {
+  memset(s, 0, sizeof(*s));
+  __try {
+    DWORD gs = GameDword(kAddrGameState);
+    if (!gs) return false;
+    s->flags = GameDword(gs);
+    s->w = *reinterpret_cast<volatile WORD*>(gs + 0x10);
+    s->h = *reinterpret_cast<volatile WORD*>(gs + 0x12);
+    s->mode = *reinterpret_cast<volatile WORD*>(gs + 0x14);
+    s->d3d = GameDword(gs + 0xFC);
+    s->d3d2 = GameDword(gs + 0x100);
+    s->tex = GameDword(gs + 0x74C);
+    s->shader = GameDword(gs + 0x754);
+    s->aa = GameDword(gs + 0x758);
+    s->filter = GameDword(gs + 0x75C);
+    s->aqc_low = *reinterpret_cast<volatile double*>(gs + 0x738);
+    s->aqc_high = *reinterpret_cast<volatile double*>(gs + 0x740);
+    *detail = GameDword(gs + 0x748);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+  return s->w != 0 && s->h != 0;
+}
+static const char* SysQuality(DWORD q, char* buf, size_t n) {
+  if (q == 0) return "low";
+  if (q == 1) return "medium";
+  if (q == 2) return "high";
+  _snprintf_s(buf, n, _TRUNCATE, "value %lu", q);
+  return buf;
+}
+static const char* SysOnOff(bool on) { return on ? "on" : "off"; }
+// "on, 4x" / "off (4x chosen)" for antialiasing and anisotropic filtering.
+static const char* SysLevel(bool on, DWORD v, const int* x, char* buf,
+                            size_t n) {
+  if (v < 4)
+    _snprintf_s(buf, n, _TRUNCATE, on ? "on, %dx" : "off (%dx chosen)", x[v]);
+  else
+    _snprintf_s(buf, n, _TRUNCATE, on ? "on, value %lu" : "off (value %lu)",
+                v);
+  return buf;
+}
+static void SysGameLog(const char* when, const SysGameSet& s, DWORD detail) {
+  static const int kAaX[4] = {2, 4, 6, 8}, kAfX[4] = {2, 4, 8, 16};
+  char tq[24], sq[24], aa[32], af[32];
+  bool aqc = (s.d3d & 0x800000) != 0;
+  Log(g_log,
+      "# %s game settings: %lux%lu, %s; texture quality %s, shader quality "
+      "%s; antialiasing %s; anisotropic filtering %s; glow %s, ship colour "
+      "variations %s, more dynamic lights %s; disable vertex size "
+      "optimisation %s, alternative video playback %s; Automatic Quality "
+      "Control %s (lower %.0f fps, upper %.0f fps); detail level %lu of 100; "
+      "not in the launcher: high-quality bump maps %s, environment mapping "
+      "%s; raw VideoFlags %08lX VideoMode %lu VideoD3DFlags %08lX "
+      "VideoD3DFlags2 %08lX\n",
+      when, s.w, s.h, (s.flags & 0x8000000) ? "window" : "full screen",
+      SysQuality(s.tex, tq, sizeof(tq)), SysQuality(s.shader, sq, sizeof(sq)),
+      SysLevel((s.d3d & 0x1) != 0, s.aa, kAaX, aa, sizeof(aa)),
+      SysLevel((s.d3d2 & 0x200) != 0, s.filter, kAfX, af, sizeof(af)),
+      SysOnOff((s.d3d2 & 0x80) != 0), SysOnOff(!(s.d3d2 & 0x800)),
+      SysOnOff(!(s.d3d2 & 0x1000)), SysOnOff((s.d3d2 & 0x2000) != 0),
+      SysOnOff((s.d3d2 & 0x4000) != 0), SysOnOff(aqc), s.aqc_low, s.aqc_high,
+      detail, SysOnOff(!(s.d3d2 & 0x400)), SysOnOff(!(s.d3d2 & 0x100)),
+      s.flags, s.mode, s.d3d, s.d3d2);
+}
+// Once a second on the game thread (from SysPowerTick). Runs with SystemInfo=0
+// too: the settings are the game's, not the computer's.
+static void SysGameTick(ULONGLONG now) {
+  SysGameSet s;
+  DWORD detail = 0;
+  if (!SysReadGameSet(&s, &detail)) return;
+  char when[48];
+  _snprintf_s(when, sizeof(when), _TRUNCATE, "at %.1f s,",
+              (now - g_start_tick) / 1000.0);
+  if (!g_sys_game_done) {
+    g_sys_game_done = true;
+    SysGameLog("system:", s, detail);
+  } else if (memcmp(&s, &g_sys_game_last, sizeof(s)) != 0) {
+    SysGameLog(when, s, detail);
+  } else {
+    if (detail != g_sys_detail_last &&
+        now - g_sys_detail_at >= kSysDetailEvery &&
+        g_sys_detail_lines < kSysDetailMaxLines) {
+      g_sys_detail_lines++;
+      Log(g_log, "# %s detail level %lu of 100%s\n", when, detail,
+          g_sys_detail_lines == kSysDetailMaxLines
+              ? " (last detail line this session)"
+              : "");
+      g_sys_detail_last = detail;
+      g_sys_detail_at = now;
+    }
+    return;
+  }
+  g_sys_game_last = s;
+  g_sys_detail_last = detail;
+  g_sys_detail_at = now;
+}
+
+// Once a second on the game thread (from FlushWindow): the game settings
+// (v1.19.28); the display line on the first call; once a minute, a power line
+// only when the source, plan or mode changed.
 static bool g_sys_display_done;
 static void SysPowerTick(ULONGLONG now) {
+  SysGameTick(now);  // v1.19.28
   if (!g_sys_power_ok) return;
   if (!g_sys_display_done) {  // v1.19.21: display line from the game thread
     g_sys_display_done = true;
@@ -632,7 +768,7 @@ static void SysInfoWrite(void) {
     return;
   }
   Log(g_log,
-      "# system summary (v1.19.27): read on this computer at injection; no "
+      "# system summary (v1.19.28): read on this computer at injection; no "
       "names, serial numbers or folder paths\n");
   char win[64], cpu[64], mem[96], gpu[200];
   SysWindows(win, sizeof(win));
