@@ -248,7 +248,7 @@ static void __cdecl Hook_Driver(void) {
     MathSpoken(math, sizeof(math));
     _snprintf_s(
         say, sizeof(say), _TRUNCATE,
-        "X 3 Perf 1 point 19 point 29 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s",
+        "X 3 Perf 1 point 19 point 30 ready. Walk: %s. %s.%s%s%s%s%s%s%s%s%s%s",
         kWalkSpoken[g_mode], g_math_ok ? math : "Math: off",
         g_math_ok && g_math_compare_active ? " Compare on." : "",
         (g_census && g_chg_ok) ? " Cache compare on." : " Cache compare off.",
@@ -436,6 +436,7 @@ static void __cdecl Hook_Driver(void) {
     g_ps_tot_fault++;
     g_ps_armed = false;
   }
+  g_ps_time_roots = false;  // v1.19.30: never past the frame's walk
 
   double ms = static_cast<double>(t1.QuadPart - t0.QuadPart) * 1000.0 /
               static_cast<double>(g_qpf.QuadPart);

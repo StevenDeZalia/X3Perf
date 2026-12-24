@@ -104,6 +104,13 @@ static void FrameTimingBase(void)  // v1.11: start a timing window (main thread)
   g_pres_ms_sum = g_pres_ms_max = g_frame_ms_sum = g_frame_ms_max = 0;
 }
 
+// v1.19.30: ms per timed rebuild frame for the pw_ columns.
+static double PwMs(ULONGLONG ticks) {
+  return (g_pw_frames_win && g_tsc_per_ms > 0)
+             ? static_cast<double>(ticks) / g_tsc_per_ms / g_pw_frames_win
+             : 0.0;
+}
+
 // Once per second on the game thread: writes the X3Perf.log row (frame, walk,
 // cache, collision, controller, safety counters), the 10 s collide-log line and
 // the shot-counter line, then resets the per-second counters.
@@ -157,7 +164,8 @@ static void FlushWindow(ULONGLONG now) {
       "%d,%lu,%lu,"  // v1.19.24: walk fallback
       "%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%.1f,%.0f,%.3f,%.3f,"
       "%lu,%lu,%lu,%.0f,%.3f,%.2f,"
-      "%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%.3f\n",  // v1.19.29
+      "%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%.3f,"  // v1.19.29
+      "%lu,%.3f,%.3f,%.3f\n",  // v1.19.30
       secs, kModeNames[g_frame_mode], g_frames, g_ms_sum / g_frames, g_ms_max,
       static_cast<double>(g_visits_sum) / g_frames,
       static_cast<double>(g_active_sum) / g_frames, g_cmp_frames,
@@ -245,7 +253,9 @@ static void FlushWindow(ULONGLONG now) {
       (g_ps_armed_win && g_tsc_per_ms > 0)
           ? static_cast<double>(g_ps3_ticks_win) / g_tsc_per_ms /
                 g_ps_armed_win
-          : 0.0);  // v1.19.29
+          : 0.0,  // v1.19.29
+      g_pw_frames_win, PwMs(g_pw_ticks_touched_win),
+      PwMs(g_pw_ticks_cached_win), PwMs(g_pw_ticks_other_win));  // v1.19.30
   g_wfb_frames_win = g_wfb_entries_win = 0;
   g_ps_rebuild_win = g_ps_cmp_win = g_ps_exact_win = g_ps_unloc_win =
       g_ps_force_win = g_ps_walkchg_win = g_ps_other_win = g_ps_bad_keep_win =
@@ -257,6 +267,8 @@ static void FlushWindow(ULONGLONG now) {
   g_ps3_exact_win = g_ps3_order_win = g_ps3_agree_win = g_ps3_fallback_win =
       g_ps3_member_bad_win = 0;  // v1.19.29
   g_ps3_ticks_win = g_ps3_sorted_win = g_ps3_unknown_win = 0;
+  g_pw_frames_win = 0;  // v1.19.30
+  g_pw_ticks_touched_win = g_pw_ticks_cached_win = g_pw_ticks_other_win = 0;
   g_ps_walk_ms_win = 0.0;
   g_sk_trust_win = g_sk_fallback_win = g_sk_fall_prev_win = g_sk_fall_tail_win =
       g_sk_hash_win = 0;

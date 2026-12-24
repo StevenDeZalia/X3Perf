@@ -4,6 +4,11 @@
 // lists. Not a standalone file: it relies on the declarations of the files
 // included before it.
 
+// v1.19.30: per-root timing of the full walk on rebuild frames the patch shadow
+// predicted (set by PsBegin, defined in patch_shadow.inc, included later).
+static bool g_ps_time_roots;
+static void PsTimeRoot(DWORD node, unsigned __int64 ticks);
+
 // Cached-frame visit of one root: idle roots are ruled out by a direct compare
 // or the bit filter; the expected root runs its cached nodes' work in order
 // with prefetching ahead. Returns false if the root order differs from the
@@ -96,7 +101,9 @@ static void __cdecl TopLevelVisit(DWORD node) {
       return;
     }
     size_t b = g_actual.size();
+    unsigned __int64 tw = g_ps_time_roots ? __rdtsc() : 0;  // v1.19.30
     Walk(node, false);
+    if (tw) PsTimeRoot(node, __rdtsc() - tw);
     if (g_census_on) {  // v1.7.5: per-root record for the cache / the check
       size_t e = g_actual.size();
       bool rel = g_rel_valid && RelLookup(node) != 0;

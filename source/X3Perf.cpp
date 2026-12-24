@@ -56,14 +56,14 @@
 //   (development standards). The long version history that used to open this file is in
 //   CHANGELOG.md and in the sealed 1.18.3 folder.
 //
-// Version 1.19.29: patch shadow step 2b, first half (PatchShadow=1 in this build's X3Perf.ini;
-// built-in default 0; ROADMAP R-6, measurement only): as 1.19.26, and the roots' order is also
-// predicted without reading the root lists (PsIncOrder in src/patch_shadow.inc: cached order,
-// touched roots placed by their list links, sorted lists read in full), checked against the full
-// read and the walk, timed apart. Nothing the game runs is changed. Built from 1.19.26. One
-// compilation unit by decision 0008.
+// Version 1.19.30: patch shadow, before using the patched cache (PatchShadow=1 in this build's
+// X3Perf.ini; ROADMAP R-6, measurement only): as 1.19.29, plus a PATCH-MISSING line for every root
+// that did work but was neither touched nor cached (its recent cache history and the recorded
+// changes inside it), and the full walk's time on predicted rebuild frames split by kind of root
+// (pw_ columns), to estimate a patched frame's cost. Nothing the game runs is changed. Built from
+// 1.19.29. One compilation unit by decision 0008.
 // Inline assembly, signature tables, the assembly macros and this header are excluded from
-// formatting. Runtime text says 1.19.29.
+// formatting. Runtime text says 1.19.30.
 // ===========================================================================================
 // clang-format on
 

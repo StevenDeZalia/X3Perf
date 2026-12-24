@@ -167,31 +167,31 @@ static DWORD WINAPI InstallThread(LPVOID) {
   SYSTEMTIME st;
   GetLocalTime(&st);
   Log(g_log,
-      "# X3Perf 1.19.29 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, "
+      "# X3Perf 1.19.30 session %04d-%02d-%02d %02d:%02d:%02d, Mode=%s, "
       "AllowReplacement=%d, MathPath=%s, MathCompare=%d, Voice=%d, Census=%d, "
       "ProjectEvery=%d\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
       kModeNames[g_mode], g_allow_replacement, math_str, g_math_compare,
       g_voice, g_census, g_project_every);
   Log(g_cmp_log,
-      "# X3Perf 1.19.29 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
+      "# X3Perf 1.19.30 compare session %04d-%02d-%02d %02d:%02d:%02d\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_cache_log,
-      "# X3Perf 1.19.29 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
+      "# X3Perf 1.19.30 cache session %04d-%02d-%02d %02d:%02d:%02d\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_col_log,
-      "# X3Perf 1.19.29 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: "
+      "# X3Perf 1.19.30 collide session %04d-%02d-%02d %02d:%02d:%02d; lines: "
       "seconds,lists_max,<objects in each of the 32 lists, max per 10 s> and "
       "seconds,d3dx_calls_per_s,name=calls/s\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_shot_log,
-      "# X3Perf 1.19.29 shots session %04d-%02d-%02d %02d:%02d:%02d (collision "
+      "# X3Perf 1.19.30 shots session %04d-%02d-%02d %02d:%02d:%02d (collision "
       "list 0, read once per pass)\n"
       "seconds,in_flight_max,new_per_s,ended_per_s,avg_lifetime_ms,max_"
       "lifetime_ms,own_ms_per_pass,new_by_type:subtype\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_xin_log,
-      "# X3Perf 1.19.29 input session %04d-%02d-%02d %02d:%02d:%02d\n"
+      "# X3Perf 1.19.30 input session %04d-%02d-%02d %02d:%02d:%02d\n"
       "seconds,mode,calls,real_calls,cached,connected,not_connected,other_"
       "result,real_ms,real_us_max,"
       "would_cache,would_be_wrong,failed_call_wrote_state,site_4CE458,site_"
@@ -199,7 +199,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 
   Log(g_dxp_log,
-      "# X3Perf 1.19.29 d3dx session %04d-%02d-%02d %02d:%02d:%02d; rows: "
+      "# X3Perf 1.19.30 d3dx session %04d-%02d-%02d %02d:%02d:%02d; rows: "
       "calls "
       "per second, ms per frame (inclusive) and repeated values of each D3DX "
       "effect method, "
@@ -207,7 +207,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
       "every 60 s the call sites with the most time\n",
       st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
   Log(g_dxk_log,
-      "# X3Perf 1.19.29 preskip session %04d-%02d-%02d %02d:%02d:%02d; "
+      "# X3Perf 1.19.30 preskip session %04d-%02d-%02d %02d:%02d:%02d; "
       "D3DXPreSkip=%d, D3DXPreSkipAB=%d s\n"
       "seconds,frames,objects_avg,skip_on,evals,unchanged,skipped,checked,"
       "check_diff,eval_ms_per_frame\n",
@@ -243,7 +243,9 @@ static DWORD WINAPI InstallThread(LPVOID) {
       "anything and compared with the full walk (ROADMAP R-6 step 2); "
       "v1.19.26: root order and membership also taken from the root lists "
       "(step 2a); v1.19.29: the same order also without reading the lists, "
-      "from the cached order and the touched roots' links (step 2b, shadow)\n",
+      "from the cached order and the touched roots' links (step 2b, shadow); "
+      "v1.19.30: roots that did work but were neither touched nor cached "
+      "(PATCH-MISSING) and the full walk's time by kind of root (pw_)\n",
       g_ps ? "on" : "off");
 
   // v1.4/v1.5: CPU features and math path
@@ -419,7 +421,7 @@ static DWORD WINAPI InstallThread(LPVOID) {
     g_prof_log = _fsopen(path, "a", _SH_DENYWR);
     if (g_prof_log) {
       fprintf(g_prof_log,
-              "# X3Perf 1.19.29 profile session %04d-%02d-%02d %02d:%02d:%02d; "
+              "# X3Perf 1.19.30 profile session %04d-%02d-%02d %02d:%02d:%02d; "
               "columns: table,address,samples_all,samples_in_walk\n",
               st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
       HANDLE ph = CreateThread(NULL, 0, ProfThread, NULL, 0, NULL);
@@ -612,7 +614,8 @@ static DWORD WINAPI InstallThread(LPVOID) {
       "ps2_exact,ps2_bad_order,ps2_list0_frames,ps2_listed_roots_avg,"
       "ps2_list_ms_avg,ps2_unlisted_avg,"  // v1.19.26
       "ps3_exact,ps3_bad_order,ps3_agree,ps3_fallback,ps3_member_bad,"
-      "ps3_sorted_lists,ps3_unknown_list,ps3_ms_avg\n");  // v1.19.29
+      "ps3_sorted_lists,ps3_unknown_list,ps3_ms_avg,"  // v1.19.29
+      "pw_frames,pw_touched_ms,pw_cached_ms,pw_other_ms\n");  // v1.19.30
                                                     // //
                                                     // v1.11,
                                                     // v1.12,

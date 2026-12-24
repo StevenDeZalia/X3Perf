@@ -35,6 +35,14 @@
 // list whose relevant order a sort changed (SortPost records the list) is read
 // in full. Compared with the full read (agreement) and with the walk (third
 // result), timed apart. The full read stays as the reference.
+// v1.19.30 (measurement, before using the patched cache): when the cache is
+// used live, the driver still visits the roots in list order, so a patched
+// frame needs only: walk the touched roots, replay the untouched cached roots,
+// skip the rest. Two things decide whether that is safe and worth it: (1) roots
+// that did work but were neither touched nor cached (PATCH-MISSING lines, each
+// with the root's recent cache history and the recorded changes inside it), and
+// (2) the full walk's time split by kind of root (PsTimeRoot: touched, cached
+// and untouched, other), from which a patched frame's cost is estimated.
 // Counters per log window (X3Perf.log columns) and totals every 60 s; the
 // first mismatches are described in X3Perf-cache.log.
 
@@ -272,6 +280,7 @@ constexpr DWORD kPsHashMask = (1u << kPsHashBits) - 1;
 static DWORD g_ps_hkey[1 << kPsHashBits], g_ps_hval[1 << kPsHashBits],
     g_ps_hgen[1 << kPsHashBits];
 static DWORD g_ps_gen;
+static bool g_ps_hash_fresh;  // v1.19.30: the table was built this frame
 static DWORD g_ps_sorted_snap[kPsSortMax];  // this frame's sorted lists
 static LONG g_ps_sorted_snap_n;
 static bool g_ps_sorted_over;
@@ -388,6 +397,7 @@ static bool PsIncOrder(void) {
   }
   for (size_t i = 0; i < g_croots.size(); i++)
     PsHashPut(g_croots[i].root, static_cast<DWORD>(i));
+  g_ps_hash_fresh = true;  // v1.19.30
   g_ps_ins.clear();
   g_ps_lsegs.clear();
   __try {
@@ -528,6 +538,92 @@ static bool PsDeadAfter(const std::vector<std::pair<DWORD, DWORD> >& dead,
 // Start of every frame: takes the records made since the last walk started
 // (and clears them). On a rebuild frame with a valid cache (evaluate), predicts
 // the touched roots' nodes by dry walks. Runs before the walk timer.
+// --- v1.19.30: missing roots and per-root walk time ---
+constexpr int kPsMissingMax = 300;  // PATCH-MISSING lines per session
+static int g_ps_missing_lines;
+static std::vector<std::pair<DWORD, DWORD> > g_ps_rec_res;  // (node, root)
+// Frame number of the last cache a root was in (diagnostics only; a full
+// table overwrites, so "never" can also mean "forgotten").
+constexpr int kPsLastBits = 17;
+constexpr DWORD kPsLastMask = (1u << kPsLastBits) - 1;
+static DWORD g_ps_lkey[1 << kPsLastBits], g_ps_lval[1 << kPsLastBits];
+static DWORD g_ps_last_dead_n;  // dead records of this frame (for the log)
+static ULONGLONG g_pw_ticks_touched_win, g_pw_ticks_cached_win,
+    g_pw_ticks_other_win;
+static DWORD g_pw_frames_win;
+static ULONGLONG g_ps_tot_missing_roots;
+
+static void PsLastPut(DWORD k, DWORD v) {
+  DWORD h = (k * 2654435761u) >> (32 - kPsLastBits);
+  for (DWORD p = 0; p < 16; p++) {
+    DWORD i = (h + p) & kPsLastMask;
+    if (!g_ps_lkey[i] || g_ps_lkey[i] == k) {
+      g_ps_lkey[i] = k;
+      g_ps_lval[i] = v;
+      return;
+    }
+  }
+  g_ps_lkey[h] = k;
+  g_ps_lval[h] = v;
+}
+static DWORD PsLastGet(DWORD k) {
+  DWORD h = (k * 2654435761u) >> (32 - kPsLastBits);
+  for (DWORD p = 0; p < 16; p++) {
+    DWORD i = (h + p) & kPsLastMask;
+    if (g_ps_lkey[i] == k) return g_ps_lval[i];
+    if (!g_ps_lkey[i]) return 0;
+  }
+  return 0;
+}
+// Fields of a node for the log; 0xFFFFFFFF where unreadable.
+static void PsNodeFields(DWORD n, DWORD* f) {
+  static const DWORD kOff[5] = {0x0C, 0x12C, 0x1E4, 0x258, 0x25C};
+  for (int i = 0; i < 5; i++) {
+    f[i] = 0xFFFFFFFFu;
+    __try {
+      f[i] = GameDword(n + kOff[i]);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+  }
+}
+// One root that did work but was neither touched nor cached.
+static void PsMissingDetail(const RootRec& L) {
+  g_ps_tot_missing_roots++;
+  if (g_ps_missing_lines >= kPsMissingMax) return;
+  g_ps_missing_lines++;
+  DWORD last = PsLastGet(L.root);
+  int inside = 0;
+  DWORD at_begin = 0;
+  for (size_t i = 0; i < g_ps_rec_res.size(); i++)
+    if (PsRootOf(g_ps_rec_res[i].first) == L.root) {
+      inside++;
+      at_begin = g_ps_rec_res[i].second;
+    }
+  DWORD first = L.e > L.b ? g_actual[L.b] : 0, f[5];
+  PsNodeFields(first, f);
+  Log(g_cache_log,
+      "PATCH-MISSING frame %lu: root %08lX (list %d, scene %08lX) did work on "
+      "%lu nodes, not touched, not cached; last in a cache: %s%lu; records "
+      "this frame %lu (dead %lu), %d inside this root now (one resolved at "
+      "frame start to %08lX); touched roots %lu; first active node %08lX "
+      "[+0C %08lX +12C %08lX +1E4 %08lX +258 %08lX +25C %08lX]\n",
+      g_frame_no, L.root, static_cast<int>(L.list), L.scene,
+      static_cast<unsigned long>(L.e - L.b), last ? "frame " : "never (or "
+      "forgotten) ", last, static_cast<unsigned long>(g_ps_rec_res.size()),
+      static_cast<unsigned long>(g_ps_last_dead_n), inside, at_begin,
+      static_cast<unsigned long>(g_ps_seg.size()), first, f[0], f[1], f[2],
+      f[3], f[4]);
+}
+// Full-walk time of one root on a predicted rebuild frame, by kind.
+static void PsTimeRoot(DWORD node, unsigned __int64 ticks) {
+  if (PsFindSeg(node))
+    g_pw_ticks_touched_win += ticks;
+  else if (PsHashGet(node) >= 0)
+    g_pw_ticks_cached_win += ticks;
+  else
+    g_pw_ticks_other_win += ticks;
+}
+
 static void PsBegin(bool evaluate, DWORD dirty_mask) {
   LONG n = g_ps_n;
   if (n > kPsMax) n = kPsMax;
@@ -535,6 +631,10 @@ static void PsBegin(bool evaluate, DWORD dirty_mask) {
   if (nd > kPsDeadMax) nd = kPsDeadMax;
   bool over = g_ps_over != 0, unloc = g_ps_unloc != 0;
   g_ps_armed = false;
+  g_ps_time_roots = false;  // v1.19.30
+  g_ps_hash_fresh = false;
+  g_ps_rec_res.clear();
+  g_ps_last_dead_n = static_cast<DWORD>(nd);
   static std::vector<std::pair<DWORD, DWORD> > dead, cand;  // (node, seq)
   dead.clear();
   cand.clear();
@@ -589,10 +689,15 @@ static void PsBegin(bool evaluate, DWORD dirty_mask) {
     DWORD v = cand[i].first, seq = cand[i].second;
     if (v & 1u) {  // node to look up (nodes are aligned, bit 0 is free)
       DWORD node = v & ~1u;
-      if (PsDeadAfter(dead, node, seq)) continue;
+      if (PsDeadAfter(dead, node, seq)) {
+        g_ps_rec_res.push_back(std::make_pair(node, 1u));  // v1.19.30: dead
+        continue;
+      }
       DWORD r = PsRootOf(node);
+      g_ps_rec_res.push_back(std::make_pair(node, r));  // v1.19.30
       if (r) roots.push_back(std::make_pair(r, static_cast<DWORD>(n)));
     } else {
+      g_ps_rec_res.push_back(std::make_pair(v, v));  // v1.19.30
       roots.push_back(std::make_pair(v, seq));
     }
   }
@@ -645,6 +750,10 @@ static void PsBegin(bool evaluate, DWORD dirty_mask) {
   g_ps_roots_win += g_ps_seg.size();
   g_ps_visits_win += g_ps_visits;
   g_ps_armed = true;
+  if (g_ps_hash_fresh) {  // v1.19.30: time the full walk per kind of root
+    g_ps_time_roots = true;
+    g_pw_frames_win++;
+  }
 }
 
 static const PsSeg* PsFindSeg(DWORD r) {
@@ -708,6 +817,7 @@ static bool PsCovers(DWORD b, DWORD e, const DWORD* p, DWORD pb, DWORD pe) {
 // (g_croots / g_cache) for the roots no change touched.
 static void PsCompare(void) {
   g_ps_armed = false;
+  g_ps_time_roots = false;  // v1.19.30: the walk is over
   if (g_resume_idx >= 0 || g_walk_dirty_new) {  // changed during the walk
     g_ps_walkchg_win++;
     g_ps_tot_walkchg++;
@@ -788,6 +898,7 @@ static void PsCompare(void) {
     } else {
       if (!missing) PsMiss("root with work not predicted", L.root, na, 0);
       missing = true;
+      PsMissingDetail(L);  // v1.19.30: every one, own line budget
     }
   }
   for (size_t i = 0; i < g_ps_seg.size(); i++)  // predicted work, none done
@@ -877,6 +988,9 @@ static void PsCompare(void) {
     g_ps3_exact_win++;
     g_ps3_tot_exact++;
   }
+  // v1.19.30: remember which roots were in the cache, for PATCH-MISSING.
+  for (size_t i = 0; i < g_croots.size(); i++)
+    PsLastPut(g_croots[i].root, g_frame_no);
 }
 
 // Totals line in X3Perf.log (every 60 s, with the other totals).
@@ -897,12 +1011,14 @@ static void PsTotals(double secs) {
       "predicted order %I64u; same order as the lists %I64u, fell back to the "
       "lists %I64u, list membership different from the lists %I64u, sorted "
       "lists read %I64u, frames with a touched root in an unknown list "
-      "%I64u\n",
+      "%I64u. Roots that did work but were neither touched nor cached "
+      "(v1.19.30): %I64u\n",
       secs, g_ps_tot_rebuild, g_ps_tot_cmp, g_ps_tot_exact, g_ps_tot_unloc,
       g_ps_tot_force, g_ps_tot_walkchg, g_ps_tot_over, g_ps_tot_fault,
       g_ps_tot_bad_keep, g_ps_tot_bad_rewalk, g_ps_tot_missing, g_ps_tot_extra,
       g_ps_tot_order, g_ps_tot_newpos, g_ps_tot_newpos_unknown, g_ps_tot_lost,
       g_ps2_tot_exact, g_ps2_tot_order, g_ps2_tot_list0, g_ps2_tot_unlisted,
       g_ps3_tot_exact, g_ps3_tot_order, g_ps3_tot_agree, g_ps3_tot_fallback,
-      g_ps3_tot_member_bad, g_ps3_tot_sorted, g_ps3_tot_unknown);
+      g_ps3_tot_member_bad, g_ps3_tot_sorted, g_ps3_tot_unknown,
+      g_ps_tot_missing_roots);
 }
