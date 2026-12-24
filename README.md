@@ -8,6 +8,17 @@ code, over billions of calls, before it was switched on.
 Not affiliated with or endorsed by Egosoft. X3: Terran Conflict is Egosoft's game; this repository
 contains none of its files.
 
+## About this project
+
+X3Perf is a personal project, and the first one of this size I have taken on. It is built the way
+I have always worked: every change goes into its own numbered version folder on my own computer,
+is tested there and sealed with its logs, and only then is copied here. That is still how it is
+built today, so this repository is a published copy of the work rather than the place where it
+happens, and its history arrives in batches. I only started documenting the project properly once
+it showed real gains on both a low-power laptop and a high-end desktop, and I am still learning how
+to run a public project well. Please be patient with it. Feedback on the code, the documents or how
+the project is organised is very welcome as a GitHub issue.
+
 ## Where to start
 
 - **Playing:** download the zip from the [Releases page](https://github.com/StevenDeZalia/X3Perf/releases), then
@@ -36,7 +47,7 @@ ready-to-run player build is on the [Releases page](https://github.com/StevenDeZ
 |---|---|---|---|
 | **For players** | 1.19.27 | 2026-12-22 | The code of 1.19.24 with player settings; download from [Releases](https://github.com/StevenDeZalia/X3Perf/releases) |
 | **Base for further work** | 1.19.24 | 2026-12-18 | 1.19.22 plus the walk fallback (on by default since 2026-12-21) |
-| **Latest measurement build** | 1.19.26 | 2026-12-22 | Patch shadow with the root lists, not a base |
+| **Latest measurement build** | 1.19.30 | 2026-12-24 | Patch shadow: roots missed and walk time by kind of root, not a base |
 | **Longest test** | 1.18.2 | 2026-12-11 | 65.7-hour unattended battle run, 0 safety failures |
 
 Do not use 1.19.6 or 1.19.7 as a base (link-time code generation, rejected; decision 0008).
@@ -49,15 +60,25 @@ Do not use 1.19.6 or 1.19.7 as a base (link-time code generation, rejected; deci
   rebuild. Battle frames 6.6-10% faster at 1,000+ objects; calm unchanged.
 - **Step 2, being measured:** update the cache instead of rebuilding it.
   - 1.19.25: re-walking only the changed roots always gives the right nodes, in about 0.18 ms.
-  - 1.19.26: with the root lists read too, 99.8% of battle rebuild frames were predicted exactly
-    in a short test, at about 1.4 ms. An overnight run decides whether to build it.
+  - 1.19.26: with the root lists read too, 99.75% of battle rebuild frames were predicted exactly
+    overnight, at about 1.4 ms.
+  - 1.19.29: the same order predicted without reading the lists: 99.69% exact over a 16-hour run,
+    at about 0.23 ms. Confirmed.
+  - 1.19.30: is a live patched frame safe and worth it? About 2.9 ms instead of 7.8 ms per rebuild
+    frame at 800+ objects, and the roots it would miss are one kind that can be detected. Confirmed.
+  - Next, 1.19.31: patched frames live, checked against the full walk. Expected to make battle
+    frames both faster and more even (the slowest frames are where X3Perf is weakest today; see
+    [PERFORMANCE.md](docs/PERFORMANCE.md#smoothness-the-slowest-frames-rough-from-existing-logs-2026-12-24)).
 
 ### Recent versions
 
 | Version | Date | What | Result |
 |---|---|---|---|
+| 1.19.30 | 2026-12-24 | Patch shadow: roots missed, walk time by kind (measurement) | Confirmed: patched frame estimated at 37% of the full walk (saving 4.9 ms per rebuild frame) |
+| 1.19.29 | 2026-12-23 | Root order without reading the lists (measurement) | Confirmed overnight: 99.69% exact at 800+ objects, about 0.23 ms |
+| 1.19.28 | 2026-12-23 | Game settings in X3Perf.log | Kept: testers' logs now show the launcher and in-game settings |
 | 1.19.27 | 2026-12-22 | Player build (1.19.24 code, player settings, quick start) | First download on GitHub Releases; 0 safety failures |
-| 1.19.26 | 2026-12-22 | Patch shadow with the root lists (measurement) | 99.8% exact at 800+ objects in a short test; overnight run pending |
+| 1.19.26 | 2026-12-22 | Patch shadow with the root lists (measurement) | 99.75% exact at 800+ objects overnight |
 | 1.19.25 | 2026-12-21 | Patch shadow (measurement) | Nodes always right; 39.7% exact overall (root lists not read) |
 | 1.19.24 | 2026-12-18 | Walk fallback | Kept: battle frames 6.6-10% faster at 1,000+ objects |
 | 1.19.23 | 2026-12-17 | Whole-mod A/B (measurement) | +26% frame rate calm, +5 to +7% in battles |
@@ -161,6 +182,6 @@ X3Perf's own code and documents only; X3: Terran Conflict and its files belong t
 
 ## Acknowledgements
 
-- [RELATED.md](docs/RELATED.md): other projects on the same engine (x3-modern, x3kc). Used as references
+- [RELATED.md](docs/RELATED.md): other projects on the same engine (x3-modern, x3kc, X3 Engine Reconstruction, X3 Engine Rewrite). Used as references
   and cross-checks only; nothing from them is treated as fact until confirmed on TC 3.4.
 - Ghidra (NSA) for disassembly; Windows Performance Recorder for early traces.

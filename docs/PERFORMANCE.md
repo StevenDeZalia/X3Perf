@@ -80,6 +80,44 @@ was measured without it; the fallback adds its gain on top of that table's battl
 Per-bin table: overnight-1.19.24/README.md. Frame times here are lower than overnight-1.19.23's at
 the same object counts; the two runs used different scripts and lengths, so compare within a run.
 
+## Smoothness: the slowest frames (rough, from existing logs; 2026-12-24)
+
+Average frame rate is not what players feel most; the dips are. True 1% and 0.1% lows need every
+frame's time, and X3Perf.log keeps one row per second (average and slowest frame), so this is a
+rough first look (ROADMAP.md S-5): the slowest frame of each second, averaged over all seconds of
+a phase, matched by object count, first 5 s after each switch left out. At 40-100 fps that is
+roughly the slowest 1-2% of frames, close to a 1% low. Same runs as the tables above.
+
+| Run, objects | Average frame, off / on | Slowest frame per second, off / on | Change | Seconds with a frame over 100 ms, per hour, off / on |
+|---|---|---|---|---|
+| Laptop, all features (overnight-1.19.23), calm | 12.7 / 10.1 ms | 16.0 / 15.5 ms | 4% better | 8.4 / 8.3 |
+| Laptop, all features, 800+ | 20.4 / 19.2 ms | 24.4 / 30.4 ms | **25% worse** | 3.4 / 1.3 |
+| Laptop, all features, 1,000+ | 21.6 / 20.7 ms | 25.9 / 32.9 ms | **27% worse** | 3.8 / 0.0 |
+| Desktop, all features (desktop-overnight-1.19.23), calm | 7.0 / 5.1 ms | 10.6 / 10.8 ms | about the same | 38.8 / 29.6 |
+| Desktop, all features, 800+ | 12.1 / 10.5 ms | 16.2 / 22.2 ms | **37% worse** | 56.5 / 59.4 |
+| Desktop, all features, 1,000+ | 13.3 / 11.9 ms | 17.4 / 25.0 ms | **43% worse** | 54.0 / 52.5 |
+| Laptop, walk fallback off / on (overnight-1.19.24), 800+ | 17.2 / 16.2 ms | 27.4 / 25.9 ms | 5% better | 5.0 / 3.2 |
+| Laptop, walk fallback off / on, 1,000+ | 18.3 / 17.0 ms | 29.7 / 28.1 ms | 6% better | 7.5 / 4.9 |
+
+What it shows:
+- Calm: X3Perf raises the average and does not make the slowest frames worse.
+- Battles (1.19.23 settings): the average improves, but the slowest frame in each second is
+  25-43% slower than with the game's own code. Frame times become uneven: most frames take the
+  fast cached walk, while frames that rebuild the cache pay for a full walk plus the census
+  (about 7-8 ms of walk, against about 5.3 ms for the game's own walk). This is the cost that
+  ROADMAP.md R-6 is removing.
+- The walk fallback (1.19.24, on in the player build) already makes the battle dips 5-6% smaller
+  than without it, but it is not enough to close the gap: compared within each run, the
+  slowest battle frames are still expected to be slower than the game's own.
+- Long stalls (seconds containing a frame over 100 ms) are not made worse; on the laptop they are
+  fewer in battle. The desktop shows about 30-60 such seconds per hour in both phases, calm
+  included, so their cause is outside X3Perf (not yet investigated).
+
+Caveats: the slowest frame of a second is drawn from more frames when the frame rate is higher,
+which makes it slightly higher for the faster phase (most for the desktop calm rows); this is
+small next to the battle differences. The OFF phase passes through X3Perf's hooks (as in the
+tables above). A per-frame histogram in the log (ROADMAP.md S-5) will give true 1% and 0.1% lows.
+
 ## Method
 
 - Timers: QueryPerformanceCounter around the walk, the collision pass and Present; TSC (`__rdtsc`,

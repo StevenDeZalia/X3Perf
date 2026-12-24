@@ -41,7 +41,7 @@ Where the time goes today (1.18 profile; D3DX from 1.19.9):
 
 | No. | Line of work | Status | Gain so far |
 |---|---|---|---|
-| R-6 | Cache rebuilds in battle | **Active** (step 1b kept as C-6; step 2a confirmed by overnight-1.19.26; step 2b first half confirmed by overnight-1.19.29 (incremental root order: 99.69% exact at 800+ objects, 0.23 ms); next, step 2b second half: use the patched cache) | |
+| R-6 | Cache rebuilds in battle | **Active** (step 1b kept as C-6; step 2a confirmed by overnight-1.19.26; step 2b first half confirmed by overnight-1.19.29 (incremental root order: 99.69% exact at 800+ objects, 0.23 ms); preparation confirmed by overnight-1.19.30 (patched walk estimated 2.9 ms against 7.8 ms); next, step 2b second half: use the patched cache (1.19.31 builder shadow, then 1.19.32 live)) | |
 | R-1 | D3DX effect work in battle | Steps done; one idea left (step 5) | Lookup cache ~0.07-0.08 ms; preshader skip: battle frame -1.9% (-0.35 ms) overnight |
 | R-2 | Game function 0x4B1370 | Idea | |
 | R-3 | Pose code in the cached walk | Idea | |
@@ -62,11 +62,12 @@ Where the time goes today (1.18 profile; D3DX from 1.19.9):
 | S-2 | Crash report (minidump) from X3Perf | Idea (before outside testers) | |
 | S-3 | Load automatically without the injector (loader DLL) | Idea | |
 | S-4 | Albion Prelude and Farnham's Legacy | Idea | |
-| S-5 | Smoothness: frame-time percentiles | Idea | |
+| S-5 | Smoothness: 1% and 0.1% lows | Step 1 done (battle dips worse with X3Perf; R-6 should fix); step 2 after 1.19.31 | |
 | S-6 | Laptop clock speed and throttling in the logs | Idea | |
 | S-7 | SETA (time acceleration) test | Idea | |
 | S-8 | End-to-end same-game check (save comparison) | Idea | |
 | S-9 | Compatibility with popular mods | Idea | |
+| S-10 | Graphics card busy time beside the frame timing | Idea (after 1.19.31's overnight run) | |
 | C-1 | Scene walk: cached active-node walk | Confirmed | Walk 4.95 -> 2.4-2.7 ms (about -48%) |
 | C-2 | Rotation maths (slerp) | Confirmed | Walk -12.8% |
 | C-3 | Collision pass: skip certain rejects | Confirmed | -33% calm, -45 to -50% at 800-1,500 objects |
@@ -119,7 +120,8 @@ Where the time goes today (1.18 profile; D3DX from 1.19.9):
 | 2. Apply new objects and destroys to the cache (shadow first) | 1.19.25 (measurement only): on each rebuild frame with a valid cache, re-walk without running anything only the roots that recorded changes touched (new nodes, destroys, attaches, animation starts, root-list sorts), keep every other root's cached nodes, and compare with the full walk (per root, order of cached roots, place of new roots); time the prediction. Short check, then an overnight run with the walk fallback off in that folder's ini | At 800+ objects at least 50% of rebuild frames predicted exactly (frames not compared count as not exact) and the prediction costs at most 1.5 ms per frame: build step 2b (use the patched cache) | Under 25% exact at 800+ objects, or the prediction costs 3 ms or more: drop this approach (the walk fallback stays) | overnight-1.19.25 (13.2 h, 79 battles): 39.7% of 156,511 rebuild frames exact at 800+ objects; prediction 0.175 ms (full walk 7.35 ms). Nodes predicted for a root never wrong (0 of 299,653 frames); every miss in the root lists: a new root not listed yet (84,181 frames) or the cached roots' order changed (114,497). Fixing both would leave ~99.8% exact | **Between the conditions**: content prediction confirmed; next step 2a, the same shadow taking root membership and order from the root lists, timed |
 | 2a. Root membership and order from the root lists (shadow) | 1.19.26: as 1.19.25, but the prediction also reads the root lists to drop predicted roots that are not listed and to take the cached roots' order from the lists; the list read is timed with the prediction | At 800+ objects at least 50% exact (as step 2) and prediction plus list read at most 1.5 ms: build step 2b | Under 25% exact or 3 ms or more: drop | Short check (1.19.26, one battle): 99.8% exact at 800+ objects; cost ~1.40 ms. overnight-1.19.26, two runs (run 2 in 'overnight-1.19.26 - Automatic off', 13.8 h, 87 battles: 99.75% of 169,888 rebuild frames exact at 800+ objects, cost 0.12 ms nodes + 1.34 ms list read = 1.46 ms; run 1, 10.8 h with the hot-vehicle window left out: 99.74%, 1.49 ms). Safety 0 in both. The list read (~110 ns per listed root, ~12,100 roots) is 90% of the cost and rises ~0.05 ms over a night (R-5-like drift) | **CONFIRMED (2026-12-23)**: build step 2b, with a cheaper list read (only lists whose order can have changed) so the cost stays clear of 1.5 ms |
 | 2b, first half. Root order without reading the lists (shadow) | 1.19.29: as 1.19.26, plus the same order from the cached order and the touched roots' list links (lists a sort changed read in full), checked against the full read and the walk, timed apart | At 800+ objects at most 0.5 points below the full read's exact share, list membership disagreements 0, prediction cost at most 0.5 ms: step 2b, second half | More than 5 points below, or the incremental order 1.0 ms or more: step 2b with the full read | overnight-1.19.29 (16.2 h, 192,104 rebuild frames at 800+): 99.69% exact against 99.74% for the full read, membership disagreements 0, cost 0.143 + 0.086 = 0.23 ms (full read 1.373 ms and rising over the night; incremental flat); safety 0 | **Confirmed** 2026-12-24 |
-| 2b, second half. Use the patched cache | Next build (plan with its conditions before it is built): on rebuild frames with a valid cache, patch the cache with the predicted roots instead of the full rebuild walk; the full walk stays as a checked fallback | (written with the plan) | | | Next |
+| 2b, second half, preparation (shadow) | 1.19.30: a live patched frame would walk the touched roots, replay the untouched cached roots and skip the rest, so the shadow logs every root that did work but was neither touched nor cached (PATCH-MISSING) and times the full walk by kind of root. Short check, then a run (one hour, at the owner's request, with written rules for whether an hour is enough) | Every missing root of a cause that can be recorded or detected cheaply, and the estimated patched walk at most half the full walk at 800+ objects: build the live version | Missing roots with no visible cause, or a saving under 1 ms per rebuild frame | overnight-1.19.30 (85.9 min, 20,352 rebuild frames at 800+): estimated patched walk 2.92 ms against 7.83 ms (37%), saving 4.9 ms; 22 missing roots, one kind (six long-lived roots in the player's sector restarting work by themselves; detectable, trigger not found); safety 0 | **Confirmed** 2026-12-24 ("explained" met by kind, not by cause; recorded) |
+| 2b, second half. Use the patched cache | First 1.19.31 (owner's choice, 2026-12-24): the patched-cache builder in shadow: on each compared rebuild frame, the cache a live patched frame would leave (touched and watched roots walked, other cached roots replayed, the rest skipped) and its relevant set, built and timed, then compared with the full rebuild (pc_ columns). Then 1.19.32: live, the full walk kept as the check every SafetyEvery frames | 1.19.31: no relevant-set or replayed-root mismatch at 800+ objects, misses at most 0.1% of compared rebuild frames after 10 minutes, builder at most 1.0 ms, estimate at most half the full walk: build 1.19.32 | Estimate over half the full walk, or misses the watch list cannot catch (a mismatch first means fix and retest) | | Next (1.19.31 built 2026-12-24) |
 
 ### R-1: D3DX effect work in battle
 
@@ -533,14 +535,23 @@ or S-3.
   (RELATED.md, "How the three games' code relates").
 - **Status:** Idea; needs the owner's AP install to test on.
 
-### S-5: Smoothness: frame-time percentiles
+### S-5: Smoothness: 1% and 0.1% lows
 
-- **Goal:** report what players feel, not only averages: the slowest frames.
-- **Step:** the analysis (S-1) adds the 95th, 99th and 99.9th percentile frame time per object-count
-  bin, and the count of frames over 50 / 100 / 200 ms per hour, for both phases of an A/B; the charts
-  get a percentile view. Needs per-frame times: X3Perf.log has per-second averages, so a frame-time
-  histogram per second (a few buckets) is added to the log in the next measurement build.
-- **Done when:** the next overnight is reported with percentiles beside the averages.
+- **Goal:** report what players feel, not only averages: the slowest frames, as 1% low and 0.1% low
+  fps (the average frame rate of the slowest 1% and 0.1% of frames), beside the 95th, 99th and
+  99.9th percentile frame times and the count of frames over 50 / 100 / 200 ms per hour.
+- **Step 1, done (2026-12-24):** a rough look from the existing logs, using the slowest frame of
+  each second (PERFORMANCE.md, "Smoothness"). Result: calm, X3Perf does not make the dips worse;
+  in battles (1.19.23 settings) the slowest frame per second is 25-27% slower on the laptop and
+  37-43% slower on the desktop than with the game's own code, although the average is better. The
+  cause is uneven frames: cache rebuild frames cost more than the game's own walk (R-6). The walk
+  fallback (1.19.24) makes those dips 5-6% smaller. This makes R-6's patched cache a smoothness
+  fix as well as a speed-up.
+- **Step 2:** a measurement build adds a frame-time histogram per second (a few buckets) to
+  X3Perf.log, so that the analysis (S-1) can give true 1% and 0.1% lows per object-count bin and
+  per A/B phase; the charts get a lows view. After 1.19.31's overnight run, alongside S-10.
+- **Done when:** the next overnight is reported with 1% and 0.1% lows beside the averages, and the
+  patched cache (R-6) is judged on its lows as well as its averages.
 
 ### S-6: Laptop clock speed and throttling
 
@@ -585,6 +596,29 @@ or S-3.
 - **Result wanted:** a compatibility table in COMPATIBILITY.md. X3Perf's byte checks already keep a
   changed executable safe; mods mostly change scripts and data, so the question is the gain, not
   safety.
+
+### S-10: Graphics card busy time beside the frame timing
+
+- **Goal:** show where X3Perf helps on each computer by splitting frame time into CPU time and
+  graphics card time, so that a smaller gain on fast hardware can be explained (the desktop gains
+  +37% fps calm but +12 to +13% in battles) instead of guessed from the time spent in Present.
+- **Hypothesis:** the desktop (RTX 3090 Ti) is CPU-bound calm and in battles, so its smaller battle
+  gain comes from the CPU work X3Perf does not touch yet, not from the graphics card; the laptop
+  (Iris Xe) is closer to graphics-bound when calm.
+- **Test 1 (no code change):** on the desktop, X01 and the 3-minute battle script once with X3Perf
+  and once without, recorded with Intel PresentMon 2 (graphics card busy and CPU busy per frame).
+  Written before: if graphics card busy is under 80% of frame time in battles in both runs, the
+  desktop is CPU-bound there and Test 2 is optional; if it is 80% or more, Test 2 is worth building
+  so that testers' logs carry it.
+- **Test 2 (measurement build, one change):** Direct3D 9 timestamp queries (D3DQUERYTYPE_TIMESTAMP,
+  TIMESTAMPDISJOINT, TIMESTAMPFREQ) at the start and end of each frame's drawing, read a few frames
+  later and never waited on; frames with a clock change are dropped; "unsupported" logged if the
+  driver has no timestamp queries. New columns gpu_ms_avg, gpu_ms_max, gpu_bound_frames. The
+  measured value is start-to-end time, an upper bound on busy time. Its own cost is measured like any
+  other feature (on and off by A/B).
+- **Result:** (after the tests) a section per computer in PERFORMANCE.md: CPU and graphics card
+  time per frame, calm and in battle, with and without X3Perf.
+- **Status:** idea (2026-12-24); after 1.19.31's overnight run, not before (R-6 first).
 
 ## Other work (not performance)
 
