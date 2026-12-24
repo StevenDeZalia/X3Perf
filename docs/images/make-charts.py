@@ -1,6 +1,6 @@
 # Makes the performance charts in docs/images (run: python make-charts.py; needs matplotlib).
 # Numbers come from docs/PERFORMANCE.md and the overnight-1.19.23 / overnight-1.19.24 /
-# desktop-overnight-1.19.23 READMEs.
+# desktop-overnight-1.19.23 / overnight-1.19.24-desktop READMEs.
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
@@ -14,19 +14,22 @@ themes={
 }
 # A: frame rate, game's own code vs X3Perf on two computers, each from the same matched A/B run
 # with 1.19.23 (all features switched on and off every 210 s, matched by object count): laptop
-# overnight-1.19.23, desktop desktop-overnight-1.19.23. Laptop only: the walk fallback (1.19.24)
-# applied as its measured % change in overnight-1.19.24 (not yet measured on the desktop).
+# overnight-1.19.23, desktop desktop-overnight-1.19.23. The walk fallback (1.19.24) applied to each
+# computer's X3Perf bars as the % change measured in its own fallback A/B (laptop overnight-1.19.24,
+# desktop overnight-1.19.24-desktop; frame-weighted, calm bins and the 1,000s / 1,200s bins).
 sit=['Calm flight\n(under 500 objects)','Big battle\n(1,000+ objects)','Very big battle\n(1,200+ objects)']
 fps=lambda l:[1000/m for m in l]
 lap_stock=[12.65,21.58,23.01]; lap_x3=[10.02,20.49,21.86]
 fb=[+0.002,-0.066,-0.087]
 lap_fb=[m*(1+d) for m,d in zip(lap_x3,fb)]
 desk_stock=[6.95,13.24,14.93]; desk_x3=[5.07,11.71,13.39]
+desk_fbd=[+0.002,-0.042,-0.041]
+desk_fb=[m*(1+d) for m,d in zip(desk_x3,desk_fbd)]
 machines=[
  dict(name='Laptop',spec='Dell Latitude 7430: Core i7-1265U, 32 GB DDR4-3200,\nIntel Iris Xe graphics; game at 1600x900',
       bars=[fps(lap_stock),fps(lap_x3),fps(lap_fb)]),
  dict(name='Desktop',spec='Core i9-13900KS, 64 GB DDR5-6400,\nNVIDIA RTX 3090 Ti; game at 2560x1440',
-      bars=[fps(desk_stock),fps(desk_x3)]),
+      bars=[fps(desk_stock),fps(desk_x3),fps(desk_fb)]),
 ]
 A=machines
 # B: ms saved per frame by milestone, each from its own matched test
@@ -39,7 +42,7 @@ def chartA(th,fn):
     import numpy as np
     fig,axes=plt.subplots(1,2,figsize=(12,5.6),dpi=100,sharey=True)
     fig.patch.set_facecolor(t['bg'])
-    labs=["Game's own code","X3Perf (1.19.23, measured)","X3Perf + walk fallback (1.19.24; laptop only, from its own A/B)"]
+    labs=["Game's own code","X3Perf (1.19.23, measured)","X3Perf + walk fallback (1.19.24; from each computer's own A/B)"]
     x=np.arange(3); w=0.26
     for ax,m in zip(axes,machines):
         ax.set_facecolor(t['bg'])
@@ -66,8 +69,8 @@ def chartA(th,fn):
                loc='upper left',bbox_to_anchor=(0.01,0.95),ncol=3,frameon=False,fontsize=9,labelcolor=t['text'])
     fig.suptitle('X3Perf frame rate vs the game\'s own code, on two computers',x=0.01,ha='left',y=0.985,color=t['text'],fontsize=13,fontweight='bold')
     fig.text(0.01,0.012,'X3TC 3.4 Steam, test save X01, Windows 11, the game\'s Automatic Quality Control off. Each computer: one matched A/B run with 1.19.23, all features switched\n'
-             'on and off every 210 s, matched by object count (laptop overnight-1.19.23: 18 h, 112 battles; desktop: 13.8 h, 83 battles). Walk fallback: its measured change in\n'
-             'overnight-1.19.24 (67 h, 403 battles), applied to the laptop\'s X3Perf bars; not yet measured on the desktop. Percentages: the last bar of each group vs the game.',
+             'on and off every 210 s, matched by object count (laptop overnight-1.19.23: 18 h, 112 battles; desktop: 13.8 h, 83 battles). Walk fallback: its measured change in each\n'
+             'computer\'s own fallback A/B (laptop overnight-1.19.24: 67 h; desktop overnight-1.19.24-desktop: 16.3 h), applied to its X3Perf bars. Percentages: the last bar of each group vs the game.',
              color=t['text2'],fontsize=7.5,va='bottom')
     fig.tight_layout(rect=(0,0.085,1,0.93)); fig.savefig(fn,facecolor=t['bg'],dpi=200); plt.close(fig)
 

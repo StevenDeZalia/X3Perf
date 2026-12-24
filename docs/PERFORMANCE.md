@@ -1,7 +1,8 @@
 # Performance
 
 All results: Dell Latitude 7430, X3TC 3.4 Steam, save X01 home sector, standing still, unless noted.
-Updated 2026-12-23: the same whole-mod A/B on the owner's desktop (desktop-overnight-1.19.23, below;
+Updated 2026-12-24: walk fallback A/B on the desktop (overnight-1.19.24-desktop, below; in the chart);
+slowest frames (Smoothness, below). 2026-12-23: the same whole-mod A/B on the owner's desktop (desktop-overnight-1.19.23, below;
 in the chart). 2026-12-21: walk fallback (overnight-1.19.24, below). 2026-12-18: whole-mod gain measured
 in one matched run (overnight-1.19.23); D3DX results 1.19.9-1.19.18; battle cache rebuilds.
 
@@ -80,6 +81,33 @@ was measured without it; the fallback adds its gain on top of that table's battl
 Per-bin table: overnight-1.19.24/README.md. Frame times here are lower than overnight-1.19.23's at
 the same object counts; the two runs used different scripts and lengths, so compare within a run.
 
+### The same test on the desktop (overnight-1.19.24-desktop, 16.3 h)
+
+1.19.24 with `WalkFallbackAB=210`, 2026-12-23 21:21 to 2026-12-24 13:36, 278 switches, battles up
+to 1,512 objects, no gaps. Frame-weighted, matched by 100-object bin, first 5 s after each switch
+left out; last column: seconds off / on.
+
+| Objects | Frame, fallback off | Frame, on | Change | Walk off | Walk on | Seconds |
+|---|---|---|---|---|---|---|
+| Calm (under 500) | 4.88 ms | 4.89 ms | +0.2% | 1.19 ms | 1.19 ms | 20,335 / 20,612 |
+| 700s | 7.90 ms | 7.77 ms | -1.6% | 1.94 ms | 1.87 ms | 1,446 / 1,406 |
+| 900s | 9.73 ms | 9.39 ms | -3.5% | 2.49 ms | 2.29 ms | 574 / 820 |
+| 1,000s | 10.66 ms | 10.22 ms | -4.2% | 2.77 ms | 2.44 ms | 281 / 719 |
+| 1,100s | 11.53 ms | 10.91 ms | -5.4% | 2.95 ms | 2.47 ms | 239 / 353 |
+| 1,200s | 12.38 ms | 11.87 ms | -4.1% | 3.11 ms | 2.55 ms | 75 / 137 |
+| 1,300s | 13.30 ms | 12.48 ms | -6.2% | 3.17 ms | 2.54 ms | 41 / 40 |
+
+- Same pattern as the laptop, smaller: -4 to -6% battle frame time from 1,000 objects up (laptop
+  -6.6 to -10%), calm unchanged. The desktop's walk is less than half the laptop's (2.8 ms at
+  1,000 objects against 6.7 ms), so there is less to save.
+- Slowest frame per second: 5% better at 800+ objects, 11% better at 1,000+ (Smoothness, below).
+- Safety over the run: 89,278 safety checks, 0 failures; snap / model / pending unsafe, stack,
+  parent and key-search mismatches, uncovered frames all 0; D3DX cache 0 mismatches in 79.7 million
+  checks; preshader skip 0 differences in 13.4 million checks; no crash.
+- In the chart: the 1,000s and 1,200s bins (-4.2%, -4.1%) applied to the desktop's 1.19.23 X3Perf
+  bars, as for the laptop: 85 to 89 fps at 1,000+ (+18% against the game), 75 to 78 fps at 1,200+
+  (+16%). The 1,200s bin is thin (75 / 137 seconds).
+
 ## Smoothness: the slowest frames (rough, from existing logs; 2026-12-24)
 
 Average frame rate is not what players feel most; the dips are. True 1% and 0.1% lows need every
@@ -98,6 +126,8 @@ roughly the slowest 1-2% of frames, close to a 1% low. Same runs as the tables a
 | Desktop, all features, 1,000+ | 13.3 / 11.9 ms | 17.4 / 25.0 ms | **43% worse** | 54.0 / 52.5 |
 | Laptop, walk fallback off / on (overnight-1.19.24), 800+ | 17.2 / 16.2 ms | 27.4 / 25.9 ms | 5% better | 5.0 / 3.2 |
 | Laptop, walk fallback off / on, 1,000+ | 18.3 / 17.0 ms | 29.7 / 28.1 ms | 6% better | 7.5 / 4.9 |
+| Desktop, walk fallback off / on (overnight-1.19.24-desktop), 800+ | 9.9 / 9.8 ms | 20.6 / 19.5 ms | 5% better | 21.9 / 14.9 |
+| Desktop, walk fallback off / on, 1,000+ | 11.6 / 10.8 ms | 24.1 / 21.6 ms | 11% better | 26.8 / 20.0 |
 
 What it shows:
 - Calm: X3Perf raises the average and does not make the slowest frames worse.
@@ -107,7 +137,7 @@ What it shows:
   (about 7-8 ms of walk, against about 5.3 ms for the game's own walk). This is the cost that
   ROADMAP.md R-6 is removing.
 - The walk fallback (1.19.24, on in the player build) already makes the battle dips 5-6% smaller
-  than without it, but it is not enough to close the gap: compared within each run, the
+  on the laptop and 5-11% smaller on the desktop than without it, but it is not enough to close the gap: compared within each run, the
   slowest battle frames are still expected to be slower than the game's own.
 - Long stalls (seconds containing a frame over 100 ms) are not made worse; on the laptop they are
   fewer in battle. The desktop shows about 30-60 such seconds per hour in both phases, calm

@@ -624,7 +624,7 @@ or S-3.
 
 | Item | State |
 |---|---|
-| Desktop confirmation (i9-13900KS) | Done 2026-12-23: desktop-overnight-1.19.23 (13.8 h whole-mod A/B: +37% fps calm, +13% at 1,000+ objects, safety 0) and 1.19.27 short checks. Walk fallback A/B on the desktop (1.19.24, WalkFallbackAB=210) running from 2026-12-23 21:21 for the chart |
+| Desktop confirmation (i9-13900KS) | Done 2026-12-23: desktop-overnight-1.19.23 (13.8 h whole-mod A/B: +37% fps calm, +13% at 1,000+ objects, safety 0) and 1.19.27 short checks. Walk fallback A/B on the desktop done 2026-12-24 (overnight-1.19.24-desktop, 16.3 h: -4 to -6% battle frame time from 1,000 objects, calm unchanged, safety 0; in the chart) |
 | Share package (zip + quickstart) for other testers (requested 2026-12-11) | Done 2026-12-22: 1.19.27 on GitHub Releases (X3Perf-1.19.27.zip with QUICKSTART.txt) plus X3Perf-test-environment.zip (the benchmark saves and test scripts) |
 | Outside testers: 2-5 people chosen for different hardware (AMD CPU, desktop graphics card), one stable build, the standard test | Proposed 2026-12-17; their data is reference only (not controlled), mainly for compatibility, safety counters and whether gains hold on other hardware |
 | System summary in the logs (1.19.20, fixes 1.19.21 and 1.19.22) | Done: 1.19.22 passed (all values confirmed against Windows; display line states facts only). 1.19.20 and 1.19.21 sealed with their faults recorded |
