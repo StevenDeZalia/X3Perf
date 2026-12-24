@@ -1,4 +1,4 @@
-# Related work (read 2026-12-09; X3 Engine Reconstruction and X3 Engine Rewrite added 2026-12-23, corrected 2026-12-24)
+# Related work (read 2026-12-09; X3 Engine Reconstruction and X3 Engine Rewrite added 2026-12-23, corrected 2026-12-24; GOG executables 2026-12-24)
 
 Projects by others that touch the same engine. Read for ideas and for documented failures;
 no code copied (x3-mod states no licence; x3kc is MIT).
@@ -165,6 +165,30 @@ executables are not installed here, so nothing below is checked in their code ye
   runs, the first step is a measurement build that searches the running AP for X3Perf's signatures
   and logs where it finds them (changing nothing). FL needs each function found again, with new
   signatures: in effect a separate port.
+- **GOG executables (checked 2026-12-24; the owner's GOG X3: Terran War Pack, files in
+  D:\X3Logs\GOG X3).** All three are DRM-free, link the same libraries as the Steam ones minus
+  steam_api.dll, and carry the same build dates (TC and AP 2017-11-28, FL 2021-11-04):
+  - **TC** (SHA-256 681cd6bd...c29558af, 2,440,192 bytes): the same 3.4 code without the Steam
+    parts. Of X3Perf's 15 patch-site signatures, none matches at the Steam address; those without
+    absolute addresses inside are found again about 0x1750-0x1A30 bytes earlier. Of the 45 code
+    addresses in GAME_FUNCTIONS.md, 42 are found exactly once by their first 40-64 bytes with call
+    targets and absolute addresses masked (scene code -0x1A30, collision -0x19D0, key search -0x1750,
+    slerp -0x1570); not found: GameModeLoop, SaveGame (Steam calls nearby) and the XInput import
+    thunk. Global data moved about 0x3200 earlier (SceneManager 0x60464C -> 0x601448, GameState
+    0x603064 -> 0x5FFE64, by the instructions that read them). A GOG port is an address table plus
+    signatures with the new data addresses, then its own tests.
+  - **AP** (SHA-256 fdbf3418...dd34f8ab, 2,153,984 bytes):
+    plain code (.text entropy 6.6, no `.bind`), so readable from the file. Its hash matches the
+    non-Steam X3AP.exe that x3-modern targets (fdbf3418...f8ab, above): x3-mod's AP addresses are
+    addresses in this very file. 39 of the 45 TC code
+    addresses are found in it with the same masked bytes, at the shifts x3-mod gives for AP (walk
+    driver, visit and pose -0x8A0; key search -0x660; collision -0xA40). This confirms x3-mod's AP
+    addresses for X3Perf's hot path from the code itself, and makes the GOG AP the place to start
+    S-4 (no need to read the Steam AP while it runs).
+  - **FL** (SHA-256 e7f3aad8...401dfbb8, 2,804,736 bytes):
+    the Steam FL build without Steam: of 400 FL addresses from the reconstruction, 362 are found
+    once, 328 of them at the same address. Still no TC code matches (another compiler), as for the
+    Steam FL.
 
 ## X3 Engine Rewrite / x3rw (DIMOSUS; TC, AP and FL) and x3-ai-modkit (github.com/DIMOSUS/x3-ai-modkit, MIT)
 
