@@ -1,4 +1,4 @@
-X3Perf 1.19.30 - KEYBOARD SHORTCUTS
+X3Perf 1.19.31 - KEYBOARD SHORTCUTS
 ==================================
 All shortcuts are Ctrl + Shift + a key (a function key, or Insert), pressed while the game is in front.
 Each press is announced by voice and written to X3Perf.log ("# <time> s: ...").
@@ -35,10 +35,10 @@ Ctrl+Shift+F8      Math compare (check mode)       Off         Off <-> On       
 Automatic switching (no key): ColABSeconds in X3Perf.ini (0 here = off). When set, Collision
 switches On <-> Off by itself every that many seconds (used for unattended A/B runs).
 
-1.19.30 = 1.19.24 (the base: walk fallback on by default) with the patch shadow (steps 2a and 2b,
-first half) and the measurements before using the patched cache (PatchShadow in X3Perf.ini; no
-shortcut; measurement only): same shortcuts as 1.18.3 and the 1.19 builds. It announces itself as
-"1 point 19 point 30". This folder's X3Perf.ini turns the walk fallback off
+1.19.31 = 1.19.24 (the base: walk fallback on by default) with the patch shadow (steps 2a and 2b,
+first half), the measurements before using the patched cache and the patched-cache builder in
+shadow (PatchShadow in X3Perf.ini; no shortcut; measurement only): same shortcuts as 1.18.3 and the
+1.19 builds. It announces itself as "1 point 19 point 31". This folder's X3Perf.ini turns the walk fallback off
 (WalkFallback=0) so the shadow sees every battle frame. With the fallback on, the walk briefly
 runs as ORIGINAL by itself during a fallback; the F9 setting is unchanged.
 The D3DX profile, cache, preshader shadow and preshader skip have no shortcut (set them in

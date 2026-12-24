@@ -165,7 +165,8 @@ static void FlushWindow(ULONGLONG now) {
       "%d,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%.1f,%.0f,%.3f,%.3f,"
       "%lu,%lu,%lu,%.0f,%.3f,%.2f,"
       "%lu,%lu,%lu,%lu,%lu,%.0f,%.0f,%.3f,"  // v1.19.29
-      "%lu,%.3f,%.3f,%.3f\n",  // v1.19.30
+      "%lu,%.3f,%.3f,%.3f,"  // v1.19.30
+      "%lu,%.3f,%.3f,%lu,%lu,%lu,%lu,%lu\n",  // v1.19.31
       secs, kModeNames[g_frame_mode], g_frames, g_ms_sum / g_frames, g_ms_max,
       static_cast<double>(g_visits_sum) / g_frames,
       static_cast<double>(g_active_sum) / g_frames, g_cmp_frames,
@@ -255,7 +256,13 @@ static void FlushWindow(ULONGLONG now) {
                 g_ps_armed_win
           : 0.0,  // v1.19.29
       g_pw_frames_win, PwMs(g_pw_ticks_touched_win),
-      PwMs(g_pw_ticks_cached_win), PwMs(g_pw_ticks_other_win));  // v1.19.30
+      PwMs(g_pw_ticks_cached_win), PwMs(g_pw_ticks_other_win),  // v1.19.30
+      g_pc_frames_win,
+      (g_pc_frames_win && g_tsc_per_ms > 0)
+          ? static_cast<double>(g_pc_ticks_win) / g_tsc_per_ms / g_pc_frames_win
+          : 0.0,
+      PwMs(g_pw_ticks_watch_win), g_pc_cover_bad_win, g_pc_keep_bad_win,
+      g_pc_rel_bad_win, g_pc_miss_new_win, g_pc_miss_watch_win);  // v1.19.31
   g_wfb_frames_win = g_wfb_entries_win = 0;
   g_ps_rebuild_win = g_ps_cmp_win = g_ps_exact_win = g_ps_unloc_win =
       g_ps_force_win = g_ps_walkchg_win = g_ps_other_win = g_ps_bad_keep_win =
@@ -269,6 +276,9 @@ static void FlushWindow(ULONGLONG now) {
   g_ps3_ticks_win = g_ps3_sorted_win = g_ps3_unknown_win = 0;
   g_pw_frames_win = 0;  // v1.19.30
   g_pw_ticks_touched_win = g_pw_ticks_cached_win = g_pw_ticks_other_win = 0;
+  g_pw_ticks_watch_win = g_pc_ticks_win = 0;  // v1.19.31
+  g_pc_frames_win = g_pc_cover_bad_win = g_pc_keep_bad_win = g_pc_rel_bad_win =
+      g_pc_miss_new_win = g_pc_miss_watch_win = 0;
   g_ps_walk_ms_win = 0.0;
   g_sk_trust_win = g_sk_fallback_win = g_sk_fall_prev_win = g_sk_fall_tail_win =
       g_sk_hash_win = 0;

@@ -43,6 +43,19 @@
 // with the root's recent cache history and the recorded changes inside it), and
 // (2) the full walk's time split by kind of root (PsTimeRoot: touched, cached
 // and untouched, other), from which a patched frame's cost is estimated.
+// v1.19.31 (builder shadow, before going live): on each compared rebuild frame
+// the cache a live patched frame would leave behind is assembled (PcBuild):
+// roots in the walk's own order; touched roots and watched roots (roots seen
+// doing work while neither touched nor cached) take the nodes this walk
+// recorded, as a live walk of them would; other cached roots keep their cached
+// nodes (replayed); every other root is skipped. Its relevant set (each cached
+// node, and its parent chain as ancestors) is built as a live frame would build
+// it, and both are timed. Then, not timed: would the patched cache miss work
+// (a root not walked and not cached that did work; a replayed root whose cached
+// nodes no longer cover its work), and does its relevant set hold every entry,
+// with at least the same flags, of the set the full walk built (an entry missing
+// there could let a change hook wrongly say "not dirty"). Nothing here changes
+// what the game runs; the real cache is still rebuilt from the full walk.
 // Counters per log window (X3Perf.log columns) and totals every 60 s; the
 // first mismatches are described in X3Perf-cache.log.
 
@@ -552,6 +565,14 @@ static ULONGLONG g_pw_ticks_touched_win, g_pw_ticks_cached_win,
     g_pw_ticks_other_win;
 static DWORD g_pw_frames_win;
 static ULONGLONG g_ps_tot_missing_roots;
+// v1.19.31: roots seen doing work while neither touched nor cached (sorted). A
+// live patched frame always walks them.
+constexpr size_t kPcWatchMax = 256;
+static std::vector<DWORD> g_pc_watch;
+static ULONGLONG g_pw_ticks_watch_win;  // full-walk time of watched roots
+static bool PcWatched(DWORD r) {
+  return std::binary_search(g_pc_watch.begin(), g_pc_watch.end(), r);
+}
 
 static void PsLastPut(DWORD k, DWORD v) {
   DWORD h = (k * 2654435761u) >> (32 - kPsLastBits);
@@ -618,6 +639,8 @@ static void PsMissingDetail(const RootRec& L) {
 static void PsTimeRoot(DWORD node, unsigned __int64 ticks) {
   if (PsFindSeg(node))
     g_pw_ticks_touched_win += ticks;
+  else if (PcWatched(node))  // v1.19.31: walked by a live patched frame
+    g_pw_ticks_watch_win += ticks;
   else if (PsHashGet(node) >= 0)
     g_pw_ticks_cached_win += ticks;
   else
@@ -812,6 +835,180 @@ static bool PsCovers(DWORD b, DWORD e, const DWORD* p, DWORD pb, DWORD pe) {
   return true;
 }
 
+// --- v1.19.31: patched-cache builder (shadow) ---
+static RelTable g_pc_rel;               // relevant set of the patched cache
+static std::vector<RootRec> g_pc_roots;  // patched cache: roots ...
+static std::vector<DWORD> g_pc_cache;    // ... and nodes
+static ULONGLONG g_pc_ticks_win;
+static DWORD g_pc_frames_win, g_pc_cover_bad_win, g_pc_keep_bad_win,
+    g_pc_rel_bad_win, g_pc_miss_new_win, g_pc_miss_watch_win;
+static ULONGLONG g_pc_tot_frames, g_pc_tot_skip, g_pc_tot_cover_bad,
+    g_pc_tot_keep_bad, g_pc_tot_miss_new, g_pc_tot_miss_watch,
+    g_pc_tot_rel_bad, g_pc_tot_rel_keys, g_pc_tot_rel_extra, g_pc_tot_rel_skip;
+static int g_pc_details;
+
+static BYTE PcRelGet(DWORD k) {
+  const RelTable* t = &g_pc_rel;
+  DWORD h = RelHash(k);
+  for (;;) {
+    if (t->gen[h] != t->cur_gen) return 0;
+    if (t->key[h] == k) return t->flag[h];
+    h = (h + 1) & (kRelSize - 1);
+  }
+}
+// Cached node n (flag 1) and its parent chain (+0x18, flag 2) up to the root,
+// stopping at the first ancestor already present, as RelAddActive does with
+// the walker's stack (StackCheck: the two agree).
+static void PcRelAdd(DWORD n) {
+  RelTable* t = &g_pc_rel;
+  if (!t->valid) return;
+  RelInsert(t, n, 1);
+  DWORD x = n;
+  for (int d = 0; d < kMaxDepth; d++) {
+    DWORD p = GameDword(x + 0x18);
+    if (!p || !RelInsert(t, p, 2)) break;
+    x = p;
+  }
+  if (t->count > kRelSize / 2) t->valid = false;
+}
+// The patched cache's relevant set (own function: SEH needs a frame without
+// C++ objects to unwind). Unreadable memory: the set is marked invalid.
+static void PcRelBuild(void) {
+  const DWORD* c = g_pc_cache.empty() ? 0 : &g_pc_cache[0];
+  DWORD n = static_cast<DWORD>(g_pc_cache.size());
+  __try {
+    for (DWORD i = 0; i < n; i++) PcRelAdd(c[i]);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    g_pc_rel.valid = false;
+  }
+}
+static const char* PcKind(DWORD r) {
+  return PsFindSeg(r) ? "touched"
+         : PcWatched(r) ? "watched"
+         : PsHashGet(r) >= 0 ? "cached"
+                             : "other";
+}
+// After the full walk of a compared rebuild frame, before RebuildCache: the
+// cache a live patched frame would have left (see the file header), its
+// relevant set, and the checks.
+static void PcBuild(void) {
+  if (!g_ps_hash_fresh) {  // cached-root table not built this frame
+    g_pc_tot_skip++;
+    return;
+  }
+  unsigned __int64 t0 = __rdtsc();
+  g_pc_roots.clear();
+  g_pc_cache.clear();
+  static std::vector<DWORD> newmiss;
+  newmiss.clear();
+  bool keep_bad = false;
+  DWORD miss_new = 0, miss_watch = 0, keep_root = 0;
+  for (size_t q = 0; q < g_frame_roots.size(); q++) {
+    const RootRec& L = g_frame_roots[q];
+    RootRec r = L;
+    r.rel = true;
+    bool touched = PsFindSeg(L.root) != 0;
+    long ci = PsHashGet(L.root);
+    if (touched || PcWatched(L.root)) {  // walked: the nodes this walk recorded
+      if (L.e <= L.b) continue;
+      if (!touched && ci < 0) miss_watch++;  // missed without the watch list
+      r.b = static_cast<DWORD>(g_pc_cache.size());
+      g_pc_cache.insert(g_pc_cache.end(), g_actual.begin() + L.b,
+                        g_actual.begin() + L.e);
+      r.e = static_cast<DWORD>(g_pc_cache.size());
+    } else if (ci >= 0) {  // replayed: its cached nodes
+      const RootRec& C = g_croots[ci];
+      r.b = static_cast<DWORD>(g_pc_cache.size());
+      g_pc_cache.insert(g_pc_cache.end(), g_cache.begin() + C.b,
+                        g_cache.begin() + C.e);
+      r.e = static_cast<DWORD>(g_pc_cache.size());
+      if (L.e > L.b && !PsCovers(L.b, L.e, &g_cache[0], C.b, C.e)) {
+        keep_bad = true;
+        if (!keep_root) keep_root = L.root;
+      }
+    } else {  // skipped
+      if (L.e > L.b) {
+        miss_new++;
+        newmiss.push_back(L.root);
+      }
+      continue;
+    }
+    g_pc_roots.push_back(r);
+  }
+  if (++g_pc_rel.cur_gen == 0) {
+    memset(g_pc_rel.gen, 0, sizeof(g_pc_rel.gen));
+    g_pc_rel.cur_gen = 1;
+  }
+  g_pc_rel.count = 0;
+  g_pc_rel.valid = true;
+  PcRelBuild();
+  g_pc_ticks_win += __rdtsc() - t0;
+  g_pc_frames_win++;
+  g_pc_tot_frames++;
+  // Checks (not timed).
+  bool cover_bad = keep_bad || miss_new;
+  if (keep_bad) {
+    g_pc_keep_bad_win++;
+    g_pc_tot_keep_bad++;
+    if (g_pc_details < 40) {
+      g_pc_details++;
+      Log(g_cache_log,
+          "PATCH-KEEP frame %lu: replayed root %08lX: its cached nodes do not "
+          "cover its work this frame\n",
+          g_frame_no, keep_root);
+    }
+  }
+  if (miss_new) {
+    g_pc_miss_new_win += miss_new;
+    g_pc_tot_miss_new += miss_new;
+  }
+  if (miss_watch) {
+    g_pc_miss_watch_win += miss_watch;
+    g_pc_tot_miss_watch += miss_watch;
+  }
+  if (cover_bad) {
+    g_pc_cover_bad_win++;
+    g_pc_tot_cover_bad++;
+  } else if (g_rel_build->valid && g_pc_rel.valid) {
+    const RelTable* t = g_rel_build;
+    DWORD missing = 0, matched = 0;
+    for (DWORD h = 0; h < kRelSize; h++) {
+      if (t->gen[h] != t->cur_gen) continue;
+      DWORD k = t->key[h];
+      BYTE pf = PcRelGet(k);
+      if (pf) matched++;
+      if (t->flag[h] & ~pf) {
+        if (!missing && g_pc_details < 40) {
+          g_pc_details++;
+          Log(g_cache_log,
+              "PATCH-REL frame %lu: relevant entry %08lX flags %u in the full "
+              "walk's set, %u in the patched set; its root %08lX (%s)\n",
+              g_frame_no, k, static_cast<unsigned>(t->flag[h]),
+              static_cast<unsigned>(pf), PsRootOf(k), PcKind(PsRootOf(k)));
+        }
+        missing++;
+      }
+    }
+    if (missing) {
+      g_pc_rel_bad_win++;
+      g_pc_tot_rel_bad++;
+      g_pc_tot_rel_keys += missing;
+    }
+    g_pc_tot_rel_extra += g_pc_rel.count - matched;
+  } else {
+    g_pc_tot_rel_skip++;
+  }
+  for (size_t i = 0; i < newmiss.size(); i++) {  // watch from now on
+    if (g_pc_watch.size() >= kPcWatchMax) break;
+    std::vector<DWORD>::iterator it =
+        std::lower_bound(g_pc_watch.begin(), g_pc_watch.end(), newmiss[i]);
+    if (it != g_pc_watch.end() && *it == newmiss[i]) continue;
+    g_pc_watch.insert(it, newmiss[i]);
+    Log(g_cache_log, "PATCH-WATCH frame %lu: root %08lX now watched (%lu)\n",
+        g_frame_no, newmiss[i], static_cast<unsigned long>(g_pc_watch.size()));
+  }
+}
+
 // After the full walk of a rebuild frame, before RebuildCache: the prediction
 // against what actually did work (g_frame_roots / g_actual), with the old cache
 // (g_croots / g_cache) for the roots no change touched.
@@ -826,6 +1023,7 @@ static void PsCompare(void) {
   g_ps_compared = true;
   g_ps_cmp_win++;
   g_ps_tot_cmp++;
+  PcBuild();  // v1.19.31
   static std::vector<std::pair<DWORD, DWORD> > old, work;  // (root, index)
   old.clear();
   work.clear();
@@ -1012,7 +1210,11 @@ static void PsTotals(double secs) {
       "lists %I64u, list membership different from the lists %I64u, sorted "
       "lists read %I64u, frames with a touched root in an unknown list "
       "%I64u. Roots that did work but were neither touched nor cached "
-      "(v1.19.30): %I64u\n",
+      "(v1.19.30): %I64u. Patched-cache builder (v1.19.31): frames %I64u, "
+      "not built %I64u; would miss work %I64u (roots not walked or cached "
+      "%I64u, replayed root not covering its work %I64u); missed only without "
+      "the watch list %I64u (roots watched %lu); relevant set incomplete "
+      "%I64u (entries %I64u), not compared %I64u; extra entries %I64u\n",
       secs, g_ps_tot_rebuild, g_ps_tot_cmp, g_ps_tot_exact, g_ps_tot_unloc,
       g_ps_tot_force, g_ps_tot_walkchg, g_ps_tot_over, g_ps_tot_fault,
       g_ps_tot_bad_keep, g_ps_tot_bad_rewalk, g_ps_tot_missing, g_ps_tot_extra,
@@ -1020,5 +1222,9 @@ static void PsTotals(double secs) {
       g_ps2_tot_exact, g_ps2_tot_order, g_ps2_tot_list0, g_ps2_tot_unlisted,
       g_ps3_tot_exact, g_ps3_tot_order, g_ps3_tot_agree, g_ps3_tot_fallback,
       g_ps3_tot_member_bad, g_ps3_tot_sorted, g_ps3_tot_unknown,
-      g_ps_tot_missing_roots);
+      g_ps_tot_missing_roots, g_pc_tot_frames, g_pc_tot_skip,
+      g_pc_tot_cover_bad, g_pc_tot_miss_new, g_pc_tot_keep_bad,
+      g_pc_tot_miss_watch, static_cast<unsigned long>(g_pc_watch.size()),
+      g_pc_tot_rel_bad, g_pc_tot_rel_keys, g_pc_tot_rel_skip,
+      g_pc_tot_rel_extra);
 }
