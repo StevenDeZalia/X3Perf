@@ -27,7 +27,8 @@ the code, not yet tested. LOW = a first reading; treat as a guess.
 **Sources:** *Hook* = X3Perf patches or wraps it, with its bytes checked at start-up (the signature
 tables in `source/src`); *Shadow* = X3Perf's checks compared it with its own code over millions of
 calls; *Decompile* = read from the Ghidra decompile (2026-12-08); *Map* = the frame map of
-2026-12-22 (ARCHITECTURE.md, "The game's frame loop").
+2026-12-22 (ARCHITECTURE.md, "The game's frame loop"); *Ext* = an outside project's notes (see
+"External references" below): a hint until confirmed, never a source on its own.
 
 **Calling conventions:** `stdcall` (arguments on the stack, callee removes them), `cdecl` (caller
 removes them), `thiscall` (object in ECX); "node in ESI" means a register argument, as the game's
@@ -39,7 +40,7 @@ compiler often passes values in registers.
 |---|---|---|---|---|---|---|
 | 0x4D3C90 | WinMain | Windows entry from the C runtime | Program entry; calls AppRun | MEDIUM | Decompile (call graph) | |
 | 0x4035F0 | AppRun | one argument | Calls GameMain, then shuts down | MEDIUM | Decompile | |
-| 0x403690 | GameMain | thiscall | Start-up (memory, settings, command-line switches such as `-noabout`, `-story`, `-tutorial`, `-galedit`; graphics, sound, script engine), then a loop over game modes, each run by GameModeLoop | HIGH | Decompile | |
+| 0x403690 | GameMain | thiscall | Start-up (memory, settings, command-line switches such as `-noabout`, `-story`, `-tutorial`, `-galedit`; graphics, sound, script engine), then a loop over game modes, each run by GameModeLoop. X3-reconstruction (Ext) names the same address CL_GameMain | HIGH | Decompile | |
 | 0x404800 | GameModeLoop | no arguments | Loads one game mode and runs **the frame loop** until the mode ends. Every per-frame stage below is a direct call from here (call sites in section 1.1) | HIGH | Decompile, Map | Planned: a timer per stage (P-1) |
 | 0x402C60 | FatalExit | one argument (exit code) | Ends the program with an error code; does not return | MEDIUM | Decompile | |
 
@@ -48,7 +49,7 @@ compiler often passes values in registers.
 | Order | Call site | Function | Name | What it does | Confidence |
 |---|---|---|---|---|---|
 | 1 | 0x404A9C | 0x4F4090 | SteamTick | Calls `SteamAPI_RunCallbacks`; achievement / stats state | HIGH |
-| 2 | 0x404AAA | 0x4D1C70 | PauseTiming | Timing while the game is paused (mode flag bit 0 only); reads the performance counter | MEDIUM |
+| 2 | 0x404AAA | 0x4D1C70 | PauseTiming | Timing while the game is paused (mode flag bit 0 only); reads the performance counter. X3-reconstruction (Ext) has this address as the game-clock update (S_UpdateGameClocks), which waits, spinning, until a whole millisecond has passed; to check against the code before the name changes | MEDIUM |
 | 3 | 0x404ACC | 0x4B1370 | TimerUpdate | Reads the performance counter and walks a list; ~0.5 ms per calm frame in the 1.17.2 profile (ROADMAP R-2) | MEDIUM |
 | 4 | 0x404AD1 | 0x4D2D90 | PumpMessages | Windows message loop (`PeekMessage`, `DispatchMessage`); the window procedure runs from here | HIGH |
 | 5 | 0x404AD6 | 0x49A820 | SoundUpdate | Sound: loads and plays .wav samples | MEDIUM |
@@ -193,6 +194,25 @@ confirmed it over billions of visits (ARCHITECTURE.md, "Scene / animation walk")
 | +0x50 | The 32 object lists (each 0xC bytes) of the world object passed to CollisionPass | HIGH |
 | +0x70 | Pointer to the position (+0x30 / +0x34 / +0x38 = x / y / z) | HIGH |
 | +0xA4 | Radius | HIGH |
+
+## External references
+
+Other projects that document the same executable (more in [RELATED.md](RELATED.md)). Their findings are hints for this document:
+an entry changes only when X3Perf confirms it against the game's code or a running check, and the
+row then says which project pointed the way. Nothing is copied from them.
+
+- **X3 Engine Reconstruction** by pakompom and contributors (MIT licence for their own code):
+  https://github.com/pakompom/X3-reconstruction. A reverse-engineered C++20 engine for Terran
+  Conflict, Albion Prelude and Farnham's Legacy. Its "TC" addresses are for this same executable:
+  of five spot-checked addresses, four (0x41F1D0, 0x435B90, 0x43AE50, 0x4E9E80) are function starts
+  in X3TC.exe 3.4 Steam and one (0x4251A0) is the instruction inside a function that its comment
+  describes (2026-12-23). Agreements so far: 0x403690 (GameMain);
+  the settings bits that X3Perf 1.19.28 decodes from the launcher code (VideoD3DFlags bit 0
+  antialiasing and bit 23 Automatic Quality Control; VideoD3DFlags2 bits 7 glow, 8 environment
+  mapping off, 9 anisotropic filtering, 10 low-quality bump maps, 11 ship colour variations off,
+  12 dynamic lights off, 13 vertex size optimisation off, 14 manual codec control off, shown in the
+  launcher as "Use Alternative Video Playback"; VideoFlags bit 27 window). To check: 0x4D1C70 (see
+  its row).
 
 ## Adding to this document
 

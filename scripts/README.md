@@ -12,6 +12,9 @@ address; please keep them in copies and in scripts based on these (added 2026-12
 change nothing the scripts do: decompiled, every script is its earlier version plus those three
 lines). Rebuild a script from its source with x3kc: `x3kc msci new msci_db.json <name>.txt -o <name>.xml --scripts .`
 
+Tool credit: the scripts are compiled with **x3kc** by Dmitry Budik (DIMOSUS), MIT licence,
+https://github.com/DIMOSUS/x3kc (KC decompiler and compiler, MSCI tools). Thank you.
+
 | Script | What it does |
 |---|---|
 | `x3perf.lib.arm` | Library (argument: Ship). Fills every shield bay with the best shield that fits and charges it, then fills every turret / gun slot from a preference list (PPC, Ion Cannon, flak, ...). Returns the number of weapons fitted. |

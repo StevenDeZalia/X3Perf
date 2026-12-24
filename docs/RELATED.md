@@ -1,4 +1,4 @@
-# Related work (read 2026-12-09)
+# Related work (read 2026-12-09; X3 Engine Reconstruction and X3 Engine Rewrite added 2026-12-23, corrected 2026-12-24)
 
 Projects by others that touch the same engine. Read for ideas and for documented failures;
 no code copied (x3-mod states no licence; x3kc is MIT).
@@ -105,6 +105,115 @@ gravidar, ship commands) and `docs/x3-render-pipeline.md` (marks: D decompiled, 
   `0x00472044` -> recursive `0x0047b680` ("linear in scene nodes"). A later candidate for the same treatment
   as the walk (skip unchanged subtrees), after measurement.
 - Position units: 500,000 raw units per km (agrees with x3model's "500 = 1 m").
+
+## X3 Engine Reconstruction (github.com/pakompom/X3-reconstruction, MIT for their own code)
+
+Read 2026-12-23. Copy: the owner's download of `X3-reconstruction-main.zip` (413 files, mostly C++20).
+A reverse-engineered engine that runs TC 3.4, AP 3.3 and FL 1.3 from the player's installation on
+Windows, Linux, macOS and (experimental) Android; TC and AP support is marked experimental. States it
+was developed almost entirely by AI agents under human direction. Its licence file says the MIT grant
+does not cover Egosoft's rights.
+
+- **Same executable as ours for TC.** Comments give Windows TC addresses ("TC 0x..."), about 95 of
+  them. **[confirmed 2026-12-23]** five spot checks against our X3TC.exe 3.4 Steam: 0x41F1D0,
+  0x435B90, 0x43AE50 and 0x4E9E80 are function starts, 0x4251A0 is the instruction their comment
+  describes. So its TC notes can be checked directly against ours.
+- **Agrees with us:** 0x403690 = our GameMain (their CL_GameMain). The settings bits
+  (`src/system/settings_flags.hpp`) match what 1.19.28 decodes from the launcher dialog
+  **[confirmed]** by our launcher tests for AQC, antialiasing, anisotropic filtering, glow, ship
+  colours, dynamic lights and vertex size optimisation; their name for VideoD3DFlags2 bit 14 is
+  "disable manual codec control" (the launcher's "Use Alternative Video Playback"; not yet tested by
+  us).
+- **To check:** 0x4D1C70, our PauseTiming (MEDIUM), is their game-clock update
+  (S_UpdateGameClocks), which spins until a whole millisecond has passed since the last update.
+  That spin only matters above ~1,000 fps; worth a note, not a build.
+- Its frame order (timers and Story, scene jobs, sector update with collisions, input, effects,
+  render) is a cross-check for our frame map (P-1).
+
+## How the three games' code relates (TC, AP, FL)
+
+Read 2026-12-24 from X3 Engine Reconstruction's address notes (90 functions with TC and AP
+addresses, 55 also with FL), cross-checked with x3-mod's AP addresses for our hot path. AP and FL
+executables are not installed here, so nothing below is checked in their code yet (S-4).
+
+| TC 3.4 (ours) | AP 3.3 (shift) | FL 1.3 (shift) | What |
+|---|---|---|---|
+| 0x403690 | 0x402780 (-0xF10) | 0x476C60 (+0x735D0) | GameMain |
+| 0x435B90 | 0x434C30 (-0xF60) | 0x43E490 (+0x8900) | type table load |
+| 0x48B130 | 0x48A890 (-0x8A0) | 0x4A6770 (+0x1B640) | |
+| 0x4D1C70 | 0x4D1DF0 (+0x180) | 0x5003A0 (+0x2E730) | game clock (their name) |
+| 0x4DF700 | 0x4DFD80 (+0x680) | 0x517E20 (+0x38720) | |
+
+- **AP is TC's code with modest changes.** 87 of 90 AP addresses are within ~6 KB of TC's, and the
+  shift changes smoothly through the file (-0x1790 near 0x425000, -0x8A0 near 0x48B000, +0x720 near
+  0x4D2000): same source, same order, recompiled after edits.
+- **The same shift on X3Perf's hot path** (x3-mod's AP addresses, an independent source): walk driver
+  TC 0x48FDF0 / AP 0x48F550 (-0x8A0); ScenePose TC 0x48E4C0 / AP 0x48DC20 (-0x8A0); key search TC
+  0x497390 / AP 0x496D30 (-0x660; the reconstruction shows -0x6F0 at 0x49C300).
+- **FL has the same functions in another layout.** Shifts from -0x67720 to +0xBEC00, order not kept:
+  rebuilt (probably a newer compiler and different link order), not patched.
+- **Checked in the executables (2026-12-24, owner's Steam installs):** TC 3.4 and AP are both built
+  with the same Visual Studio 2005 linker (8.0); TC's .text is plain. AP's Steam exe
+  (SHA-256 ac5fd48d...42c6) carries Steam's DRM wrapper (`.bind` section): its code is encrypted on
+  disk and only readable in the running game, so it cannot be compared from the file. FL
+  (SHA-256 24ac6fb9...bd22) is built with a 2015-or-later linker (14.0, Control Flow Guard,
+  SSE code): none of X3Perf's 60 TC function starts matches FL's code instruction for instruction,
+  while the reconstruction's FL addresses (6 checked) are FL function starts. So FL is a rebuild
+  with another compiler: same functions, different machine code.
+- **For X3Perf (S-4):** AP looks portable by searching for X3Perf's existing byte signatures near the
+  shifted addresses, one address set per executable; because AP's code is only readable while it
+  runs, the first step is a measurement build that searches the running AP for X3Perf's signatures
+  and logs where it finds them (changing nothing). FL needs each function found again, with new
+  signatures: in effect a separate port.
+
+## X3 Engine Rewrite / x3rw (DIMOSUS; TC, AP and FL) and x3-ai-modkit (github.com/DIMOSUS/x3-ai-modkit, MIT)
+
+Sources: a Reddit post shown by the owner (2026-12-23); the owner's download of
+`x3-ai-modkit-main.zip`; the PC Games Hardware article "X3 Engine Rewrite: DirectX 12 and ray
+tracing for the German space classic" (Philipp Reuther, 2026-12-15, saved by the owner as
+`C:\X3Logs\X3 Engine Rewrite.pdf`). ModDB and the Egosoft forum were not readable from here.
+
+- **By dimosus**, the author of x3kc (which X3Perf uses for the test scripts); probably the
+  "x3_src" rewrite x3kc's docs mention. Released 2026-12-12, update 1.0.1 on 2026-12-14.
+- **Runs TC 3.4 as well as AP 3.3 and FL 1.3** (with the FL community patch): its own 64-bit exes
+  `X3TC_x3.exe`, `X3AP_x3.exe`, `X3FL_x3.exe` (plus `*_scriptdebug.exe`) and mod folders `tc_mod`,
+  `addon1`, `addon2`, copied into the game folder beside the untouched stock exe. (An earlier note
+  here said AP and FL only: the modkit's docs cover modding AP and FL only; the article shows the
+  release includes TC.)
+- **The release (owner's download `C:\X3Logs\x3rw_2026-12-19_8d1627c98`, build 2026-12-19, commit
+  8d1627c98, read 2026-12-24):** compiled programs only (`X3TC_x3.exe`, `X3AP_x3.exe`, `X3FL_x3.exe`
+  and `*_scriptdebug.exe` variants), per-edition mod folders (`tc_mod`, `addon_mod`, `addon2_mod`:
+  a data catalogue, compiled shaders, fonts, `x3rw.default.ini`, README), DirectX 12 runtime and
+  upscaler DLLs. Licences only for third-party libraries; no engine source and no public source
+  repository found (DIMOSUS's public repositories: x3kc, x3model, x3wcx, x3-ai-modkit). Its README
+  requires **Windows 11**, 64-bit. TC uses its own save profile (`Documents\Egosoft\X3TC_x3\save`;
+  copy a save there to try it); logs in `tc_mod\x3rw.log`. Among its listed improvements: "No
+  freezes when ships are destroyed or while loading; the frame is computed on several threads"
+  (a hint that the original stalls on destruction; see the roadmap idea). X3Perf does not
+  disassemble x3rw's programs: it is a fellow modder's closed work, and X3Perf works from TC itself.
+- **Requirements:** 64-bit Windows; a DirectX 12 Ultimate GPU (feature level 12_2, Shader Model
+  6.6: Radeon RX 6000 or GeForce RTX 2000 onward); an x86-64-v2 CPU (SSE4.2, POPCNT). Of the
+  owner's machines only the desktop (RTX 3090 Ti) qualifies; the laptop's Iris Xe and a GTX 980 Ti
+  do not.
+- **What it changes:** deferred PBR renderer, TAA by default (FSR 4/3.1, DLSS 4/DLAA optional),
+  ray-traced sun shadows, optional ray-traced GI, hybrid reflections and volumetrics; mesh shaders
+  (thousands of objects in a few draw calls); multithreading (`jobs` in x3rw.ini, default -1 = auto,
+  or `-jobs N`); bug fixes, HUD scaling, controller support, a chase camera. Game content and logic
+  are meant to be unchanged.
+- **Measured by PCGH (TC, 3840x2160 native, Ryzen 9 7900X, RTX 5070 Ti):** original with 4x MSAA
+  318.3 fps average / 230.0 fps 1% low; x3rw with TAA and its ray-traced features on 377.2 / 343.0
+  (+19% average, +49% 1% low). One scene, not a battle; the Reddit post's "~8x CPU-side" is the
+  author's own figure. Not comparable with X3Perf's matched A/B numbers.
+- **For X3Perf:** a different approach for different machines. X3Perf patches the original exe
+  (injected DLLs have no effect on x3rw) and runs on any hardware TC runs on, with the original look;
+  x3rw replaces the engine and needs a 2018-or-later GPU. A same-save comparison on the desktop
+  (X01 and the battle script; frame times from PresentMon, since X3Perf's logs only exist in the
+  stock exe) would show where each stands.
+- One lever worth noting for TC (unverified for TC): x3rw's KC director finds the Mission Director
+  cues that name an object through an index and skips cue branches with nothing to check, run or
+  clean up, in the vanilla order, so "big fights cost much less script time" (modkit
+  `docs/differences_from_vanilla.md`). If the P-1 frame map shows script time growing in battles,
+  the same idea (same cue order, less searching) is a candidate here.
 
 ## X3_Customizer (github.com/bvbohnen/X3_Customizer)
 
