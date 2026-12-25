@@ -1,14 +1,18 @@
 # Usage
 
-Applies to 1.18.3. Each version folder has its own `X3Perf.ini` and `HOTKEYS.txt`, which are the
-authority for that build.
+Applies to the base 1.19.24 and the player build 1.19.27 and later (updated 2026-12-24; earlier
+text described 1.18.3). Each version folder has its own `X3Perf.ini` and `HOTKEYS.txt`, which are
+the authority for that build: measurement builds change some settings in their own folder (for
+example `WalkFallback=0`, `PatchShadow=1`), and their README says which.
 
 ## Running
 
 1. Start X3: Terran Conflict from Steam and load a save.
 2. Run `X3PerfInject.exe` from the version folder.
-3. Confirmation: a voice says "X 3 Perf 1 point 18 point 3 ready" followed by the active settings, and
-   `X3Perf.log` appears in the folder with a `# hooks installed` line.
+3. Confirmation: a voice says "X 3 Perf 1 point 19 point 27 ready" (the folder's version) followed
+   by the active settings, and `X3Perf.log` appears in the folder with a `# hooks installed` line,
+   a system summary (`SystemInfo`) and a "game settings" line (launcher and in-game settings,
+   1.19.28 on).
 
 Settings are read once at injection. Shortcut changes are not saved: re-injecting starts again from
 `X3Perf.ini`.
@@ -36,11 +40,17 @@ Settings are read once at injection. Shortcut changes are not saved: re-injectin
 | `ColShadowEvery` | 8 | N | Shadow pass interval in ColMode 1 (mode 2 uses every 64th) | Test |
 | `ColSkipMinObjects` | 0 | N | Skip only when a pass has at least N objects | Normal: 0 |
 | `ColABSeconds` | 0 | N | Switch collision skipping on/off every N seconds | Unattended A/B tests |
-| `ShotCount` | 1 | 0, 1 | Shot counter (list 0) | Measurement |
+| `ShotCount` | 0 | 0, 1 | Shot counter (list 0; off since 1.19.8, costs up to 0.08 ms per battle frame) | Measurement |
 | `XInputMode` | 2 | 2 on, 1 shadow, 0 off | Controller check | Normal: 2 |
 | `XInputRetryMs` | 1000 | ms | How long "not connected" is remembered | Normal |
 | `FrameTiming` | 1 | 0, 1 | Present timing, CPU time, P-/E-core counts | Measurement |
 | `D3DXCount` | 0 | 0, 1 | Count calls to the game's d3dx9_37 imports | Measurement |
+| `D3DXCache` | 1 (built-in 0) | 0 off, 1 on (every 64th answer checked), 2 every answer checked | Remembers the game's per-effect D3DX parameter lookups (1.19.10); any difference turns it off | Normal: 1 |
+| `D3DXPreSkip` / `D3DXPreSkipAB` | 1 / 0 | 0, 1, 2 / N s | Skips preshader runs whose inputs did not change, every 64th checked (1.19.14, on since 1.19.15); A/B switching every N s | Normal: 1 / 0 |
+| `D3DXProfile` / `D3DXPreShadow` | 0 / 0 | 0, 1 | D3DX method timing (X3Perf-d3dx.log); preshader output comparison (needs the profile) | Measurement |
+| `WalkFallback` / `WalkFallbackPct` / `WalkFallbackHold` / `WalkFallbackAB` | 1 / 63 / 240 / 0 | 0, 1 / % / frames / N s | While at least Pct % of the last 30 cached frames were rebuilds, the next Hold frames run the game's own walk (1.19.24); AB switches it every N s | Normal: 1, 63, 240, 0 |
+| `PatchShadow` | 0 | 0, 1 | Cache-update measurements on rebuild frames (1.19.25 on); nothing the game runs changes | Measurement |
+| `SystemInfo` | 1 | 0, 1 | System summary at the top of X3Perf.log (no names, serial numbers or paths; 1.19.20) | Normal |
 | `Profile` / `ProfileEvery` / `ProfileTop` | 0 / 30 / 5000 | | Sampling profiler | Measurement |
 | `Voice` | 1 | 0, 1 | Spoken announcements (beeps if speech is unavailable) | Normal |
 | `LogFile`, `CacheFile`, `CompareFile`, `CollideFile`, `InputFile`, `ShotFile`, `ProfileFile` | see below | file names | Log names, written next to the DLL | |
@@ -78,6 +88,8 @@ All are written next to `X3Perf.dll` and appended to (one header line per sessio
 | `X3Perf-shots.log` | Every second while list 0 is in use, plus one line per battle | Shots in flight, fired and ended per second, lifetime, types; battle summaries |
 | `X3Perf-compare.log` | On differences | Maths / walk compare details |
 | `X3Perf-exports.log` | At start | Export tables of system DLLs (names for profile addresses) |
+| `X3Perf-preskip.log` | Every second | Preshader skip: on/off, runs, skipped, checks, time (`D3DXPreSkipFile`) |
+| `X3Perf-d3dx.log` | Every second (only with `D3DXProfile=1`) | D3DX method counts and times, busiest call sites every 60 s (`D3DXProfileFile`) |
 | `X3Perf-profile.log` | Every `ProfileEvery` s (only with `Profile=1`) | Sample counts per address and return address |
 
 ## Test modes

@@ -47,7 +47,7 @@ ready-to-run player build is on the [Releases page](https://github.com/StevenDeZ
 |---|---|---|---|
 | **For players** | 1.19.27 | 2026-12-22 | The code of 1.19.24 with player settings; download from [Releases](https://github.com/StevenDeZalia/X3Perf/releases) |
 | **Base for further work** | 1.19.24 | 2026-12-18 | 1.19.22 plus the walk fallback (on by default since 2026-12-21) |
-| **Latest measurement build** | 1.19.30 | 2026-12-24 | Patch shadow: roots missed and walk time by kind of root, not a base |
+| **Latest measurement build** | 1.19.31 | 2026-12-24 | Patched-cache builder in shadow (confirmed), not a base |
 | **Longest test** | 1.18.2 | 2026-12-11 | 65.7-hour unattended battle run, 0 safety failures |
 
 Do not use 1.19.6 or 1.19.7 as a base (link-time code generation, rejected; decision 0008).
@@ -66,8 +66,9 @@ Do not use 1.19.6 or 1.19.7 as a base (link-time code generation, rejected; deci
     at about 0.23 ms. Confirmed.
   - 1.19.30: is a live patched frame safe and worth it? About 2.9 ms instead of 7.8 ms per rebuild
     frame at 800+ objects, and the roots it would miss are one kind that can be detected. Confirmed.
-  - 1.19.31 (in test): the code that builds the next cache without a full walk, run in shadow
-    and checked against the full rebuild on every compared frame.
+  - 1.19.31: the code that builds the next cache without a full walk, run in shadow for 11 hours
+    against the full rebuild: always complete where it matters, about 3.4 ms instead of 8.3 ms per
+    rebuild frame at 800+ objects. Confirmed.
   - Next, 1.19.32: patched frames live, checked against the full walk. Expected to make battle
     frames both faster and more even (the slowest frames are where X3Perf is weakest today; see
     [PERFORMANCE.md](docs/PERFORMANCE.md#smoothness-the-slowest-frames-rough-from-existing-logs-2026-12-24)).
@@ -76,6 +77,7 @@ Do not use 1.19.6 or 1.19.7 as a base (link-time code generation, rejected; deci
 
 | Version | Date | What | Result |
 |---|---|---|---|
+| 1.19.31 | 2026-12-24 | Patched-cache builder in shadow (measurement) | Confirmed overnight: patched walk 41% of the full walk, 0 mismatches where safety depends on it |
 | 1.19.30 | 2026-12-24 | Patch shadow: roots missed, walk time by kind (measurement) | Confirmed: patched frame estimated at 37% of the full walk (saving 4.9 ms per rebuild frame) |
 | 1.19.29 | 2026-12-23 | Root order without reading the lists (measurement) | Confirmed overnight: 99.69% exact at 800+ objects, about 0.23 ms |
 | 1.19.28 | 2026-12-23 | Game settings in X3Perf.log | Kept: testers' logs now show the launcher and in-game settings |

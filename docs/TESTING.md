@@ -26,6 +26,11 @@
 
 ## Standard test procedure
 
+Before a session: the laptop plugged in and in "Best performance", the x3perf scripts installed
+in the game (scripts/README.md), the game restarted after any change to scripts or X3Perf.ini.
+The standard procedure below is the short check every build gets first; the longer run its plan
+calls for follows (Long-running tests, below).
+
 1. Build the version (BUILD.md).
    For a change that should not alter instructions, or to see what did change, run
    `C:\X3Logs\X3Perf\compare.bat <previous> <new>` first (Behaviour-neutral changes, below).
@@ -38,7 +43,9 @@
    calm, then `x3perf.battle` by hand.)
 5. For A/B: switch the feature with its shortcut during the session (or `ColABSeconds` for automatic
    switching), giving each mode comparable time.
-6. Exit the game; logs are analysed, then the version is sealed (RELEASING.md).
+6. Exit the game normally; the logs are final once the game has closed. Note any time the
+   computer was used during the run (alt-tab), so those seconds can be left out. Logs are
+   analysed, then the version is sealed (RELEASING.md).
 
 A behaviour-neutral build (below) skips steps 2-6.
 
@@ -88,6 +95,12 @@ It runs from any prompt (it finds `dumpbin` through Visual Studio's `vswhere`). 
   (copied out of its sealed folder) before sealing;
 - "instructions DIFFER": test like any other change.
 
+Read the verdict on the `.text` line of each file, not the last line: the summary says "Machine
+code (.text) differs." whenever any section changes size, even when `.text` reads SAME
+INSTRUCTIONS (KNOWN_ISSUES KI-8; seen 2026-12-24 with 1.19.30 vs a build whose shorter version text
+made `.rdata` 64 bytes smaller). `.rdata` and `.reloc` changing size or bytes is expected when text
+or data changes.
+
 A version-text change alone already moves data: text of another length shifts the strings after
 it, and every instruction that uses them changes address. Dry run x.x.x (2026-12-24, 1.19.31 with
 only the version text changed): .text 3,253 bytes different, .rdata 8,226, verdict "SAME
@@ -119,11 +132,38 @@ it), and no result within 20% of its limit. Otherwise the run continues. Rare ev
 a long session are only covered by a long run, so a cut-short run is followed by a long run of the
 next build that depends on it.
 
+**Where a version's runs happen** (decided in its plan, before the build):
+- in its own folder while it is unsealed (1.19.31): the short check and the long run both write
+  there, every session appended with its own header line, and all of it becomes the seal logs;
+  nothing else is run from that folder; or
+- seal after the short check, then run the long run in a run folder (1.19.30 and
+  overnight-1.19.30).
+
+**Checks during a run.** The logs can be read while the game runs (copies taken from the folder)
+to see whether a run can stop early; it stops early only by the rules written before it. To stop
+a long run, exit the game normally (the battle loop script ends with it); no further session goes
+into that folder.
+
 **Run folders.** A long or repeated run never uses a sealed folder: copy the sealed files to
 `overnight-<version>` (or `overnight-<version>-desktop`, `<version>-GOG-Overnight`, `ab-<date>`),
-replace the README with one describing the run and its decision rules (written before the run),
-and write a SHA256SUMS.txt of the copied files before starting. Afterwards the results go into
-that README and a `# Closed` block with the logs' SHA-256 is added (RELEASING.md).
+replace the README with one describing the run, and write a SHA256SUMS.txt of the copied files
+before starting.
+- Copied: at least X3Perf.dll, X3PerfInject.exe, X3Perf.ini and HOTKEYS.txt (the sources too, if
+  wanted); never the logs or the sealed SHA256SUMS.txt.
+- The README: title (the run, the version, the start date); "Not a release. A copy of the sealed
+  <version>" and which files are identical to its list; the settings (the copied X3Perf.ini, or
+  what was changed for the run and why); "What it decides (written before the run)": the
+  confirm / reject conditions and, if it may be cut short, the rules for that; the procedure (save,
+  script, what to listen for, what to send back).
+- SHA256SUMS.txt: a first line `# <folder> - copy of sealed <version> (...). Written YYYY-MM-DD
+  before the run.`, then one line per copied file and the README, in build.bat's form.
+- Afterwards: the results go into that README (with the times, length, sample sizes and the
+  verdict), and a block `# Closed YYYY-MM-DD after the run: <length>, <verdict> (README results).`
+  with the SHA-256 of each log and of the README with results is appended (RELEASING.md).
+
+**Second machine (desktop).** The run folder is copied to the desktop (by the flash drive) at the
+same path under `C:\X3Logs\X3Perf`, run there by the same procedure, and its logs copied back into
+the laptop's folder before closing it. Desktop numbers are compared only with desktop numbers.
 
 ## Test assets
 

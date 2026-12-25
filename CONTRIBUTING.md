@@ -23,14 +23,20 @@ test once to see the logs.
 
 ## Making a change
 
-1. Copy the latest version folder to a new version number, without its built files, logs and
-   SHA256SUMS.txt (RELEASING.md, "Release folders"; include `.clang-format`).
+1. Copy the previous version of the line of work to a new version number, without its built
+   files, logs and SHA256SUMS.txt (RELEASING.md, "Release folders"; include `.clang-format`).
+   Which one: normally the newest version, once its result is in; its README's plan names the
+   build that follows a confirmed result (for example 1.19.31's "Confirm" names 1.19.32). Do not
+   build on a version whose test is still running or failed. A player build starts from the
+   "Base for further work" in README.md ("Status").
 2. Change the version text in every place it appears (RELEASING.md, "Version text").
 3. Make one change, in the component file it belongs to (`src\*.inc`, see the file map at the top
    of `X3Perf.cpp`). Describe it in the folder's README.md, with the plan and its confirm / reject
    conditions written before the build (TESTING.md), and in CHANGELOG.md (not in source comments);
    update `X3Perf.ini` comments and `HOTKEYS.txt` for any control. Both files are hashed by
-   build.bat and do not change after the build.
+   build.bat and do not change after the build. The copied `X3Perf.ini` holds the previous
+   build's test settings (for example `WalkFallback=0` in the patch-shadow builds): decide which
+   this build's test needs, and name in the README any that differ from the player build.
 4. New hook sites: add a byte signature check and a named address constant with a comment.
 5. New text buffers: cut text to fit (see the 1.18.1 crash).
 6. Build, test (TESTING.md), seal and update the documents (RELEASING.md, "Sealing", "After

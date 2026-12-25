@@ -108,7 +108,8 @@ Inline-assembly labels in hooks are local names, not line numbers.
 |---|---|---|
 | Line length | 80 (Google default), applied in 1.19.1 | 42 longer lines remain, all inside excluded regions |
 | Include order | Kept as written (`SortIncludes: Never`) | `windows.h` must come before the other Windows headers |
-| File extensions | `.cc` / `.h` from 1.19 (`.cpp` until then) | Google |
+| File extensions | `.cpp` for the compiled files (`X3Perf.cpp`, `Slerp*.cpp`, `X3PerfInject.cpp`), `.inc` for the component files that `X3Perf.cpp` includes (`src\*.inc`, 1.19.4), `.h` / `.inl` for the maths headers | The `.cc` / `.h` split planned in 1.19 was dropped with decision 0008 (one compilation unit); build.bat names these files |
+| Text files | Plain ASCII, LF line endings, for every source, `build.bat`, `README.md`, `HOTKEYS.txt` and `X3Perf.ini`; only `SHA256SUMS.txt` has CRLF (certutil writes it, and lines added at sealing keep it) | Any change of bytes changes a file's SHA-256; the voice and the logs take plain ASCII (checked 2026-12-24: all files of 1.19.30) |
 | Instruction sets | Main code `/arch:IA32`; `SlerpSSE2.cpp` `/arch:SSE2`; `SlerpAVX.cpp` `/arch:AVX2` | Each file only uses what the CPU check allows |
 
 ## Performance code

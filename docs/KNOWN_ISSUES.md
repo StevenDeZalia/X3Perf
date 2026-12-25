@@ -11,6 +11,7 @@
 | KI-5 | Shot counter may undercount slightly | An object freed and a new one placed at the same address within one frame counts once | Measurement only | None | 1.18.3 |
 | KI-6 | Tested on two computers only (a laptop and a desktop; COMPATIBILITY.md) | Research stage | Results on other computers unknown | Reports welcome (issues) | |
 | KI-7 | build.bat writes no line, and no message, for a file it names that the folder lacks; `.clang-format` is named by build.bat but missing from the version folders after 1.19.4 (seen in 1.19.27, 1.19.30 and 1.19.31), so their SHA256SUMS.txt does not list it | `certutil`'s error text contains ":" and is filtered out with the hash header | That file is not covered by the checksums; nothing else is affected (it is not compiled) | Check the line count after building (BUILD.md); from the next build the folder gets a copy of `.clang-format`; build.bat to stop on a missing file in a later build | Found 2026-12-24 (dry run) |
+| KI-8 | compare.bat's last line says "Machine code (.text) differs." when any section of the two files differs in size, even if `.text` has the same instructions | compare.ps1 counts a size difference in any section as a failure before printing the summary | A behaviour-neutral build can look like a real change | Read the `.text` verdict line (TESTING.md, "Behaviour-neutral changes"); compare.ps1 to judge `.text` alone in its summary in a later change | Found 2026-12-24 (process test build) |
 
 ## Limitations by design
 
