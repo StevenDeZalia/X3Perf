@@ -5,7 +5,7 @@
 | Program | Version / build | Status |
 |---|---|---|
 | X3: Terran Conflict | 3.4, Steam (X3TC.exe SHA-256 `17584e39...c612426b4`) | **Supported** (all testing) |
-| X3: Terran Conflict | 3.4, GOG (X3TC.exe SHA-256 `681cd6bd...c29558af`) | **Unsupported for now; portable** (checked 2026-12-24): the same 3.4 code without Steam, moved about 0x1A30 bytes earlier in the scene code and its global data about 0x3200 earlier, so none of X3Perf's patch sites match and it installs nothing. 42 of 45 documented functions found again by masked byte patterns (RELATED.md) |
+| X3: Terran Conflict | 3.4, GOG (X3TC.exe SHA-256 `681cd6bd...c29558af`) | **Not in the release yet.** The released X3Perf installs nothing on it (its patch sites are at other addresses: the same 3.4 code without Steam). A test build with the GOG addresses, 1.19.28-GOG, passed its desktop short check on 2026-12-24 (every feature installed, 0 safety failures); an overnight run is under way. Planned: one X3Perf.dll for both Steam and GOG (ROADMAP.md S-11), with no separate GOG download before it |
 | X3: Terran Conflict | Other versions | **Unsupported** (patch sites will not match; X3Perf installs nothing for features whose bytes differ) |
 | X3: Albion Prelude / Farnham's Legacy | any (Steam and GOG checked 2026-12-24) | **Unsupported** (different addresses; RELATED.md, "How the three games' code relates") |
 

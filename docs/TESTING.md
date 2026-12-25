@@ -4,8 +4,10 @@
 
 - Measure before changing anything; every fast path keeps the game's own path one keypress away.
 - One change per build, so any difference has one cause.
-- Before a test, the result that would confirm or reject the idea is written in
-  [ROADMAP.md](ROADMAP.md); afterwards the result goes beside it.
+- Before a test, the result that would confirm or reject the idea is written down: in the version
+  folder's README ("Plan (written before the test)": goal, hypothesis, the confirm / reject
+  conditions, and how long a run must be to decide) and in [ROADMAP.md](ROADMAP.md); afterwards the
+  result goes beside it (ROADMAP, CHANGELOG.md and the seal line, not the README; see RELEASING.md).
 - A new fast path runs in Shadow / Compare mode against the game's code before it is switched on,
   until its checks show zero disagreements over a large sample (typically hundreds of millions to
   billions of checked calls or pairs).
@@ -16,22 +18,29 @@
 
 | Item | Value |
 |---|---|
-| Machine | Dell Latitude 7430 (Intel 12th-gen hybrid, 2 P-cores + 8 E-cores, 12 threads; Intel Iris Xe graphics) |
+| Machine | Dell Latitude 7430 (Intel 12th-gen hybrid, 2 P-cores + 8 E-cores, 12 threads; Intel Iris Xe graphics; game at 1600x900). Second machine for confirmation runs: a desktop (Core i9-13900KS, RTX 3090 Ti, game at 2560x1440); its results are compared within the desktop only |
 | Power | Plugged in, Windows "Best performance" (in "Balanced", up to 44% of battle frames ran on E-cores) |
-| Game | X3TC 3.4 Steam, script editor enabled ("modified") |
+| Game | X3TC 3.4 Steam, script editor enabled ("modified"); the GOG release for GOG test builds (desktop) |
+| Launcher | Automatic Quality Control **off** (it changes detail during a run); other settings as the player uses them. X3Perf.log records them at injection and on change ("game settings" line, from 1.19.28), so check that line rather than relying on memory |
 | Saves | X01 (late game, home sector: ~54,000 scene nodes, ~450 collision objects) and X10 (early game) are read-only benchmark saves; slot 9 is for test saves; slots 11-13 are the game's autosaves; never overwrite X01 |
 
 ## Standard test procedure
 
 1. Build the version (BUILD.md).
+   For a change that should not alter instructions, or to see what did change, run
+   `C:\X3Logs\X3Perf\compare.bat <previous> <new>` first (Behaviour-neutral changes, below).
 2. Start the game, load X01, stand still in the home sector with a fixed view.
-3. Run the injector from the version folder; wait for the "ready" announcement.
-4. Calm: about 1 minute.
-5. Battle: run `x3perf.battle` from the script editor (5 armed Titans against 2 Xenon K and 1 Xenon J,
-   20 km above the player). Stay put; let it play out (3-4 minutes).
-6. For A/B: switch the feature with its shortcut during the session (or `ColABSeconds` for automatic
+3. Run the injector from the version folder; wait for the "ready" announcement (it names the
+   version, for example "1 point 19 point 31 ready").
+4. Run `x3perf.3mindelay.battle` from the script editor: about 3 minutes of calm, then the battle
+   (5 armed Titans against 2 Xenon K and 1 Xenon J, 20 km above the player) follow by themselves.
+   Stay put and leave the view alone; let it play out (3-4 minutes). (Older builds: about 1 minute
+   calm, then `x3perf.battle` by hand.)
+5. For A/B: switch the feature with its shortcut during the session (or `ColABSeconds` for automatic
    switching), giving each mode comparable time.
-7. Exit the game; logs are analysed, then the version is sealed (RELEASING.md).
+6. Exit the game; logs are analysed, then the version is sealed (RELEASING.md).
+
+A behaviour-neutral build (below) skips steps 2-6.
 
 ## Comparison method
 
@@ -46,6 +55,12 @@
   morning and afternoon sessions on 2026-12-14, so results from different sittings are not compared.
 - Build-setting changes (optimisation flags, link-time code generation) change machine code like
   source changes do, and are tested the same way (1.19.6).
+- Seconds when the game was not in front (alt-tab, the laptop in use) show as gaps in the
+  per-second log and are left out of every comparison. Rankings and headline numbers come from
+  overnight runs, not short checks.
+- Slowest frames are reported beside averages (PERFORMANCE.md, "Smoothness"): until the log keeps a
+  frame-time histogram (ROADMAP.md S-5), the slowest frame of each second, averaged, matched by
+  object count, stands in for 1% lows.
 
 ## Safety and correctness checks
 
@@ -73,6 +88,14 @@ It runs from any prompt (it finds `dumpbin` through Visual Studio's `vswhere`). 
   (copied out of its sealed folder) before sealing;
 - "instructions DIFFER": test like any other change.
 
+A version-text change alone already moves data: text of another length shifts the strings after
+it, and every instruction that uses them changes address. Dry run x.x.x (2026-12-24, 1.19.31 with
+only the version text changed): .text 3,253 bytes different, .rdata 8,226, verdict "SAME
+INSTRUCTIONS (69768); some global variables are at different addresses". Earlier builds with
+version text of the same length (1.19.1, 1.19.4) kept .text identical. So for a behaviour-neutral
+release, either keep the new version text the same length as the old, or expect this verdict and
+run the short A/B.
+
 ## Pass / fail criteria for a release
 
 All safety checks at zero over the test; no crash; the measured effect matches the expectation or
@@ -85,7 +108,22 @@ the difference is explained; results recorded in CHANGELOG.md.
 | Overnight | `x3perf.battleloop-16hour` (battle every 10 min, survivors removed after 5 min, 96 rounds) | 16 h | Safety counters, on/off by object count, drift |
 | Weekend | `x3perf.battleloop-72hour` (432 rounds) | up to 72 h | Same |
 
-Laptop plugged in, "Best performance", sleep disabled. `ColABSeconds=210` gives the automatic A/B.
+Laptop plugged in, "Best performance", sleep disabled. Automatic A/B switches every 210 s:
+`ColABSeconds=210` (collision), `AllABSeconds=210` (all features, 1.19.23), `WalkFallbackAB=210`
+(walk fallback, 1.19.24 on); the ini is read at injection, so restart the game after editing it.
+
+**Is a shorter run enough?** A long run may be cut short (for example to one hour) only by rules
+written before the run (in the run folder's README): a minimum sample (for example 10,000 compared
+rebuild frames at 800+ objects), enough cases of any rare event to judge (for example 10 lines of
+it), and no result within 20% of its limit. Otherwise the run continues. Rare events and drift over
+a long session are only covered by a long run, so a cut-short run is followed by a long run of the
+next build that depends on it.
+
+**Run folders.** A long or repeated run never uses a sealed folder: copy the sealed files to
+`overnight-<version>` (or `overnight-<version>-desktop`, `<version>-GOG-Overnight`, `ab-<date>`),
+replace the README with one describing the run and its decision rules (written before the run),
+and write a SHA256SUMS.txt of the copied files before starting. Afterwards the results go into
+that README and a `# Closed` block with the logs' SHA-256 is added (RELEASING.md).
 
 ## Test assets
 

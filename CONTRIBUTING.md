@@ -23,13 +23,18 @@ test once to see the logs.
 
 ## Making a change
 
-1. Copy the latest version folder to a new version number.
-2. Make one change, in the component file it belongs to (`src\*.inc`, see the file map at the top
-   of `X3Perf.cpp`). Describe it in the folder's README.md and in CHANGELOG.md (not in source
-   comments); update `X3Perf.ini` comments and `HOTKEYS.txt` for any control.
-3. New hook sites: add a byte signature check and a named address constant with a comment.
-4. New text buffers: cut text to fit (see the 1.18.1 crash).
-5. Build, test (TESTING.md), record the result in CHANGELOG.md, seal.
+1. Copy the latest version folder to a new version number, without its built files, logs and
+   SHA256SUMS.txt (RELEASING.md, "Release folders"; include `.clang-format`).
+2. Change the version text in every place it appears (RELEASING.md, "Version text").
+3. Make one change, in the component file it belongs to (`src\*.inc`, see the file map at the top
+   of `X3Perf.cpp`). Describe it in the folder's README.md, with the plan and its confirm / reject
+   conditions written before the build (TESTING.md), and in CHANGELOG.md (not in source comments);
+   update `X3Perf.ini` comments and `HOTKEYS.txt` for any control. Both files are hashed by
+   build.bat and do not change after the build.
+4. New hook sites: add a byte signature check and a named address constant with a comment.
+5. New text buffers: cut text to fit (see the 1.18.1 crash).
+6. Build, test (TESTING.md), seal and update the documents (RELEASING.md, "Sealing", "After
+   sealing" and the release checklist).
 
 ## Code standards
 

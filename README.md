@@ -66,7 +66,9 @@ Do not use 1.19.6 or 1.19.7 as a base (link-time code generation, rejected; deci
     at about 0.23 ms. Confirmed.
   - 1.19.30: is a live patched frame safe and worth it? About 2.9 ms instead of 7.8 ms per rebuild
     frame at 800+ objects, and the roots it would miss are one kind that can be detected. Confirmed.
-  - Next, 1.19.31: patched frames live, checked against the full walk. Expected to make battle
+  - 1.19.31 (in test): the code that builds the next cache without a full walk, run in shadow
+    and checked against the full rebuild on every compared frame.
+  - Next, 1.19.32: patched frames live, checked against the full walk. Expected to make battle
     frames both faster and more even (the slowest frames are where X3Perf is weakest today; see
     [PERFORMANCE.md](docs/PERFORMANCE.md#smoothness-the-slowest-frames-rough-from-existing-logs-2026-12-24)).
 

@@ -9,7 +9,8 @@
 | KI-3 | Occasional frames over 200 ms (about one second in 600) | Game / system (equal with features on or off) | Brief hitches | None | Seen 1.18.2 |
 | KI-4 | Long sessions use more memory (~1.2 GB more after 17 h; not kept after save/reload) | Game-side accumulation (MEDIUM) | Memory only | Reload the save | Seen 1.3.1 |
 | KI-5 | Shot counter may undercount slightly | An object freed and a new one placed at the same address within one frame counts once | Measurement only | None | 1.18.3 |
-| KI-6 | Only tested on one laptop (packaged releases since 1.19.27) | Research stage | Results on other computers unknown | Reports welcome (issues) | |
+| KI-6 | Tested on two computers only (a laptop and a desktop; COMPATIBILITY.md) | Research stage | Results on other computers unknown | Reports welcome (issues) | |
+| KI-7 | build.bat writes no line, and no message, for a file it names that the folder lacks; `.clang-format` is named by build.bat but missing from the version folders after 1.19.4 (seen in 1.19.27, 1.19.30 and 1.19.31), so their SHA256SUMS.txt does not list it | `certutil`'s error text contains ":" and is filtered out with the hash header | That file is not covered by the checksums; nothing else is affected (it is not compiled) | Check the line count after building (BUILD.md); from the next build the folder gets a copy of `.clang-format`; build.bat to stop on a missing file in a later build | Found 2026-12-24 (dry run) |
 
 ## Limitations by design
 

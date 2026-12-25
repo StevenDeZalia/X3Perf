@@ -68,6 +68,7 @@ Where the time goes today (1.18 profile; D3DX from 1.19.9):
 | S-8 | End-to-end same-game check (save comparison) | Idea | |
 | S-9 | Compatibility with popular mods | Idea | |
 | S-10 | Graphics card busy time beside the frame timing | Idea (after 1.19.31's overnight run) | |
+| S-11 | One X3Perf.dll for both the Steam and the GOG X3TC.exe | Planned (owner's decision 2026-12-24; after the patched-cache work settles) | |
 | C-1 | Scene walk: cached active-node walk | Confirmed | Walk 4.95 -> 2.4-2.7 ms (about -48%) |
 | C-2 | Rotation maths (slerp) | Confirmed | Walk -12.8% |
 | C-3 | Collision pass: skip certain rejects | Confirmed | -33% calm, -45 to -50% at 800-1,500 objects |
@@ -596,6 +597,24 @@ or S-3.
 - **Result wanted:** a compatibility table in COMPATIBILITY.md. X3Perf's byte checks already keep a
   changed executable safe; mods mostly change scripts and data, so the question is the gain, not
   safety.
+
+### S-11: One X3Perf.dll for both the Steam and the GOG X3TC.exe
+
+- **Goal:** one download that works on both releases of X3: Terran Conflict 3.4, so players never
+  have to pick a version (owner's decision 2026-12-24).
+- **Background:** 1.19.28-GOG (sealed 2026-12-24) showed the GOG executable is the same code at
+  other addresses: every feature installed and ran with 0 safety failures on the desktop after only
+  the addresses and patch-site signatures were moved (RELATED.md, "GOG executables"). Its desktop
+  overnight run (1.19.28-GOG-Overnight) is the evidence for the GOG side.
+- **Hypothesis:** selecting one of two address tables at start-up, by which executable's signatures
+  match, works on both with no other change.
+- **Test (one change, its own build):** the build carries the Steam and the GOG tables (generated
+  and checked against both executables by the mapping scripts used for 1.19.28-GOG) and logs which
+  one it chose; a short check and an overnight run on each release (Steam on the laptop, GOG on the
+  desktop), all safety counters 0, every feature installed on both.
+- **Release:** no separate GOG download before this build; GOG test builds stay in their own
+  folders until then. With it, the release zip, README and QUICKSTART say "Steam or GOG".
+- **Status:** planned; after the patched-cache work (R-6 step 2b) settles.
 
 ### S-10: Graphics card busy time beside the frame timing
 

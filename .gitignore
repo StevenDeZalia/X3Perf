@@ -7,7 +7,7 @@
 *.exp
 *.pdb
 *.ilk
-# Test logs: summarized in CHANGES.md; raw logs can be attached to a release if needed.
+# Test logs: summarized in CHANGELOG.md; raw logs can be attached to a release if needed.
 *.log
 *.csv
 *.etl

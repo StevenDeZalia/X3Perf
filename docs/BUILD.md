@@ -47,6 +47,10 @@ Output: `X3Perf.dll`, `X3PerfInject.exe`, `SHA256SUMS.txt`.
 build.bat hashes every file of the build with `certutil` into `SHA256SUMS.txt`. Check a folder with
 `verify.bat <version>` from `C:\X3Logs\X3Perf`.
 
+A file build.bat names but the folder lacks gets no line and no message (KNOWN_ISSUES KI-7). After
+building, check that SHA256SUMS.txt lists every file of the build: the 14 files in build.bat's
+first list plus each `src\*.inc`.
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
@@ -55,4 +59,5 @@ build.bat hashes every file of the build with `certutil` into `SHA256SUMS.txt`. 
 | `#error X3PerfInject must be built as 32-bit` | x64 prompt | Use the **x86** prompt |
 | Injector: "More than one X3TC.exe" | Two game processes | Close the extra one |
 | `warning C4405: 'out': identifier is reserved word` (in `CallOrigSlerp`, 1.5-1.18.3) | A variable named `out` inside inline assembly (also an x86 instruction name) | Harmless; renamed `result` in 1.19, warning gone |
+| SHA256SUMS.txt has one file fewer than build.bat lists (often `.clang-format`) | The file is missing from the folder; certutil's error is filtered out | Copy the file in and build again (KI-7) |
 | No log after injecting | Injector from another version folder, or game not running | Run the injector from the folder you built |

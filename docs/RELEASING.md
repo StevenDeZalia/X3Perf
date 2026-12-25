@@ -18,22 +18,58 @@ settings change gets its own version.
 
 Every version lives in `C:\X3Logs\X3Perf\<version>\` with:
 
-- sources (`X3Perf.cpp`, `Slerp*`, `X3PerfInject.cpp`), `build.bat`, `X3Perf.ini`
-- `README.md`: what changed and how to test it
+- sources (`X3Perf.cpp`, `src\*.inc`, `Slerp*`, `X3PerfInject.cpp`), `build.bat`, `X3Perf.ini`,
+  `.clang-format` (a copy of the project's; build.bat lists it)
+- `README.md`: what changed, why, the plan with its confirm / reject conditions, and how to test
+  it, all written before the build. It has no "Result" line to fill in later: results go in the
+  seal line and CHANGELOG.md
 - `HOTKEYS.txt`: the shortcuts of that build, with press counts
 - built files (`X3Perf.dll`, `X3PerfInject.exe`) and `SHA256SUMS.txt`, both written by build.bat
 - the logs of its test runs
+
+A new folder starts as a copy of the previous version's folder without its built files
+(`*.dll`, `*.exe`), logs (`*.log`, `*.csv`) and `SHA256SUMS.txt` (CONTRIBUTING.md, "Making a
+change"). If the previous folder lacks `.clang-format`, copy it from `C:\X3Logs\X3Perf`.
+
+### Version text
+
+Every build names itself in several places; all are changed together, before the build:
+
+| File | Where |
+|---|---|
+| `build.bat` | the first comment line, the `verify.bat` hint and the two header lines of SHA256SUMS.txt |
+| `X3Perf.cpp` | the "Version ..." paragraph of the header and "Runtime text says ..." |
+| `src\install.inc` | every "# X3Perf <version> ... session" log header (one per log file) |
+| `src\driver.inc` | the spoken "ready" line ("1 point 19 point 31"); keep it short (speech buffer, KNOWN_ISSUES F-1) |
+| `src\sysinfo.inc` | "# system summary (v<version>)" |
+| `HOTKEYS.txt` | the title line and the paragraph naming this build and its spoken name |
+| `README.md` | the title line (push-to-github.ps1 uses it as the commit message) |
+
+`v<version>` notes beside code ("// v1.19.31: ...", "(v1.19.24)" in a log line) record when a
+feature came in and are not changed. Check with a search for the previous version's number and
+spoken name: only those notes should remain.
 
 ## Sealing
 
 After testing:
 
+0. Run `verify.bat <version>`: every file listed at build time must print OK (the README and
+   HOTKEYS.txt included). Check that the list has every file build.bat names: a listed file that
+   is missing is skipped without a message (KNOWN_ISSUES KI-7).
 1. Append to `SHA256SUMS.txt`:
    `# Sealed YYYY-MM-DD after testing: final logs added below.` followed by the SHA-256 of each final
-   log, and of any file added after the build (noted on the same line).
+   log, and of any file added after the build (noted on the same line). The logs are every
+   `X3Perf*.log` (and `*.csv`, if any) in the folder after the last run. Each line has the same
+   form as build.bat's: the lower-case SHA-256, two spaces, the file name
+   (`certutil -hashfile X3Perf.log SHA256` prints the hash), Windows line endings. Then run
+   `verify.bat <version>` again: all OK, logs included.
 2. Record the result in CHANGELOG.md, ending with "Sealed YYYY-MM-DD".
-3. Never modify a sealed folder again. Corrections go into a new version. Open (unsealed) folders may
-   still receive documentation files such as `HOTKEYS.txt`.
+3. Never modify a sealed folder again. Corrections go into a new version. An open (unsealed) folder
+   does not change either once built: README.md and HOTKEYS.txt are in SHA256SUMS.txt, so they are
+   final before the build (the plan is written before the build, the result goes into the seal
+   line and CHANGELOG.md). A file added after the build (for example a QUICKSTART.txt) is hashed
+   in the seal block and named on the seal line. (2026-12-24: a result written into
+   1.19.28-GOG's README after its build was taken out again before sealing.)
 4. Never run a sealed build from its own folder: its logs would grow and stop matching the seal. For
    an A/B, copy the folder (for example to `C:\X3Logs\X3Perf\ab-<date>\<version>`) and inject from
    the copy. (Lesson of 2026-12-14: an A/B run from the sealed 1.18.3 folder appended to its logs; the
@@ -42,6 +78,24 @@ After testing:
 `verify.bat <version>` (in `C:\X3Logs\X3Perf`) checks every listed file and prints OK / CHANGED /
 MISSING. `compare.bat <old> <new>` compares two builds' machine code (used for behaviour-neutral
 releases, see TESTING.md). Versions 1.0-1.4 predate the "Sealed" line: their lists include their final logs.
+
+**Run folders** (`overnight-<version>`, `ab-<date>`, `<version>-GOG-Overnight`, ...; TESTING.md) are
+copies, never sealed: before the run they get their own README and a SHA256SUMS.txt of the copied
+files; after it, the results in that README and a `# Closed YYYY-MM-DD` block with the SHA-256 of
+each log and of the README with results (the README's pre-run hash then no longer matches, as
+expected).
+
+**Seal in order.** push-to-github.ps1 publishes every numbered folder up to the newest sealed
+one, and an older folder without a seal line goes up as it is ("no seal line" in its commit). Seal
+each numbered folder (or, for a build never run, add a seal line saying so) before a newer one is
+pushed.
+
+**Scratch folders** (a dry run of these steps, a throwaway test build) get a name with letters,
+for example `x.x.x`, so the push script never takes them, and are deleted afterwards.
+
+**Variant builds** for another executable (for example `1.19.28-GOG`) are versions like any other
+(one change, tested, sealed) but are not published by the push script, which only takes folders
+named with digits and dots; they stay local until merged into a build for both (ROADMAP.md S-11).
 
 ## Publishing (repository)
 
@@ -82,11 +136,39 @@ built from the current base, tested and sealed like any other (first: 1.19.27). 
 3. On GitHub: Releases > Draft a new release > choose the tag `v<version>`, title
    "X3Perf <version>", paste the release notes, attach the zips, Publish.
 
+## After sealing
+
+1. Update the documents that report results, in this order:
+   - CHANGELOG.md: the version's row (result, conditions, confidence, "Sealed YYYY-MM-DD");
+   - docs/ROADMAP.md: the item's Result and Status, and the next step;
+   - README.md: "Status" (latest builds), "Current work" (what was learned, what is next) and
+     "Recent versions";
+   - where the numbers change them: docs/PERFORMANCE.md (and the charts, `docs/images/make-charts.py`),
+     docs/COMPATIBILITY.md, docs/KNOWN_ISSUES.md, docs/ARCHITECTURE.md (a design that is now
+     built), a decision record (docs/decisions) or experiment record (docs/experiments).
+   - Run folders used for the version: their results and `# Closed` block (above).
+2. Back up: run `C:\X3Logs\sync-to-D.bat` with the flash drive in. It copies new and changed files
+   only and appends to `C:\X3Logs\sync-to-D.log`; exit code 0-7 means success, 8 or more failure.
+3. Publish with `push-to-github.bat` (above) when the change is ready to be public.
+
 ## Release checklist
 
-- [ ] One change from the previous version, described in its README and CHANGELOG.md
-- [ ] Builds cleanly; SHA256SUMS.txt written
-- [ ] HOTKEYS.txt updated for any changed control
-- [ ] Tested per TESTING.md; safety checks at zero
-- [ ] Results recorded with conditions and confidence
-- [ ] Sealed
+Before the build:
+- [ ] New folder copied from the previous version (no built files, logs or SHA256SUMS.txt;
+      `.clang-format` present)
+- [ ] One change from the previous version, described in its README (with the plan, written now)
+      and a CHANGELOG.md row
+- [ ] Version text changed in every place (above); X3Perf.ini comments and HOTKEYS.txt updated for
+      any changed setting or control
+
+Build and test:
+- [ ] Builds cleanly; SHA256SUMS.txt written with every listed file
+- [ ] `compare.bat <previous> <version>` gives the expected verdict
+- [ ] Tested per TESTING.md (from a run folder if the folder is sealed); safety checks at zero
+
+Seal and after:
+- [ ] `verify.bat` all OK; seal block appended; `verify.bat` all OK again
+- [ ] Results recorded with conditions and confidence (CHANGELOG, ROADMAP, README; others as
+      needed)
+- [ ] Backed up with sync-to-D.bat (exit code 0-7)
+- [ ] Pushed with push-to-github.bat when ready
